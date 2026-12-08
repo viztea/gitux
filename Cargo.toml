@@ -30,6 +30,8 @@ todo = "warn"
 rune = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
 gitux-git = { path = "crates/gitux-git" }
 thiserror = "2"
+gix = "0.91"
+jiff = "0.2"
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
