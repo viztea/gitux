@@ -4,14 +4,15 @@
 //! discard it; Discard All throws away every unstaged change. Both ask first.
 
 use gitux_git::{FileChange, Side};
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
 
 use crate::confirm::Confirm;
+use crate::style::{self, ROW_H};
 use crate::{State, detail};
 
-const LIST_W: f32 = 380.0;
+const LIST_W: f32 = 360.0;
 
 impl State {
     /// Shows the diff of the change at `path` on `side`.
@@ -129,25 +130,24 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
     let mut item = row()
         .key(format!("{side_key}:{}", f.path))
         .w_full()
-        .h(26.0)
+        .h(ROW_H)
         .gap(8.0)
-        .pl(8.0)
+        .pl(10.0)
         .pr(4.0)
-        .radius(5.0)
         .items_center()
         .on_press(move |s: &mut State| s.select_change(side, &p1))
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
         .child(detail::badge_el(letter, color))
-        .child(col().grow(1.0).min_w(0.0).child(text(path).font(type_::BODY).color(t.text).truncate_middle()))
+        .child(col().grow(1.0).min_w(0.0).child(text(path).font(style::BODY).color(t.text).truncate_middle()))
         .child(
             Button::new(action)
-                .variant(ButtonVariant::GhostMuted)
+                .variant(ButtonVariant::GhostFaint)
                 .on_press(move |s: &mut State| s.toggle_stage(side, &p3))
                 .build(k)
                 .key(format!("{side_key}-action:{}", f.path)),
         );
     if selected {
-        item = item.fill(tok::accent(0, true).alpha(0.35));
+        item = style::selected(item);
     }
     if side == Side::Staged {
         return item;
@@ -176,21 +176,24 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
 fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let files = s.status.side(side);
     let (title, all, key) = match side {
-        Side::Unstaged => ("UNSTAGED", "Stage All", "unstaged"),
-        Side::Staged => ("STAGED", "Unstage All", "staged"),
+        Side::Unstaged => ("Unstaged", "Stage All", "unstaged"),
+        Side::Staged => ("Staged", "Unstage All", "staged"),
     };
     let mut header = row()
         .w_full()
-        .h(36.0)
-        .px(12.0)
-        .gap(8.0)
+        .h(style::STRIP_H)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(6.0)
         .items_center()
-        .child(text(format!("{title}  {}", files.len())).font(type_::SECTION).color(t.text_secondary))
+        .fill(style::panel())
+        .child(style::caps(title))
+        .child(style::count(files.len()))
         .child(el().grow(1.0));
     if !files.is_empty() && side == Side::Unstaged {
         header = header.child(
             Button::new("Discard All…")
-                .variant(ButtonVariant::GhostMuted)
+                .variant(ButtonVariant::GhostFaint)
                 .on_press(|s: &mut State| s.ask_discard(None))
                 .build(k)
                 .key("discard-all"),
@@ -205,13 +208,13 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
                 .key(format!("{key}-all")),
         );
     }
-    let mut list = col().key(format!("{key}-list")).w_full().gap(1.0).px(8.0).pb(8.0);
+    let mut list = col().key(format!("{key}-list")).w_full().py(2.0);
     if files.is_empty() {
         let empty = match side {
             Side::Unstaged => "No unstaged changes",
             Side::Staged => "Nothing staged",
         };
-        list = list.child(row().px(8.0).py(6.0).child(text(empty).font(type_::BODY).color(t.text_secondary)));
+        list = list.child(row().h(ROW_H).px(10.0).items_center().child(text(empty).font(style::BODY).color(style::faint())));
     }
     for f in files {
         list = list.child(file_row(s, side, f, k, t, layer));
@@ -221,11 +224,12 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .grow(1.0)
         .min_h(0.0)
         .child(header)
+        .child(style::hline())
         .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
 fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
-    let field = text_input(&s.commit_message, type_::BODY)
+    let field = text_input(&s.commit_message, style::BODY)
         .key("commit-message")
         .label("Commit message")
         .placeholder("Commit message (Ctrl+Enter to commit)", t.text_secondary)
@@ -251,8 +255,8 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .key("commit-box")
         .w_full()
         .gap(8.0)
-        .padding(12.0)
-        .child(col().w_full().padding(10.0).radius(6.0).fill(t.bg).child(auto_grow(field, 3, 10)))
+        .padding(10.0)
+        .child(col().w_full().px(8.0).py(6.0).fill(style::bg()).border(1.0, style::line()).child(auto_grow(field, 3, 10)))
         .child(
             row()
                 .w_full()
@@ -276,23 +280,23 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let k = Kit::neutral(cx.system_dark());
+    let k = style::kit(cx.system_dark());
     let left = col()
         .key("changes-lists")
         .w(LIST_W)
         .self_stretch()
         .min_h(0.0)
-        .fill(t.card)
+        .fill(style::bg())
         .child(section(s, Side::Unstaged, &k, t, layer))
-        .child(el().w_full().h(1.0).fill(t.separator))
+        .child(style::hline())
         .child(section(s, Side::Staged, &k, t, layer))
-        .child(el().w_full().h(1.0).fill(t.separator))
-        .child(commit_box(s, &k, t));
+        .child(style::hline())
+        .child(commit_box(s, &k, t).fill(style::panel()));
     let right = if s.selected_change.is_some() {
         detail::diff(s, &k, t)
     } else {
         let msg = if s.status.is_clean() { "Nothing to commit, working tree clean" } else { "Select a file to see its changes" };
-        col().key("changes-empty").grow(1.0).self_stretch().center().child(text(msg).font(type_::BODY).color(t.text_secondary))
+        col().key("changes-empty").grow(1.0).self_stretch().center().child(text(msg).font(style::BODY).color(style::faint()))
     };
     row()
         .key("changes")
@@ -300,6 +304,6 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
         .grow(1.0)
         .min_h(0.0)
         .child(left)
-        .child(el().w(1.0).self_stretch().fill(t.separator))
+        .child(style::vline())
         .child(right)
 }

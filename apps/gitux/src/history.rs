@@ -4,17 +4,17 @@
 
 use gitux_git::graph::GraphRow;
 use gitux_git::{Label, LabelKind};
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{Color, El, Key, LineCap, Path, ScrollSpec, Shape, canvas_with, col, el, oklch, row, text};
 
+use crate::style::{self, ROW_H};
 use crate::{State, format_time};
 
-/// Every history row is this tall, so the graph's slices meet edge to edge.
-const ROW_H: f32 = 26.0;
-/// Horizontal space per graph lane.
-const LANE_W: f32 = 14.0;
-const DOT_R: f32 = 4.0;
-const LINE_W: f32 = 2.0;
+/// Horizontal space per graph lane. Rows are all `ROW_H` tall, so the graph's slices meet edge
+/// to edge.
+const LANE_W: f32 = 12.0;
+const DOT_R: f32 = 3.5;
+const LINE_W: f32 = 1.5;
 
 /// Lane colours, cycled by the graph's palette index.
 fn lane_color(i: usize) -> Color {
@@ -58,10 +58,10 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool) -> El {
         let (cx, c) = (x(g.node), lane_color(g.color));
         if head {
             // HEAD's commit is a ring, as Fork marks the checked-out commit.
-            let r = DOT_R + 1.5;
+            let r = DOT_R + 1.0;
             s = s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c);
-            let r = DOT_R - 1.0;
-            s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, Color::WHITE)
+            let r = DOT_R - 0.5;
+            s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, style::bg())
         } else {
             s.rounded_rect([cx - DOT_R, mid - DOT_R, 2.0 * DOT_R, 2.0 * DOT_R], DOT_R, c)
         }
@@ -70,34 +70,37 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool) -> El {
     .h(ROW_H)
 }
 
-/// A branch or tag name in a pill before the message.
-fn label_chip(l: &Label, t: &tok::Theme) -> El {
-    let (fill, fg, font) = match l.kind {
-        LabelKind::Branch { head: true } => (tok::accent(0, true).alpha(0.9), Color::WHITE, type_::SECTION),
-        LabelKind::Branch { head: false } => (tok::accent(0, true).alpha(0.3), t.text, type_::LABEL),
-        LabelKind::Remote => (t.control_off, t.text_secondary, type_::LABEL),
-        LabelKind::Tag => (oklch(0.78, 0.15, 75.0).alpha(0.3), t.text, type_::LABEL),
+/// A branch or tag name in an outlined tag before the message; HEAD's branch is solid.
+fn label_chip(l: &Label) -> El {
+    let tag = oklch(0.80, 0.13, 80.0);
+    let (fill, edge, fg) = match l.kind {
+        LabelKind::Branch { head: true } => (style::accent(), style::accent(), oklch(0.14, 0.01, 260.0)),
+        LabelKind::Branch { head: false } => (style::accent().alpha(0.12), style::accent().alpha(0.7), style::text()),
+        LabelKind::Remote => (Color::TRANSPARENT, style::line(), style::dim()),
+        LabelKind::Tag => (tag.alpha(0.10), tag.alpha(0.7), tag),
     };
     row()
-        .px(6.0)
-        .h(18.0)
-        .radius(4.0)
+        .px(5.0)
+        .h(16.0)
+        .radius(2.0)
         .fill(fill)
+        .border(1.0, edge)
         .items_center()
-        .child(text(l.name.clone()).font(font).color(fg).truncate())
+        .child(text(l.name.clone()).font(style::SMALL).color(fg).truncate())
 }
 
 /// Column widths; the description column takes the rest.
-const AUTHOR_W: f32 = 160.0;
-const DATE_W: f32 = 150.0;
-const ID_W: f32 = 80.0;
+const AUTHOR_W: f32 = 150.0;
+const DATE_W: f32 = 118.0;
+const ID_W: f32 = 64.0;
 
 fn table_row(graph: El, cells: [El; 4]) -> El {
     let [desc, author, date, id] = cells;
     row()
         .w_full()
         .h(ROW_H)
-        .px(12.0)
+        .pl(8.0)
+        .pr(12.0)
         .gap(12.0)
         .items_center()
         .child(graph)
@@ -114,44 +117,47 @@ fn row_key(id: &str) -> String {
 pub fn view(s: &State, t: &tok::Theme) -> El {
     if let Some(err) = &s.error {
         return col().key("history").grow(1.0).w_full().center().padding(24.0)
-            .child(text(err.clone()).font(type_::BODY).color(t.text_secondary));
+            .child(text(err.clone()).font(style::BODY).color(t.text_secondary));
     }
     if s.commits.is_empty() {
         return col().key("history").grow(1.0).w_full().center()
-            .child(text("No commits yet").font(type_::BODY).color(t.text_secondary));
+            .child(text("No commits yet").font(style::BODY).color(t.text_secondary));
     }
 
-    let head = |label: &str| text(label.to_string()).font(type_::SECTION).color(t.text_secondary).truncate();
+    let head = style::caps;
     let graph_w = s.graph_width.max(1) as f32 * LANE_W;
     let header = table_row(el().w(graph_w), [head("DESCRIPTION"), head("AUTHOR"), head("DATE"), head("COMMIT")])
-        .key("history-header");
+        .key("history-header")
+        .h(style::STRIP_H)
+        .fill(style::panel());
     let head_id = s.commits.iter().find(|c| c.labels.iter().any(|l| l.kind == LabelKind::Branch { head: true }));
     let head_id = head_id.map(|c| c.id.as_str());
 
-    let accent = tok::accent(0, true);
     let mut list = col().key("history-rows").w_full();
     for (i, c) in s.commits.iter().enumerate() {
         let selected = s.selected == Some(i);
         let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
-        let mut desc = row().w_full().gap(6.0).items_center();
+        let mut desc = row().w_full().gap(4.0).items_center();
         for l in &c.labels {
-            desc = desc.child(label_chip(l, t));
+            desc = desc.child(label_chip(l));
         }
-        desc = desc.child(col().grow(1.0).min_w(0.0).child(text(c.summary.clone()).font(type_::BODY).color(fg).truncate()));
+        desc = desc.child(
+            col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(style::BODY).color(fg).truncate()),
+        );
         let graph = match s.graph.get(i) {
             Some(g) => graph_cell(g, s.graph_width, Some(c.id.as_str()) == head_id),
             None => el().w(graph_w),
         };
         let r = table_row(graph, [
             desc,
-            text(c.author.clone()).font(type_::BODY).color(dim).truncate(),
-            text(format_time(c.time)).font(type_::BODY).color(dim).truncate(),
-            text(c.short_id().to_string()).font(type_::BODY.mono()).color(dim).truncate(),
+            text(c.author.clone()).font(style::BODY).color(dim).truncate(),
+            text(format_time(c.time)).font(style::MONO).color(dim).truncate(),
+            text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
         ])
         .key(row_key(&c.id))
         .on_press(move |s: &mut State| s.select(i));
         let r = if selected {
-            r.fill(accent.alpha(0.35))
+            style::selected(r)
         } else if i % 2 == 1 {
             r.fill(t.hover)
         } else {
@@ -187,6 +193,6 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         .min_h(0.0)
         .w_full()
         .child(header)
-        .child(el().w_full().h(1.0).fill(t.separator))
+        .child(style::hline())
         .child(rows)
 }

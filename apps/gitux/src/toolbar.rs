@@ -2,11 +2,12 @@
 //! running. New Branch opens a name field under it, Stash a message field.
 
 use gitux_git::RemoteOp;
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{El, Key, TextEdit, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::State;
+use crate::style;
 
 fn op_button(s: &State, op: RemoteOp, label: &str, key: &str, k: &Kit) -> El {
     let busy = s.op.is_some();
@@ -24,16 +25,16 @@ fn op_button(s: &State, op: RemoteOp, label: &str, key: &str, k: &Kit) -> El {
 }
 
 fn new_branch_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
-    let field = text_input(edit, type_::BODY)
+    let field = text_input(edit, style::BODY)
         .key("new-branch-name")
         .label("New branch name")
         .placeholder("New branch name", t.text_secondary)
         .color(t.text)
         .grow(1.0)
-        .px(10.0)
-        .py(6.0)
-        .radius(6.0)
-        .fill(t.card)
+        .px(8.0)
+        .py(4.0)
+        .fill(style::bg())
+        .border(1.0, style::accent())
         .on_edit(|s: &mut State| s.new_branch.get_or_insert_with(TextEdit::default))
         .on_submit(|s: &mut State, _| s.create_branch())
         .on_key(|s: &mut State, k, _| {
@@ -46,11 +47,12 @@ fn new_branch_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
     row()
         .key("new-branch-bar")
         .w_full()
-        .px(12.0)
-        .py(8.0)
+        .px(8.0)
+        .py(5.0)
         .gap(8.0)
         .items_center()
-        .child(text("Branch from HEAD:").font(type_::LABEL).color(t.text_secondary))
+        .fill(style::panel())
+        .child(text("Branch from HEAD:").font(style::SMALL).color(style::dim()))
         .child(field)
         .child(
             Button::new("Create and Check Out")
@@ -69,16 +71,16 @@ fn new_branch_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
 }
 
 fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
-    let field = text_input(edit, type_::BODY)
+    let field = text_input(edit, style::BODY)
         .key("stash-message")
         .label("Stash message")
         .placeholder("Stash message (optional)", t.text_secondary)
         .color(t.text)
         .grow(1.0)
-        .px(10.0)
-        .py(6.0)
-        .radius(6.0)
-        .fill(t.card)
+        .px(8.0)
+        .py(4.0)
+        .fill(style::bg())
+        .border(1.0, style::accent())
         .on_edit(|s: &mut State| s.stash_message.get_or_insert_with(TextEdit::default))
         .on_submit(|s: &mut State, _| s.stash())
         .on_key(|s: &mut State, k, _| {
@@ -91,11 +93,12 @@ fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
     row()
         .key("stash-bar")
         .w_full()
-        .px(12.0)
-        .py(8.0)
+        .px(8.0)
+        .py(5.0)
         .gap(8.0)
         .items_center()
-        .child(text("Stash all changes:").font(type_::LABEL).color(t.text_secondary))
+        .fill(style::panel())
+        .child(text("Stash all changes:").font(style::SMALL).color(style::dim()))
         .child(field)
         .child(
             Button::new("Stash")
@@ -115,20 +118,21 @@ fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
 
 pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
     let progress = match &s.op {
-        Some((op, _)) => text(op.progress()).font(type_::LABEL).color(t.text_secondary),
+        Some((op, _)) => text(op.progress()).font(style::SMALL).color(style::dim()),
         None => el(),
     };
     let bar = row()
         .key("toolbar")
         .w_full()
-        .h(44.0)
-        .px(8.0)
-        .gap(4.0)
+        .h(34.0)
+        .px(6.0)
+        .gap(2.0)
+        .fill(style::panel())
         .items_center()
         .child(op_button(s, RemoteOp::Fetch, "Fetch", "op:fetch", k))
         .child(op_button(s, RemoteOp::Pull, "Pull", "op:pull", k))
         .child(op_button(s, RemoteOp::Push, "Push", "op:push", k))
-        .child(el().w(1.0).h(20.0).mx(6.0).fill(t.separator))
+        .child(el().w(1.0).h(16.0).mx(6.0).fill(style::line()))
         .child(
             Button::new("New Branch")
                 .variant(ButtonVariant::Ghost)
@@ -157,10 +161,10 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(el().grow(1.0))
         .child(progress);
     if let Some(edit) = &s.new_branch {
-        return col().w_full().child(bar).child(new_branch_bar(edit, k, t));
+        return col().w_full().child(bar).child(style::hline()).child(new_branch_bar(edit, k, t));
     }
     if let Some(edit) = &s.stash_message {
-        return col().w_full().child(bar).child(stash_bar(edit, k, t));
+        return col().w_full().child(bar).child(style::hline()).child(stash_bar(edit, k, t));
     }
     bar
 }

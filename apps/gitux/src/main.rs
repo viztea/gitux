@@ -10,6 +10,7 @@ mod confirm;
 mod detail;
 mod history;
 mod sidebar;
+mod style;
 mod toolbar;
 
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use gitux_git::graph::{self, GraphRow};
 use gitux_git::{
     Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Stash, Status,
 };
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::diff::{DiffState, FileDiff};
 
@@ -411,7 +412,7 @@ fn startup() -> State {
 /// A date and time in the local zone, as the history and detail panes show them.
 fn format_time(seconds: i64) -> String {
     jiff::Timestamp::from_second(seconds)
-        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%b %-d, %Y %H:%M").to_string())
+        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
 }
 
@@ -420,29 +421,30 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
     row()
         .key("notice")
         .w_full()
-        .px(16.0)
-        .py(8.0)
+        .px(12.0)
+        .py(6.0)
         .gap(12.0)
         .items_center()
-        .fill(rune::oklch(0.45, 0.14, 25.0).alpha(0.35))
+        .fill(style::danger().alpha(0.14))
+        .border_sides([1.0, 0.0, 0.0, 0.0], style::danger().alpha(0.6))
         .on_press(|s: &mut State| s.notice = None)
-        .child(col().grow(1.0).min_w(0.0).child(text(msg.to_string()).font(type_::BODY).color(t.text).w_full().wrap_anywhere()))
-        .child(text("Dismiss").font(type_::LABEL).color(t.text_secondary))
+        .child(col().grow(1.0).min_w(0.0).child(text(msg.to_string()).font(style::MONO).color(t.text).w_full().wrap_anywhere()))
+        .child(text("Dismiss").font(style::SMALL).color(style::dim()))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(true);
-    let k = rune_kit::Kit::neutral(cx.system_dark());
+    let t = style::theme();
+    let k = style::kit(cx.system_dark());
     let mut overlays = Vec::new();
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
     if s.repo.is_some() {
-        main = main.child(toolbar::view(s, &k, &t)).child(el().w_full().h(1.0).fill(t.separator));
+        main = main.child(toolbar::view(s, &k, &t)).child(style::hline());
     }
     match s.page {
         Page::History => {
             main = main.child(history::view(s, &t));
             if s.detail.is_some() {
-                main = main.child(el().w_full().h(1.0).fill(t.separator)).child(detail::view(s, cx, &t));
+                main = main.child(style::hline()).child(detail::view(s, cx, &t));
             }
         }
         Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
@@ -455,7 +457,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(t.bg)
         .child(sidebar::view(s, &k, &t, &mut overlays))
-        .child(el().w(1.0).h_full().fill(t.separator))
+        .child(el().w(1.0).h_full().fill(style::line()))
         .child(main);
     confirm::view(s, &k, &mut overlays);
     rune_kit::root(body, overlays)
