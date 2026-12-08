@@ -1,12 +1,14 @@
 //! The Local Changes page: unstaged and staged files on the left with the commit box under
 //! them, the selected file's diff on the right. Click a file to see its diff; double-click it,
-//! or use its Stage/Unstage button, to move it across.
+//! or use its Stage/Unstage button, to move it across. Right-click an unstaged file to
+//! discard it; Discard All throws away every unstaged change. Both ask first.
 
 use gitux_git::{FileChange, Side};
 use rune::tok::{self, type_};
-use rune::{Cx, El, Key, ScrollSpec, auto_grow, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune::{Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
 
+use crate::confirm::Confirm;
 use crate::{State, detail};
 
 const LIST_W: f32 = 380.0;
@@ -57,24 +59,58 @@ impl State {
         });
     }
 
-    /// Commits what's staged with the message in the commit box, then clears it.
+    /// Commits what's staged with the message in the commit box, then clears it. When amending,
+    /// replaces HEAD instead, so nothing staged is fine: that just rewords it.
     pub(crate) fn commit(&mut self) {
         let message = self.commit_message.text.trim().to_string();
         if message.is_empty() {
             self.notice = Some("Write a commit message first.".into());
             return;
         }
-        if self.status.staged.is_empty() {
+        let amend = self.amend;
+        if self.status.staged.is_empty() && !amend {
             self.notice = Some("Nothing is staged. Stage the changes to commit first.".into());
             return;
         }
-        if self.run(|r| r.create_commit(&message)) {
+        if self.run(|r| r.create_commit(&message, amend)) {
             self.commit_message = Default::default();
+            self.amend = false;
+        }
+    }
+
+    /// Turns amending on, filling an empty commit box with HEAD's message, or off, emptying the
+    /// box if it still holds that message untouched.
+    pub(crate) fn toggle_amend(&mut self) {
+        let head = self.repo.as_ref().and_then(|r| r.head_message());
+        if !self.amend {
+            let Some(head) = head else {
+                self.notice = Some("There is no commit to amend yet.".into());
+                return;
+            };
+            self.amend = true;
+            if self.commit_message.text.trim().is_empty() {
+                self.commit_message = TextEdit::default();
+                self.commit_message.text = head;
+            }
+        } else {
+            self.amend = false;
+            if head.is_some_and(|h| h == self.commit_message.text) {
+                self.commit_message = TextEdit::default();
+            }
+        }
+    }
+
+    /// Asks to discard the unstaged change at `path`, or all of them when `None`.
+    pub(crate) fn ask_discard(&mut self, path: Option<&str>) {
+        let files: Vec<FileChange> =
+            self.status.unstaged.iter().filter(|f| path.is_none_or(|p| f.path == p)).cloned().collect();
+        if !files.is_empty() {
+            self.confirm = Some(Confirm::Discard(files));
         }
     }
 }
 
-fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme) -> El {
+fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let (letter, color) = detail::badge(f.kind);
     let path = match &f.from {
         Some(from) => format!("{from} → {}", f.path),
@@ -113,11 +149,31 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme) -> E
     if selected {
         item = item.fill(tok::accent(0, true).alpha(0.35));
     }
-    item
+    if side == Side::Staged {
+        return item;
+    }
+    let p = f.path.clone();
+    item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.change_menu = Some((p.clone(), at)));
+    let point = s.change_menu.as_ref().filter(|(p, _)| *p == f.path).map(|(_, at)| *at);
+    if point.is_none() {
+        return item;
+    }
+    let (p1, p2) = (f.path.clone(), f.path.clone());
+    context_menu(format!("change-menu:{}", f.path), item, point)
+        .item(MenuItem::new("Stage").key("menu:stage").on_select(move |s: &mut State| {
+            s.change_menu = None;
+            s.toggle_stage(Side::Unstaged, &p1);
+        }))
+        .item(MenuItem::new("Discard Changes…").key("menu:discard").danger(true).on_select(move |s: &mut State| {
+            s.change_menu = None;
+            s.ask_discard(Some(&p2));
+        }))
+        .on_close(|s: &mut State| s.change_menu = None)
+        .build(k, layer)
 }
 
 /// One list (unstaged or staged) under a header with its count and an all-files button.
-fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme) -> El {
+fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let files = s.status.side(side);
     let (title, all, key) = match side {
         Side::Unstaged => ("UNSTAGED", "Stage All", "unstaged"),
@@ -131,6 +187,15 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme) -> El {
         .items_center()
         .child(text(format!("{title}  {}", files.len())).font(type_::SECTION).color(t.text_secondary))
         .child(el().grow(1.0));
+    if !files.is_empty() && side == Side::Unstaged {
+        header = header.child(
+            Button::new("Discard All…")
+                .variant(ButtonVariant::GhostMuted)
+                .on_press(|s: &mut State| s.ask_discard(None))
+                .build(k)
+                .key("discard-all"),
+        );
+    }
     if !files.is_empty() {
         header = header.child(
             Button::new(all)
@@ -149,7 +214,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme) -> El {
         list = list.child(row().px(8.0).py(6.0).child(text(empty).font(type_::BODY).color(t.text_secondary)));
     }
     for f in files {
-        list = list.child(file_row(s, side, f, k, t));
+        list = list.child(file_row(s, side, f, k, t, layer));
     }
     col()
         .w_full()
@@ -175,11 +240,13 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
             false
         });
     let staged = s.status.staged.len();
-    let label = match staged {
-        0 => "Commit".to_string(),
-        1 => "Commit 1 file".to_string(),
-        n => format!("Commit {n} files"),
+    let label = match (s.amend, staged) {
+        (true, _) => "Amend Last Commit".to_string(),
+        (false, 0) => "Commit".to_string(),
+        (false, 1) => "Commit 1 file".to_string(),
+        (false, n) => format!("Commit {n} files"),
     };
+    let ready = staged > 0 || s.amend;
     col()
         .key("commit-box")
         .w_full()
@@ -187,17 +254,28 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .padding(12.0)
         .child(col().w_full().padding(10.0).radius(6.0).fill(t.bg).child(auto_grow(field, 3, 10)))
         .child(
-            row().w_full().justify_end().child(
-                Button::new(label)
-                    .variant(if staged > 0 { ButtonVariant::Submit } else { ButtonVariant::Neutral })
-                    .on_press(|s: &mut State| s.commit())
-                    .build(k)
-                    .key("commit"),
-            ),
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    Checkbox::new(s.amend)
+                        .label("Amend")
+                        .on_toggle(|s: &mut State| s.toggle_amend())
+                        .build(k)
+                        .key("amend"),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    Button::new(label)
+                        .variant(if ready { ButtonVariant::Submit } else { ButtonVariant::Neutral })
+                        .on_press(|s: &mut State| s.commit())
+                        .build(k)
+                        .key("commit"),
+                ),
         )
 }
 
-pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let left = col()
         .key("changes-lists")
@@ -205,9 +283,9 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
         .self_stretch()
         .min_h(0.0)
         .fill(t.card)
-        .child(section(s, Side::Unstaged, &k, t))
+        .child(section(s, Side::Unstaged, &k, t, layer))
         .child(el().w_full().h(1.0).fill(t.separator))
-        .child(section(s, Side::Staged, &k, t))
+        .child(section(s, Side::Staged, &k, t, layer))
         .child(el().w_full().h(1.0).fill(t.separator))
         .child(commit_box(s, &k, t));
     let right = if s.selected_change.is_some() {

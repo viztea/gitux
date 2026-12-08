@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod confirm;
 mod detail;
 mod history;
 mod sidebar;
@@ -17,7 +18,7 @@ use std::time::Duration;
 
 use gitux_git::graph::{self, GraphRow};
 use gitux_git::{
-    Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Status,
+    Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Stash, Status,
 };
 use rune::tok::{self, type_};
 use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, el, row, text};
@@ -46,6 +47,7 @@ struct Snapshot {
     tags: Vec<String>,
     head: Option<String>,
     status: Status,
+    stashes: Vec<Stash>,
     commits: Vec<CommitSummary>,
     graph: Vec<GraphRow>,
 }
@@ -61,6 +63,7 @@ impl Snapshot {
             tags: repo.tags()?,
             head: repo.head_branch()?,
             status: repo.status()?,
+            stashes: repo.stashes()?,
             graph: graph::layout(&commits),
             commits,
             repo,
@@ -118,6 +121,18 @@ struct State {
     new_branch: Option<TextEdit>,
     /// The branch whose context menu is open, and where it was opened.
     branch_menu: Option<(String, PointerPress)>,
+    /// Stash entries, newest first.
+    stashes: Vec<Stash>,
+    /// The stash whose context menu is open, and where it was opened.
+    stash_menu: Option<(usize, PointerPress)>,
+    /// The Stash bar's message field, while the bar is open.
+    stash_message: Option<TextEdit>,
+    /// The unstaged file whose context menu is open, and where it was opened.
+    change_menu: Option<(String, PointerPress)>,
+    /// Whether the commit box amends HEAD instead of making a new commit.
+    amend: bool,
+    /// A destructive action waiting for confirmation in a dialog.
+    confirm: Option<confirm::Confirm>,
 }
 
 impl State {
@@ -247,6 +262,20 @@ impl State {
         }
     }
 
+    /// Stashes every change with the message in the Stash bar, then closes the bar.
+    fn stash(&mut self) {
+        let Some(message) = self.stash_message.as_ref().map(|e| e.text.trim().to_string()) else { return };
+        if self.status.is_clean() {
+            self.notice = Some("Nothing to stash, working tree clean.".into());
+            return;
+        }
+        if self.run(|r| r.stash_save(&message)) {
+            self.stash_message = None;
+            self.selected_change = None;
+            self.clear_diff();
+        }
+    }
+
     /// Shows `snap`, keeping the selected commit, file and change where they still exist.
     fn apply(&mut self, snap: Snapshot) {
         let selected_id = self.selected.and_then(|i| self.commits.get(i)).map(|c| c.id.clone());
@@ -257,6 +286,7 @@ impl State {
         self.tags = snap.tags;
         self.head = snap.head;
         self.status = snap.status;
+        self.stashes = snap.stashes;
         self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
         self.graph = snap.graph;
         self.commits = snap.commits;
@@ -415,7 +445,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 main = main.child(el().w_full().h(1.0).fill(t.separator)).child(detail::view(s, cx, &t));
             }
         }
-        Page::Changes => main = main.child(changes::view(s, cx, &t)),
+        Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
     }
     if let Some(msg) = &s.notice {
         main = main.child(notice(msg, &t));
@@ -427,6 +457,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(sidebar::view(s, &k, &t, &mut overlays))
         .child(el().w(1.0).h_full().fill(t.separator))
         .child(main);
+    confirm::view(s, &k, &mut overlays);
     rune_kit::root(body, overlays)
 }
 
@@ -453,6 +484,19 @@ fn main() {
             ("notice", |s| {
                 s.set_page(Page::Changes);
                 s.notice = Some("error: Your local changes to the following files would be overwritten by checkout".into());
+            }),
+            ("discard", |s| {
+                s.set_page(Page::Changes);
+                s.ask_discard(None);
+            }),
+            ("amend", |s| {
+                s.set_page(Page::Changes);
+                s.toggle_amend();
+            }),
+            ("stash", |s| {
+                let mut e = TextEdit::default();
+                e.focused = true;
+                s.stash_message = Some(e);
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
@@ -754,5 +798,109 @@ mod tests {
             .unwrap();
         assert!(pushed.success());
         std::fs::remove_dir_all(&bare).ok();
+    }
+
+    fn right_click(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn stash_from_the_toolbar_then_pop_and_drop_from_the_sidebar() {
+        let repo = Scratch::new("stash");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+
+        press(&mut rt, "stash");
+        assert!(rt.find("stash-bar").is_some());
+        rt.key(KeyEvent::from(Key::Text("halfway".into())));
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        press(&mut rt, "stash-save");
+        assert_eq!(rt.state.notice, None);
+        assert!(rt.state.status.is_clean(), "everything went into the stash");
+        assert!(rt.state.stash_message.is_none(), "the bar closes");
+        assert_eq!(rt.state.stashes.len(), 1);
+        assert!(rt.state.stashes[0].message.ends_with("halfway"));
+
+        right_click(&mut rt, "stash:0");
+        press(&mut rt, "menu:stash-pop");
+        assert_eq!(rt.state.notice, None);
+        assert!(rt.state.stashes.is_empty());
+        assert_eq!(rt.state.status.unstaged.len(), 2, "the changes are back");
+
+        rt.update(|s, _| {
+            s.stash_message = Some(TextEdit::default());
+            s.stash();
+        });
+        rt.frame(1.0 / 60.0);
+        right_click(&mut rt, "stash:0");
+        press(&mut rt, "menu:stash-drop");
+        assert!(rt.state.confirm.is_some(), "dropping asks first");
+        assert_eq!(rt.state.stashes.len(), 1);
+        press(&mut rt, "confirm-cancel");
+        assert!(rt.state.confirm.is_none());
+        assert_eq!(rt.state.stashes.len(), 1, "cancel keeps it");
+
+        right_click(&mut rt, "stash:0");
+        press(&mut rt, "menu:stash-drop");
+        press(&mut rt, "confirm-ok");
+        assert!(rt.state.stashes.is_empty());
+    }
+
+    #[test]
+    fn discarding_asks_first_then_throws_away_unstaged_changes() {
+        let repo = Scratch::new("discard");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+
+        right_click(&mut rt, "unstaged:a.txt");
+        assert!(rt.state.change_menu.is_some());
+        press(&mut rt, "menu:discard");
+        assert!(matches!(&rt.state.confirm, Some(confirm::Confirm::Discard(f)) if f.len() == 1));
+        press(&mut rt, "confirm-ok");
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(rt.state.status.unstaged.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["new.txt"]);
+
+        press(&mut rt, "discard-all");
+        press(&mut rt, "confirm-ok");
+        assert!(!repo.0.join("new.txt").exists(), "untracked files are deleted");
+        assert!(rt.state.status.is_clean());
+    }
+
+    #[test]
+    fn amend_prefills_the_last_message_and_rewrites_head() {
+        let repo = Scratch::new("amend");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+
+        press(&mut rt, "amend");
+        assert!(rt.state.amend);
+        assert_eq!(rt.state.commit_message.text, "first");
+        press(&mut rt, "amend");
+        assert!(!rt.state.amend);
+        assert_eq!(rt.state.commit_message.text, "", "an untouched message goes away with amend");
+
+        press(&mut rt, "unstaged-action:a.txt");
+        press(&mut rt, "amend");
+        rt.update(|s, _| s.commit_message.text = "first, fixed".into());
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "commit");
+        assert_eq!(rt.state.notice, None);
+        assert!(!rt.state.amend, "amend turns off after committing");
+        let main: Vec<_> = rt.state.commits.iter().filter(|c| c.labels.iter().any(|l| l.name == "main")).collect();
+        assert_eq!(main[0].summary, "first, fixed");
+        assert!(main[0].parents.is_empty(), "replaced, not stacked on top");
     }
 }

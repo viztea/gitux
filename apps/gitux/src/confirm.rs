@@ -1,0 +1,94 @@
+//! Confirmation for actions that throw work away: discarding changes and dropping stashes.
+//! The action waits in `State::confirm` until the dialog's button runs it.
+
+use gitux_git::{FileChange, Stash};
+use rune::{El, row};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+
+use crate::State;
+
+/// An action waiting for the user to confirm it.
+#[derive(Debug, Clone)]
+pub enum Confirm {
+    /// Throw away these unstaged changes.
+    Discard(Vec<FileChange>),
+    /// Delete this stash.
+    DropStash(Stash),
+}
+
+impl Confirm {
+    fn title(&self) -> String {
+        match self {
+            Confirm::Discard(files) if files.len() == 1 => format!("Discard changes to {}?", files[0].path),
+            Confirm::Discard(files) => format!("Discard changes to {} files?", files.len()),
+            Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
+        }
+    }
+
+    fn description(&self) -> String {
+        match self {
+            Confirm::Discard(_) => {
+                "Unstaged edits are lost and untracked files are deleted. Staged changes stay. This cannot be undone."
+                    .into()
+            }
+            Confirm::DropStash(stash) => format!("“{}” is deleted. This cannot be undone.", stash.message),
+        }
+    }
+
+    fn button(&self) -> &'static str {
+        match self {
+            Confirm::Discard(_) => "Discard",
+            Confirm::DropStash(_) => "Drop Stash",
+        }
+    }
+}
+
+impl State {
+    /// Runs the confirmed action and closes the dialog.
+    pub(crate) fn confirmed(&mut self) {
+        let Some(action) = self.confirm.take() else { return };
+        match action {
+            Confirm::Discard(files) => {
+                if self.run(|r| r.discard(&files)) {
+                    self.selected_change = None;
+                    self.clear_diff();
+                }
+            }
+            Confirm::DropStash(stash) => {
+                self.run(|r| r.stash_drop(stash.index));
+            }
+        }
+    }
+}
+
+pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(action) = &s.confirm else { return };
+    let actions = row()
+        .w_full()
+        .padding(16.0)
+        .gap(8.0)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.confirm = None)
+                .build(k)
+                .key("confirm-cancel"),
+        )
+        .child(
+            Button::new(action.button())
+                .variant(ButtonVariant::Danger)
+                .on_press(|s: &mut State| s.confirmed())
+                .build(k)
+                .key("confirm-ok"),
+        );
+    Dialog::new("confirm", action.title())
+        .description(action.description())
+        .width(420.0)
+        .fit()
+        .modal(true)
+        .open(true)
+        .on_close(|s: &mut State| s.confirm = None)
+        .child(actions)
+        .build(k, layer);
+}

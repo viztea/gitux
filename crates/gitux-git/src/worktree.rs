@@ -20,6 +20,21 @@ pub enum Side {
     Unstaged,
 }
 
+/// A stash entry, newest first as `git stash list` gives them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stash {
+    /// Its position: `stash@{index}`.
+    pub index: usize,
+    /// Its message, such as `WIP on main: 1a2b3c4 Fix typo`.
+    pub message: String,
+}
+
+impl Stash {
+    pub fn refname(&self) -> String {
+        format!("stash@{{{}}}", self.index)
+    }
+}
+
 /// The working copy's changes, each list sorted by path.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
@@ -238,9 +253,76 @@ impl Repo {
         self.git(&args, None).map(drop)
     }
 
-    /// Commits what's staged with `message`, running hooks and signing as configured.
-    pub fn create_commit(&self, message: &str) -> Result<(), Error> {
-        self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes())).map(drop)
+    /// Commits what's staged with `message`, running hooks and signing as configured. With
+    /// `amend`, replaces the last commit instead (staged changes join it).
+    pub fn create_commit(&self, message: &str, amend: bool) -> Result<(), Error> {
+        let mut args = vec!["commit", "-q", "-F", "-"];
+        if amend {
+            args.push("--amend");
+        }
+        self.git(&args, Some(message.as_bytes())).map(drop)
+    }
+
+    /// HEAD's full commit message, to start an amend from; `None` before the first commit.
+    pub fn head_message(&self) -> Option<String> {
+        let head = self.repo.head_commit().ok()?;
+        Some(head.message_raw_sloppy().to_string().trim_end().to_string())
+    }
+
+    /// Throws away unstaged changes: tracked files go back to their staged (or committed)
+    /// content, and untracked files in `changes` are deleted. Staged changes are left alone.
+    pub fn discard(&self, changes: &[FileChange]) -> Result<(), Error> {
+        let untracked = self.status()?.unstaged;
+        let is_untracked = |c: &FileChange| {
+            c.kind == ChangeKind::Added && untracked.iter().any(|u| u.path == c.path && u.kind == ChangeKind::Added)
+        };
+        let (new, tracked): (Vec<&FileChange>, Vec<&FileChange>) = changes.iter().partition(|c| is_untracked(c));
+        if !tracked.is_empty() {
+            let mut args = vec!["restore", "--worktree", "--"];
+            args.extend(tracked.iter().map(|c| c.path.as_str()));
+            self.git(&args, None)?;
+        }
+        if !new.is_empty() {
+            let mut args = vec!["clean", "-q", "-f", "--"];
+            args.extend(new.iter().map(|c| c.path.as_str()));
+            self.git(&args, None)?;
+        }
+        Ok(())
+    }
+
+    /// Stash entries, newest first.
+    pub fn stashes(&self) -> Result<Vec<Stash>, Error> {
+        let out = self.git(&["stash", "list", "--format=%s"], None)?;
+        Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .enumerate()
+            .map(|(index, message)| Stash { index, message: message.to_string() })
+            .collect())
+    }
+
+    /// Stashes every change, untracked files included, with `message` (git's default when
+    /// empty), leaving the working copy clean.
+    pub fn stash_save(&self, message: &str) -> Result<(), Error> {
+        let mut args = vec!["stash", "push", "-q", "--include-untracked"];
+        if !message.trim().is_empty() {
+            args.extend(["-m", message.trim()]);
+        }
+        self.git(&args, None).map(drop)
+    }
+
+    /// Applies stash `index` onto the working copy, keeping it in the list.
+    pub fn stash_apply(&self, index: usize) -> Result<(), Error> {
+        self.git(&["stash", "apply", "-q", &format!("stash@{{{index}}}")], None).map(drop)
+    }
+
+    /// Applies stash `index` and removes it when that succeeds.
+    pub fn stash_pop(&self, index: usize) -> Result<(), Error> {
+        self.git(&["stash", "pop", "-q", &format!("stash@{{{index}}}")], None).map(drop)
+    }
+
+    /// Deletes stash `index`.
+    pub fn stash_drop(&self, index: usize) -> Result<(), Error> {
+        self.git(&["stash", "drop", "-q", &format!("stash@{{{index}}}")], None).map(drop)
     }
 
     /// Checks out the local branch `name`. Fails, changing nothing, when local changes would be

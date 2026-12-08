@@ -2,12 +2,16 @@
 //! pages, then local branches, remote branches and tags.
 //!
 //! Click a ref to jump to its commit. Double-click a local branch to check it out, a remote
-//! branch to check it out as a tracking branch. Right-click a local branch for its menu.
+//! branch to check it out as a tracking branch. Right-click a local branch or a stash for its
+//! menu; double-click a stash to pop it.
 
 use rune::tok::{self, type_};
 use rune::{El, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
 
+use gitux_git::Stash;
+
+use crate::confirm::Confirm;
 use crate::{Page, State};
 
 fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme) -> El {
@@ -100,6 +104,41 @@ fn branch_row(s: &State, name: &str, is_head: bool, k: &Kit, t: &tok::Theme, lay
         .build(k, layer)
 }
 
+fn stash_row(s: &State, stash: &Stash, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let i = stash.index;
+    let item = row()
+        .key(format!("stash:{i}"))
+        .w_full()
+        .px(8.0)
+        .py(4.0)
+        .radius(5.0)
+        .on_double_press(move |s: &mut State| {
+            s.run(|r| r.stash_pop(i));
+        })
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.stash_menu = Some((i, at)))
+        .child(text(stash.message.clone()).font(type_::BODY).color(t.text_secondary).truncate());
+    let point = s.stash_menu.filter(|(n, _)| *n == i).map(|(_, at)| at);
+    if point.is_none() {
+        return item;
+    }
+    let dropped = stash.clone();
+    context_menu(format!("stash-menu:{i}"), item, point)
+        .item(MenuItem::new("Apply Stash").key("menu:stash-apply").on_select(move |s: &mut State| {
+            s.stash_menu = None;
+            s.run(|r| r.stash_apply(i));
+        }))
+        .item(MenuItem::new("Pop Stash").key("menu:stash-pop").on_select(move |s: &mut State| {
+            s.stash_menu = None;
+            s.run(|r| r.stash_pop(i));
+        }))
+        .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").danger(true).on_select(move |s: &mut State| {
+            s.stash_menu = None;
+            s.confirm = Some(Confirm::DropStash(dropped.clone()));
+        }))
+        .on_close(|s: &mut State| s.stash_menu = None)
+        .build(k, layer)
+}
+
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let shell = col().key("sidebar").w(240.0).h_full().min_h(0.0).gap(4.0).padding(12.0).fill(t.card)
         .child(text(s.name.clone()).font(type_::TITLE).color(t.text).truncate());
@@ -123,6 +162,12 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             refs = refs.child(ref_row(format!("remote:{r}"), r, false, t).on_double_press(move |s: &mut State| {
                 s.run(|repo| repo.checkout_remote(&n));
             }));
+        }
+    }
+    if !s.stashes.is_empty() {
+        refs = refs.child(heading("STASHES", t));
+        for stash in &s.stashes {
+            refs = refs.child(stash_row(s, stash, k, t, layer));
         }
     }
     if !s.tags.is_empty() {

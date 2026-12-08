@@ -8,7 +8,7 @@
 pub mod graph;
 mod worktree;
 
-pub use worktree::{RemoteOp, Side, Status};
+pub use worktree::{RemoteOp, Side, Stash, Status};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -619,7 +619,7 @@ mod tests {
         s.git(&["config", "user.name", "Tester"]);
         s.git(&["config", "user.email", "t@example.com"]);
         s.git(&["config", "commit.gpgsign", "false"]);
-        repo.create_commit("first\n\nbody").unwrap();
+        repo.create_commit("first\n\nbody", false).unwrap();
         assert!(repo.status().unwrap().is_clean());
 
         s.write("a.txt", "two\n");
@@ -632,7 +632,7 @@ mod tests {
         repo.unstage(&["a.txt"]).unwrap();
         assert!(repo.status().unwrap().staged.is_empty(), "unstaging with a HEAD resets the index entry");
 
-        let err = repo.create_commit("nothing staged").unwrap_err();
+        let err = repo.create_commit("nothing staged", false).unwrap_err();
         assert!(matches!(err, Error::Git(_)), "{err}");
     }
 
@@ -750,5 +750,82 @@ mod tests {
 
     fn s_tag(s: &Scratch) {
         s.git(&["tag", "v1"]);
+    }
+
+    #[test]
+    fn stash_save_apply_pop_and_drop() {
+        let s = Scratch::new("stash");
+        s.write("a.txt", "one\n");
+        s.git(&["add", "-A"]);
+        s.commit("first");
+        let repo = Repo::discover(&s.0).unwrap();
+
+        s.write("a.txt", "two\n");
+        s.write("new.txt", "untracked\n");
+        repo.stash_save("halfway").unwrap();
+        assert!(repo.status().unwrap().is_clean(), "untracked files go into the stash too");
+        let list = repo.stashes().unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].message.ends_with("halfway"), "{list:?}");
+        assert_eq!(list[0].refname(), "stash@{0}");
+
+        repo.stash_apply(0).unwrap();
+        assert_eq!(repo.status().unwrap().unstaged.len(), 2);
+        assert_eq!(repo.stashes().unwrap().len(), 1, "apply keeps the stash");
+
+        s.git(&["checkout", "-q", "--", "a.txt"]);
+        std::fs::remove_file(s.0.join("new.txt")).unwrap();
+        repo.stash_pop(0).unwrap();
+        assert!(repo.stashes().unwrap().is_empty(), "pop removes it");
+        assert_eq!(std::fs::read_to_string(s.0.join("a.txt")).unwrap(), "two\n");
+
+        repo.stash_save("").unwrap();
+        repo.stash_drop(0).unwrap();
+        assert!(repo.stashes().unwrap().is_empty());
+        assert!(matches!(repo.stash_drop(0), Err(Error::Git(_))));
+    }
+
+    #[test]
+    fn discard_restores_tracked_files_and_deletes_untracked_ones() {
+        let s = Scratch::new("discard");
+        s.write("a.txt", "one\n");
+        s.write("b.txt", "keep\n");
+        s.git(&["add", "-A"]);
+        s.commit("first");
+        let repo = Repo::discover(&s.0).unwrap();
+
+        s.write("a.txt", "edited\n");
+        s.write("b.txt", "staged edit\n");
+        s.git(&["add", "b.txt"]);
+        s.write("b.txt", "staged edit, then more\n");
+        s.write("junk.txt", "x\n");
+        let st = repo.status().unwrap();
+        repo.discard(&st.unstaged).unwrap();
+
+        assert_eq!(std::fs::read_to_string(s.0.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(s.0.join("b.txt")).unwrap(), "staged edit\n", "back to the staged text, not HEAD");
+        assert!(!s.0.join("junk.txt").exists());
+        let st = repo.status().unwrap();
+        assert!(st.unstaged.is_empty());
+        assert_eq!(st.staged.len(), 1, "staged changes stay");
+    }
+
+    #[test]
+    fn amend_rewrites_the_last_commit() {
+        let s = Scratch::new("amend");
+        s.write("a.txt", "one\n");
+        s.git(&["add", "-A"]);
+        s.commit("frist");
+        let repo = Repo::discover(&s.0).unwrap();
+        assert_eq!(repo.head_message().as_deref(), Some("frist"));
+        s.write("b.txt", "forgot this\n");
+        repo.stage(&["b.txt"]).unwrap();
+        repo.create_commit("first", true).unwrap();
+
+        let repo = Repo::discover(&s.0).unwrap();
+        let log = repo.log(10).unwrap();
+        assert_eq!(log.len(), 1, "amended, not added");
+        assert_eq!(log[0].summary, "first");
+        assert_eq!(repo.commit(&log[0].id).unwrap().files.len(), 2);
     }
 }
