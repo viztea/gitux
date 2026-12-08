@@ -5,10 +5,31 @@
 use gitux_git::graph::GraphRow;
 use gitux_git::{CommitSummary, Label, LabelKind};
 use rune::tok;
-use rune_kit::Kit;
 use rune::{Color, El, Key, text_input, LineCap, Path, ScrollSpec, Shape, canvas_with, col, el, oklch, row, text};
 
-use crate::layout::{self, Column, Layout};
+/// The table's columns, left to right.
+#[derive(Clone, Copy, PartialEq)]
+enum Column {
+    Graph,
+    Description,
+    Author,
+    Date,
+    Commit,
+}
+
+impl Column {
+    const ALL: [Column; 5] = [Column::Graph, Column::Description, Column::Author, Column::Date, Column::Commit];
+
+    fn name(self) -> &'static str {
+        match self {
+            Column::Graph => "Graph",
+            Column::Description => "Description",
+            Column::Author => "Author",
+            Column::Date => "Date",
+            Column::Commit => "Commit",
+        }
+    }
+}
 use crate::style;
 use crate::{State, icons};
 
@@ -170,10 +191,10 @@ const AUTHOR_W: f32 = 150.0;
 const DATE_W: f32 = 104.0;
 const ID_W: f32 = 64.0;
 
-/// One table row: the layout's columns in order, each made by `cell`.
-fn table_row(layout: &Layout, h: f32, mut cell: impl FnMut(Column) -> Option<El>) -> El {
+/// One table row: every column in order, each made by `cell`.
+fn table_row(h: f32, mut cell: impl FnMut(Column) -> Option<El>) -> El {
     let mut r = row().w_full().h(h).px(style::GUTTER).gap(style::GUTTER).items_center();
-    for c in layout.shown() {
+    for c in Column::ALL {
         let Some(content) = cell(c) else { continue };
         r = r.child(match c {
             Column::Graph => content,
@@ -208,7 +229,7 @@ impl State {
 }
 
 /// The search field over the history, with how many commits match.
-fn search_bar(s: &State, shown: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+fn search_bar(s: &State, shown: usize, t: &tok::Theme) -> El {
     let field = text_input(&s.search, style::BODY)
         .key("search")
         .label("Search commits")
@@ -241,14 +262,14 @@ fn search_bar(s: &State, shown: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<
     if !s.search.text.trim().is_empty() {
         bar = bar.child(text(format!("{shown} of {}", s.commits.len())).font(style::MONO_SMALL).color(style::faint()));
     }
-    bar.child(layout::button(s, k, layer))
+    bar
 }
 
 fn row_key(id: &str) -> String {
     format!("commit:{id}")
 }
 
-pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn view(s: &State, t: &tok::Theme) -> El {
     if let Some(err) = &s.error {
         return col().key("history").grow(1.0).w_full().center().padding(24.0)
             .child(text(err.clone()).font(style::BODY).color(t.text_secondary));
@@ -263,8 +284,8 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let filtered = shown.len() != s.commits.len();
     // A filtered list has no graph, so its column shrinks to a sliver.
     let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * LANE_W };
-    let row_h = s.layout.row_h();
-    let header = table_row(&s.layout, style::STRIP_H, |c| match c {
+    let row_h = style::ROW_H;
+    let header = table_row(style::STRIP_H, |c| match c {
         Column::Graph => (!filtered).then(|| el().w(graph_w)),
         c => Some(head(c.name())),
     })
@@ -297,7 +318,7 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
             col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(summary_f).color(summary_c).truncate()),
         );
         let mut desc = Some(desc);
-        let r = table_row(&s.layout, row_h, |col| match col {
+        let r = table_row(row_h, |col| match col {
             // The graph only joins up when every row shows.
             Column::Graph => {
                 s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, row_h))
@@ -353,7 +374,7 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .child(search_bar(s, shown.len(), t, k, layer))
+        .child(search_bar(s, shown.len(), t))
         .child(style::hline())
         .child(header)
         .child(style::hline())

@@ -13,8 +13,12 @@ use crate::State;
 /// How many repositories the recent list keeps.
 const KEEP: usize = 12;
 
+/// `$XDG_CONFIG_HOME/gitux/recent`, or `~/.config/gitux/recent`.
 pub fn path() -> Option<PathBuf> {
-    crate::layout::Layout::path().and_then(|p| p.parent().map(|d| d.join("recent")))
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("gitux").join("recent"))
 }
 
 pub fn load(path: &Path) -> Vec<PathBuf> {
@@ -56,8 +60,6 @@ impl State {
                 return;
             }
         };
-        next.layout = std::mem::take(&mut self.layout);
-        next.layout_path = self.layout_path.take();
         next.recent = std::mem::take(&mut self.recent);
         next.recent_path = self.recent_path.take();
         let waker = self.waker.take();

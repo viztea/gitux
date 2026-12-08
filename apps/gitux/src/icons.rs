@@ -31,11 +31,9 @@ glyph!(STAGE, "stage", r#"<path d="M8 3.5v9"/><path d="M3.5 8h9"/>"#);
 glyph!(UNSTAGE, "unstage", r#"<path d="M3.5 8h9"/>"#);
 glyph!(STAGE_ALL, "stage-all", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M8 5v6"/><path d="M5 8h6"/>"#);
 glyph!(UNSTAGE_ALL, "unstage-all", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M5 8h6"/>"#);
-glyph!(LAYOUT, "layout", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M2.5 6h11"/><path d="M6.5 6v7.5"/>"#);
 glyph!(SEARCH, "search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M13.5 13.5 10.2 10.2"/>"#);
 glyph!(CHANGES, "changes", r#"<path d="M3.5 2.5h6l3 3v8h-9z"/><path d="M8 6.5v4"/><path d="M6 8.5h4"/>"#);
 glyph!(HISTORY, "history", r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>"#);
-glyph!(DRAG, "drag", r#"<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2"/>"#);
 glyph!(TAG, "tag", r#"<path d="M2.5 2.5h5.5l5.5 5.5-5.5 5.5-5.5-5.5z"/><circle cx="5.5" cy="5.5" r="1"/>"#);
 glyph!(
     REMOTE,
