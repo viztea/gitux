@@ -12,6 +12,7 @@ mod history;
 mod icons;
 mod layout;
 mod lines;
+mod repos;
 mod sidebar;
 mod style;
 mod toolbar;
@@ -143,6 +144,11 @@ struct State {
     layout_open: bool,
     /// The Layout popover's column list drag state.
     layout_sort: rune_kit::SortableState,
+    /// Repositories opened recently, newest first, and where that list is saved (none in tests).
+    recent: Vec<PathBuf>,
+    recent_path: Option<PathBuf>,
+    /// Whether the repository popover is open.
+    repo_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
 }
@@ -417,6 +423,11 @@ fn startup() -> State {
     if let Some(p) = &s.layout_path {
         s.layout = layout::Layout::load(p);
     }
+    s.recent_path = repos::path();
+    if let Some(p) = &s.recent_path {
+        s.recent = repos::load(p);
+    }
+    s.remember_repo();
     s
 }
 
@@ -529,6 +540,9 @@ fn main() {
                     let end = LineRef::new(DiffSide::New, 1);
                     s.diff.set_selection(Some(LineRange { file: 0, start, end }));
                 }
+            }),
+            ("repos", |s| {
+                s.repo_menu = true;
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
@@ -1059,5 +1073,42 @@ mod tests {
         assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
         press(&mut rt, "confirm-ok");
         assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
+    }
+
+    #[test]
+    fn open_a_repository_from_the_folder_picker_then_switch_back_from_recent() {
+        let first = Scratch::new("switch-a");
+        let second = Scratch::new("switch-b");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(first.0.clone());
+        s.remember_repo();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let first_name = rt.state.name.clone();
+
+        press(&mut rt, "repo-switcher");
+        assert!(rt.state.repo_menu);
+        press(&mut rt, "open-repo");
+        assert!(rt.file_dialog().is_some(), "the folder picker is up");
+        rt.resolve_file_dialog(Some(second.0.clone())).unwrap();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.notice, None);
+        assert_ne!(rt.state.name, first_name);
+        assert!(!rt.state.repo_menu);
+        assert_eq!(rt.state.recent.len(), 2);
+        assert_eq!(rt.state.recent[0], second.0.canonicalize().unwrap(), "newest first");
+
+        press(&mut rt, "repo-switcher");
+        let back = rt.state.recent[1].clone();
+        press(&mut rt, &format!("recent:{}", back.display()));
+        assert_eq!(rt.state.name, first_name);
+        assert_eq!(rt.state.recent[0], back);
+
+        let not_a_repo = std::env::temp_dir();
+        rt.update(|s, _| s.open_repo(&not_a_repo));
+        assert!(rt.state.notice.is_some(), "a folder outside any repository says so");
+        assert_eq!(rt.state.name, first_name, "and the open repository stays");
     }
 }

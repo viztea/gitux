@@ -177,7 +177,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(col().grow(1.0).min_w(0.0).child(text(s.name.clone()).font(style::STRONG).color(t.text).truncate()));
     let shell = col().key("sidebar").w(220.0).h_full().min_h(0.0).fill(style::panel());
     if s.error.is_some() {
-        return shell.child(title);
+        return shell.child(crate::repos::switcher(s, title, k, layer)).child(style::hline());
     }
     let head_line = match &s.head {
         Some(b) => b.clone(),
@@ -217,7 +217,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(rune::icon(&icons::BRANCH, 12.0).color(style::faint()))
         .child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate());
     shell
-        .child(title.child(branch))
+        .child(crate::repos::switcher(s, title.child(branch), k, layer))
         .child(style::hline())
         .child(el().h(4.0))
         .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
