@@ -9,15 +9,18 @@ mod changes;
 mod detail;
 mod history;
 mod sidebar;
+mod toolbar;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use gitux_git::graph::{self, GraphRow};
-use gitux_git::{Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, Repo, Side, Status};
+use gitux_git::{
+    Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Status,
+};
 use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, Latest, TextEdit, Tx, Waker, col, el, row, text};
+use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::diff::{DiffState, FileDiff};
 
 /// How many commits the history list loads.
@@ -39,6 +42,8 @@ struct Snapshot {
     repo: Repo,
     name: String,
     branches: Vec<Branch>,
+    remotes: Vec<String>,
+    tags: Vec<String>,
     head: Option<String>,
     status: Status,
     commits: Vec<CommitSummary>,
@@ -52,6 +57,8 @@ impl Snapshot {
         Ok(Snapshot {
             name: repo.name(),
             branches: repo.branches()?,
+            remotes: repo.remote_branches()?,
+            tags: repo.tags()?,
             head: repo.head_branch()?,
             status: repo.status()?,
             graph: graph::layout(&commits),
@@ -72,6 +79,9 @@ struct State {
     page: Page,
     name: String,
     branches: Vec<Branch>,
+    /// Remote-tracking branches and tags, for the sidebar.
+    remotes: Vec<String>,
+    tags: Vec<String>,
     head: Option<String>,
     commits: Vec<CommitSummary>,
     /// The branch graph's slice for each of `commits`, and how many lanes it is wide.
@@ -100,6 +110,14 @@ struct State {
     events: Option<mpsc::Receiver<Vec<PathBuf>>>,
     /// Background rereads started by the watcher; the newest one wins.
     loader: Latest<Result<Snapshot, String>>,
+    /// Wakes the window from other threads (set in `setup`).
+    waker: Option<Waker>,
+    /// The fetch, pull or push running in the background, and where its result arrives.
+    op: Option<(RemoteOp, mpsc::Receiver<Result<(), String>>)>,
+    /// The New Branch bar's name field, while the bar is open.
+    new_branch: Option<TextEdit>,
+    /// The branch whose context menu is open, and where it was opened.
+    branch_menu: Option<(String, PointerPress)>,
 }
 
 impl State {
@@ -131,6 +149,7 @@ impl State {
         use notify::Watcher;
 
         self.loader.set_waker(waker.clone());
+        self.waker = Some(waker.clone());
         let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
         let (send, recv) = mpsc::channel();
         let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
@@ -154,6 +173,14 @@ impl State {
     /// Takes the watcher's events and any finished background reread. Returns whether the
     /// state changed.
     fn poll(&mut self) -> bool {
+        if let Some((_, rx)) = &self.op
+            && let Ok(result) = rx.try_recv()
+        {
+            self.op = None;
+            self.notice = result.err();
+            self.refresh();
+            return true;
+        }
         let mut paths = Vec::new();
         if let Some(events) = &self.events {
             while let Ok(batch) = events.try_recv() {
@@ -180,12 +207,54 @@ impl State {
         }
     }
 
+    /// Starts `op` on a background thread unless one is already running.
+    fn start_op(&mut self, op: RemoteOp) {
+        if self.op.is_some() {
+            return;
+        }
+        let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
+        let (send, recv) = mpsc::channel();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let result = op.run(&root).map_err(|e| e.to_string());
+            if send.send(result).is_ok()
+                && let Some(w) = waker
+            {
+                w();
+            }
+        });
+        self.op = Some((op, recv));
+    }
+
+    /// Selects the commit `name` (a branch, remote branch or tag) points at, on the History
+    /// page, and scrolls it into view.
+    fn jump_to(&mut self, name: &str, tx: &mut Tx) {
+        let Some(i) = self.commits.iter().position(|c| c.labels.iter().any(|l| l.name == name)) else { return };
+        self.set_page(Page::History);
+        self.select(i);
+        tx.scroll_into_view(format!("commit:{}", self.commits[i].id));
+    }
+
+    /// Creates the branch named in the New Branch bar at HEAD and checks it out.
+    fn create_branch(&mut self) {
+        let Some(name) = self.new_branch.as_ref().map(|e| e.text.trim().to_string()) else { return };
+        if name.is_empty() {
+            self.notice = Some("Name the branch first.".into());
+            return;
+        }
+        if self.run(|r| r.create_branch(&name, true)) {
+            self.new_branch = None;
+        }
+    }
+
     /// Shows `snap`, keeping the selected commit, file and change where they still exist.
     fn apply(&mut self, snap: Snapshot) {
         let selected_id = self.selected.and_then(|i| self.commits.get(i)).map(|c| c.id.clone());
         let selected_file = self.selected_file;
         self.name = snap.name;
         self.branches = snap.branches;
+        self.remotes = snap.remotes;
+        self.tags = snap.tags;
         self.head = snap.head;
         self.status = snap.status;
         self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
@@ -333,7 +402,12 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(true);
+    let k = rune_kit::Kit::neutral(cx.system_dark());
+    let mut overlays = Vec::new();
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    if s.repo.is_some() {
+        main = main.child(toolbar::view(s, &k, &t)).child(el().w_full().h(1.0).fill(t.separator));
+    }
     match s.page {
         Page::History => {
             main = main.child(history::view(s, &t));
@@ -346,13 +420,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(msg) = &s.notice {
         main = main.child(notice(msg, &t));
     }
-    row()
+    let body = row()
         .w_full()
         .h_full()
         .fill(t.bg)
-        .child(sidebar::view(s, &t))
+        .child(sidebar::view(s, &k, &t, &mut overlays))
         .child(el().w(1.0).h_full().fill(t.separator))
-        .child(main)
+        .child(main);
+    rune_kit::root(body, overlays)
 }
 
 fn main() {
@@ -368,6 +443,12 @@ fn main() {
                     _ => None,
                 };
                 s.toggle_file(modified.unwrap_or(0));
+            }),
+            ("menu", |s| {
+                let other = s.branches.iter().find(|b| !b.is_head).map(|b| b.name.clone());
+                if let Some(b) = other {
+                    s.branch_menu = Some((b, PointerPress { x: 120.0, y: 360.0 }));
+                }
             }),
             ("notice", |s| {
                 s.set_page(Page::Changes);
@@ -387,7 +468,7 @@ fn main() {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use rune::{Env, Key, KeyEvent, Runtime};
@@ -582,5 +663,96 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(s.status.is_clean());
+    }
+
+    #[test]
+    fn new_branch_bar_creates_and_checks_out_a_branch() {
+        let repo = Scratch::new("newbranch");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+
+        press(&mut rt, "new-branch");
+        assert!(rt.find("new-branch-bar").is_some());
+        rt.key(KeyEvent::from(Key::Text("feature/x".into())));
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.new_branch.as_ref().map(|e| e.text.as_str()), Some("feature/x"), "the field has focus");
+        press(&mut rt, "new-branch-create");
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(rt.state.head.as_deref(), Some("feature/x"));
+        assert!(rt.state.new_branch.is_none(), "the bar closes");
+        assert!(rt.find("branch:feature/x").is_some());
+    }
+
+    #[test]
+    fn a_branch_context_menu_merges_and_deletes() {
+        let repo = Scratch::new("menu");
+        repo.git(&["checkout", "-q", "other"]);
+        std::fs::write(repo.0.join("o.txt"), "o\n").unwrap();
+        repo.git(&["add", "o.txt"]);
+        repo.git(&["commit", "-q", "-m", "on other"]);
+        repo.git(&["checkout", "-q", "main"]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+
+        // Clicking a branch jumps to its commit.
+        press(&mut rt, "branch:other");
+        let at = rt.state.selected.map(|i| rt.state.commits[i].summary.clone());
+        assert_eq!(at.as_deref(), Some("on other"));
+
+        let open_menu = |rt: &mut Runtime<State>| {
+            let (x, y) = rt.find("branch:other").unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        open_menu(&mut rt);
+        assert!(rt.state.branch_menu.is_some());
+        press(&mut rt, "menu:merge");
+        assert_eq!(rt.state.notice, None);
+        assert!(rt.state.branch_menu.is_none());
+        let main = rt.state.commits.iter().find(|c| c.labels.iter().any(|l| l.name == "main")).unwrap();
+        assert_eq!(main.summary, "on other", "main fast-forwarded to other");
+
+        open_menu(&mut rt);
+        press(&mut rt, "menu:delete");
+        assert_eq!(rt.state.notice, None);
+        assert!(rt.state.branches.iter().all(|b| b.name != "other"));
+        assert!(rt.find("branch:other").is_none());
+    }
+
+    #[test]
+    fn push_runs_in_the_background_and_publishes_the_branch() {
+        let repo = Scratch::new("push");
+        let bare = repo.0.with_extension("bare");
+        std::fs::remove_dir_all(&bare).ok();
+        repo.git(&["init", "-q", "--bare", bare.to_str().unwrap()]);
+        repo.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "op:push");
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while rt.state.op.is_some() {
+            assert!(std::time::Instant::now() < deadline, "push never finished");
+            rt.update(|s, _| {
+                s.poll();
+            });
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(rt.state.remotes, ["origin/main"], "the first push sets an upstream on origin");
+        let pushed = std::process::Command::new("git")
+            .args(["--git-dir", bare.to_str().unwrap(), "rev-parse", "--verify", "-q", "refs/heads/main"])
+            .status()
+            .unwrap();
+        assert!(pushed.success());
+        std::fs::remove_dir_all(&bare).ok();
     }
 }

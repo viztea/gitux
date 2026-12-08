@@ -8,7 +8,7 @@
 pub mod graph;
 mod worktree;
 
-pub use worktree::{Side, Status};
+pub use worktree::{RemoteOp, Side, Status};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -263,6 +263,32 @@ impl Repo {
         Ok(out)
     }
 
+    /// Remote-tracking branches (`origin/main`), sorted, without symbolic ones like `origin/HEAD`.
+    pub fn remote_branches(&self) -> Result<Vec<String>, Error> {
+        let refs = self.repo.references().map_err(read_err)?;
+        let mut out = Vec::new();
+        for r in refs.remote_branches().map_err(read_err)? {
+            let r = r.map_err(read_err)?;
+            if matches!(r.target(), gix::refs::TargetRef::Symbolic(_)) {
+                continue;
+            }
+            out.push(r.name().shorten().to_string());
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Tag names, sorted.
+    pub fn tags(&self) -> Result<Vec<String>, Error> {
+        let refs = self.repo.references().map_err(read_err)?;
+        let mut out = Vec::new();
+        for r in refs.tags().map_err(read_err)? {
+            out.push(r.map_err(read_err)?.name().shorten().to_string());
+        }
+        out.sort();
+        Ok(out)
+    }
+
     /// Up to `limit` commits reachable from HEAD or any branch, local or remote, newest first.
     /// Empty for a repository with no commits yet.
     pub fn log(&self, limit: usize) -> Result<Vec<CommitSummary>, Error> {
@@ -385,7 +411,7 @@ impl Repo {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::process::Command;
@@ -662,5 +688,67 @@ mod tests {
 
         let same = children_first(vec![c("c", &["b"], 5), c("b", &["a"], 5), c("a", &[], 5)]);
         assert_eq!(same.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn fetch_pull_push_and_branch_commands_against_a_local_remote() {
+        // origin: a bare repository seeded from `seed`; work: a clone of it.
+        let seed = Scratch::new("remote-seed");
+        seed.write("a.txt", "one\n");
+        seed.git(&["add", "-A"]);
+        seed.commit("first");
+        let bare = seed.0.with_extension("bare");
+        std::fs::remove_dir_all(&bare).ok();
+        let ok = Command::new("git").args(["clone", "-q", "--bare"]).arg(&seed.0).arg(&bare).status().unwrap();
+        assert!(ok.success());
+        let work = seed.0.with_extension("work");
+        std::fs::remove_dir_all(&work).ok();
+        let ok = Command::new("git").args(["clone", "-q"]).arg(&bare).arg(&work).status().unwrap();
+        assert!(ok.success());
+        let w = Scratch(work.clone());
+        for (k, v) in [("user.name", "Tester"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            w.git(&["config", k, v]);
+        }
+
+        let repo = Repo::discover(&work).unwrap();
+        assert_eq!(repo.remote_branches().unwrap(), ["origin/main"]);
+
+        // A new branch has no upstream: the first push sets one on origin.
+        repo.create_branch("topic", true).unwrap();
+        w.commit("on topic");
+        RemoteOp::Push.run(&work).unwrap();
+        RemoteOp::Fetch.run(&work).unwrap();
+        let repo = Repo::discover(&work).unwrap();
+        assert_eq!(repo.remote_branches().unwrap(), ["origin/main", "origin/topic"]);
+
+        // Someone else pushes to main; pull brings it in.
+        seed.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+        seed.commit("from elsewhere");
+        seed.git(&["push", "-q", "origin", "main"]);
+        repo.checkout("main").unwrap();
+        RemoteOp::Pull.run(&work).unwrap();
+        let repo = Repo::discover(&work).unwrap();
+        let log = repo.log(10).unwrap();
+        let pulled = log.iter().find(|c| c.summary == "from elsewhere").expect("pulled commit in the log");
+        assert!(pulled.labels.iter().any(|l| l.name == "main" && l.kind == LabelKind::Branch { head: true }));
+
+        // An unpushed, unmerged branch: a safe delete refuses.
+        repo.create_branch("wip", true).unwrap();
+        w.commit("unfinished");
+        repo.checkout("main").unwrap();
+        assert!(matches!(repo.delete_branch("wip"), Err(Error::Git(_))));
+
+        repo.merge("topic").unwrap();
+        repo.delete_branch("topic").unwrap();
+        repo.checkout_remote("origin/topic").unwrap();
+        assert_eq!(Repo::discover(&work).unwrap().head_branch().unwrap().as_deref(), Some("topic"));
+
+        s_tag(&w);
+        assert_eq!(Repo::discover(&work).unwrap().tags().unwrap(), ["v1"]);
+        std::fs::remove_dir_all(&bare).ok();
+    }
+
+    fn s_tag(s: &Scratch) {
+        s.git(&["tag", "v1"]);
     }
 }

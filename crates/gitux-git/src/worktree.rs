@@ -102,30 +102,108 @@ fn parse_status(out: &[u8]) -> Status {
     st
 }
 
+/// Runs `git` in `root` with `args`, feeding it `stdin`; returns its stdout, or its stderr as
+/// [`Error::Git`] when it fails. Never prompts: credentials come from helpers or an SSH agent.
+pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()))
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| Error::Git(format!("running git: {e}")))?;
+    if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        pipe.write_all(input).map_err(|e| Error::Git(format!("writing to git: {e}")))?;
+    }
+    let out = child.wait_with_output().map_err(|e| Error::Git(format!("running git: {e}")))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(Error::Git(if msg.is_empty() { format!("git {} failed", args.join(" ")) } else { msg }))
+    }
+}
+
+/// A command that talks to a remote. These can take a while, so they take the repository's
+/// root rather than a [`Repo`] and can run on any thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteOp {
+    /// Fetches every remote, pruning branches deleted there.
+    Fetch,
+    /// Pulls the current branch's upstream, as configured (merge or rebase).
+    Pull,
+    /// Pushes the current branch; the first push of a branch sets its upstream on `origin`
+    /// (or the only remote).
+    Push,
+}
+
+impl RemoteOp {
+    /// What the toolbar says while it runs.
+    pub fn progress(self) -> &'static str {
+        match self {
+            RemoteOp::Fetch => "Fetching…",
+            RemoteOp::Pull => "Pulling…",
+            RemoteOp::Push => "Pushing…",
+        }
+    }
+
+    pub fn run(self, root: &Path) -> Result<(), Error> {
+        match self {
+            RemoteOp::Fetch => run_git(root, &["fetch", "--all", "--prune", "--quiet"], None).map(drop),
+            RemoteOp::Pull => run_git(root, &["pull", "--quiet"], None).map(drop),
+            RemoteOp::Push => {
+                let has_upstream = run_git(root, &["rev-parse", "--abbrev-ref", "@{upstream}"], None).is_ok();
+                if has_upstream {
+                    return run_git(root, &["push", "--quiet"], None).map(drop);
+                }
+                let remotes = run_git(root, &["remote"], None)?;
+                let remotes = String::from_utf8_lossy(&remotes);
+                let remote = match remotes.lines().find(|r| *r == "origin").or_else(|| remotes.lines().next()) {
+                    Some(r) => r.to_string(),
+                    None => return Err(Error::Git("This repository has no remote to push to.".into())),
+                };
+                run_git(root, &["push", "--quiet", "--set-upstream", &remote, "HEAD"], None).map(drop)
+            }
+        }
+    }
+}
+
 impl Repo {
-    /// Runs `git` in the working tree with `args`, feeding it `stdin`; returns its stdout, or its
-    /// stderr as [`Error::Git`] when it fails.
     fn git(&self, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C")
-            .arg(self.root())
-            .args(args)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| Error::Git(format!("running git: {e}")))?;
-        if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(input).map_err(|e| Error::Git(format!("writing to git: {e}")))?;
-        }
-        let out = child.wait_with_output().map_err(|e| Error::Git(format!("running git: {e}")))?;
-        if out.status.success() {
-            Ok(out.stdout)
+        run_git(self.root(), args, stdin)
+    }
+
+    /// Creates branch `name` at HEAD, checking it out when `checkout` is set.
+    pub fn create_branch(&self, name: &str, checkout: bool) -> Result<(), Error> {
+        if checkout {
+            self.git(&["switch", "-q", "-c", name], None).map(drop)
         } else {
-            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(Error::Git(if msg.is_empty() { format!("git {} failed", args.join(" ")) } else { msg }))
+            self.git(&["branch", name], None).map(drop)
         }
+    }
+
+    /// Deletes local branch `name` if it's merged; git refuses otherwise, and says why.
+    pub fn delete_branch(&self, name: &str) -> Result<(), Error> {
+        self.git(&["branch", "-d", name], None).map(drop)
+    }
+
+    /// Merges `name` into the current branch.
+    pub fn merge(&self, name: &str) -> Result<(), Error> {
+        self.git(&["merge", "--no-edit", name], None).map(drop)
+    }
+
+    /// Checks out remote-tracking branch `remote_branch` (such as `origin/feature`) as a local
+    /// branch of the same short name tracking it, or switches to that local branch if it exists.
+    pub fn checkout_remote(&self, remote_branch: &str) -> Result<(), Error> {
+        let local = remote_branch.split_once('/').map_or(remote_branch, |(_, b)| b);
+        if self.git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{local}")], None).is_ok() {
+            return self.checkout(local);
+        }
+        self.git(&["switch", "-q", "--track", "-c", local, remote_branch], None).map(drop)
     }
 
     /// What's staged and what isn't. Untracked files are listed one by one, as added.
@@ -276,7 +354,7 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
