@@ -6,6 +6,9 @@
 #![forbid(unsafe_code)]
 
 pub mod graph;
+mod worktree;
+
+pub use worktree::{Side, Status};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,9 @@ pub enum Error {
     NotARepo { path: PathBuf, reason: String },
     #[error("reading the repository: {0}")]
     Read(String),
+    /// A `git` command failed; holds what it printed to stderr.
+    #[error("{0}")]
+    Git(String),
 }
 
 fn read_err(e: impl std::fmt::Display) -> Error {
@@ -83,6 +89,8 @@ pub enum ChangeKind {
     Renamed,
     /// Copied from another path, maybe with edits.
     Copied,
+    /// Unmerged: both sides changed it and the merge stopped for a person to resolve it.
+    Conflicted,
 }
 
 /// One file a commit touched.
@@ -526,5 +534,56 @@ mod tests {
         assert_eq!(by_summary("on main").parents, std::slice::from_ref(&base));
         assert_eq!(by_summary("on side").parents, [base]);
         assert!(by_summary("base").parents.is_empty());
+    }
+
+    #[test]
+    fn stage_unstage_and_commit_move_changes_through_the_index() {
+        let s = Scratch::new("worktree");
+        s.write("a.txt", "one\n");
+        let repo = Repo::discover(&s.0).unwrap();
+
+        // A fresh repository: no HEAD yet, so unstaging falls back to `git rm --cached`.
+        let st = repo.status().unwrap();
+        assert_eq!(st.unstaged.len(), 1);
+        assert_eq!(st.unstaged[0].kind, ChangeKind::Added);
+        repo.stage(&["a.txt"]).unwrap();
+        assert_eq!(repo.status().unwrap().staged.len(), 1);
+        repo.unstage(&["a.txt"]).unwrap();
+        assert!(repo.status().unwrap().staged.is_empty());
+
+        repo.stage(&["a.txt"]).unwrap();
+        let v = repo.working_versions(Side::Staged, &repo.status().unwrap().staged[0]).unwrap();
+        assert_eq!(v, FileVersions { old: None, new: Some(b"one\n".to_vec()) });
+        s.git(&["config", "user.name", "Tester"]);
+        s.git(&["config", "user.email", "t@example.com"]);
+        s.git(&["config", "commit.gpgsign", "false"]);
+        repo.create_commit("first\n\nbody").unwrap();
+        assert!(repo.status().unwrap().is_clean());
+
+        s.write("a.txt", "two\n");
+        let st = repo.status().unwrap();
+        assert_eq!(st.unstaged[0].kind, ChangeKind::Modified);
+        let v = repo.working_versions(Side::Unstaged, &st.unstaged[0]).unwrap();
+        assert_eq!(v, FileVersions { old: Some(b"one\n".to_vec()), new: Some(b"two\n".to_vec()) });
+
+        repo.stage(&["a.txt"]).unwrap();
+        repo.unstage(&["a.txt"]).unwrap();
+        assert!(repo.status().unwrap().staged.is_empty(), "unstaging with a HEAD resets the index entry");
+
+        let err = repo.create_commit("nothing staged").unwrap_err();
+        assert!(matches!(err, Error::Git(_)), "{err}");
+    }
+
+    #[test]
+    fn checkout_switches_branches_and_reports_why_it_cannot() {
+        let s = Scratch::new("checkout");
+        s.write("f.txt", "base\n");
+        s.git(&["add", "-A"]);
+        s.commit("base");
+        s.git(&["branch", "other"]);
+        let repo = Repo::discover(&s.0).unwrap();
+        repo.checkout("other").unwrap();
+        assert_eq!(Repo::discover(&s.0).unwrap().head_branch().unwrap().as_deref(), Some("other"));
+        assert!(matches!(repo.checkout("missing"), Err(Error::Git(_))));
     }
 }

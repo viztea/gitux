@@ -1,0 +1,260 @@
+//! The working copy: what's staged, what isn't, and the commands that move changes between
+//! them, commit them and switch branches.
+//!
+//! Reads go through gix where it's straightforward. Status and every write shell out to the
+//! `git` command, as Fork does, so hooks, signing, `.gitattributes` filters and the user's
+//! config all behave exactly as on the command line.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::{ChangeKind, Error, FileChange, FileVersions, Repo, read_err};
+
+/// Which half of the working copy a change sits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// In the index, ready to commit: HEAD → index.
+    Staged,
+    /// In the working tree only: index → files on disk. Includes untracked files.
+    Unstaged,
+}
+
+/// The working copy's changes, each list sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Status {
+    pub staged: Vec<FileChange>,
+    pub unstaged: Vec<FileChange>,
+}
+
+impl Status {
+    pub fn is_clean(&self) -> bool {
+        self.staged.is_empty() && self.unstaged.is_empty()
+    }
+
+    pub fn side(&self, side: Side) -> &[FileChange] {
+        match side {
+            Side::Staged => &self.staged,
+            Side::Unstaged => &self.unstaged,
+        }
+    }
+}
+
+fn kind(c: u8) -> Option<ChangeKind> {
+    Some(match c {
+        b'M' | b'T' => ChangeKind::Modified,
+        b'A' => ChangeKind::Added,
+        b'D' => ChangeKind::Deleted,
+        b'R' => ChangeKind::Renamed,
+        b'C' => ChangeKind::Copied,
+        _ => return None,
+    })
+}
+
+/// Parses `git status --porcelain=v2 -z` output.
+fn parse_status(out: &[u8]) -> Status {
+    let mut st = Status::default();
+    let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    while let Some(rec) = fields.next() {
+        match rec.first() {
+            Some(b'1') => {
+                // 1 XY sub mH mI mW hH hI path
+                let parts: Vec<&[u8]> = rec.splitn(9, |b| *b == b' ').collect();
+                let (Some(xy), Some(path)) = (parts.get(1), parts.get(8)) else { continue };
+                let path = text(path);
+                if let Some(k) = kind(xy[0]) {
+                    st.staged.push(FileChange { path: path.clone(), from: None, kind: k });
+                }
+                if let Some(k) = kind(xy[1]) {
+                    st.unstaged.push(FileChange { path, from: None, kind: k });
+                }
+            }
+            Some(b'2') => {
+                // 2 XY sub mH mI mW hH hI Xscore path, then the original path as its own field.
+                let parts: Vec<&[u8]> = rec.splitn(10, |b| *b == b' ').collect();
+                let from = fields.next().map(text);
+                let (Some(xy), Some(path)) = (parts.get(1), parts.get(9)) else { continue };
+                let path = text(path);
+                if let Some(k) = kind(xy[0]) {
+                    let from = matches!(k, ChangeKind::Renamed | ChangeKind::Copied).then(|| from.clone()).flatten();
+                    st.staged.push(FileChange { path: path.clone(), from, kind: k });
+                }
+                if let Some(k) = kind(xy[1]) {
+                    st.unstaged.push(FileChange { path, from: None, kind: k });
+                }
+            }
+            Some(b'u') => {
+                // u XY sub m1 m2 m3 mW h1 h2 h3 path
+                let parts: Vec<&[u8]> = rec.splitn(11, |b| *b == b' ').collect();
+                if let Some(path) = parts.get(10) {
+                    st.unstaged.push(FileChange { path: text(path), from: None, kind: ChangeKind::Conflicted });
+                }
+            }
+            Some(b'?') => {
+                st.unstaged.push(FileChange { path: text(&rec[2..]), from: None, kind: ChangeKind::Added });
+            }
+            _ => {}
+        }
+    }
+    st.staged.sort_by(|a, b| a.path.cmp(&b.path));
+    st.unstaged.sort_by(|a, b| a.path.cmp(&b.path));
+    st
+}
+
+impl Repo {
+    /// Runs `git` in the working tree with `args`, feeding it `stdin`; returns its stdout, or its
+    /// stderr as [`Error::Git`] when it fails.
+    fn git(&self, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(self.root())
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| Error::Git(format!("running git: {e}")))?;
+        if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            pipe.write_all(input).map_err(|e| Error::Git(format!("writing to git: {e}")))?;
+        }
+        let out = child.wait_with_output().map_err(|e| Error::Git(format!("running git: {e}")))?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(Error::Git(if msg.is_empty() { format!("git {} failed", args.join(" ")) } else { msg }))
+        }
+    }
+
+    /// What's staged and what isn't. Untracked files are listed one by one, as added.
+    pub fn status(&self) -> Result<Status, Error> {
+        let out = self.git(&["status", "--porcelain=v2", "-z", "--untracked-files=all"], None)?;
+        Ok(parse_status(&out))
+    }
+
+    /// Whether HEAD names a commit yet (false in a fresh repository).
+    fn has_head(&self) -> bool {
+        self.repo.head_id().is_ok()
+    }
+
+    /// Stages `paths` as they are on disk, deletions included.
+    pub fn stage(&self, paths: &[&str]) -> Result<(), Error> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec!["add", "-A", "--"];
+        args.extend_from_slice(paths);
+        self.git(&args, None).map(drop)
+    }
+
+    /// Takes `paths` out of the index back to HEAD, leaving the files on disk alone.
+    pub fn unstage(&self, paths: &[&str]) -> Result<(), Error> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut args: Vec<&str> =
+            if self.has_head() { vec!["reset", "-q", "--"] } else { vec!["rm", "-q", "-r", "--cached", "--"] };
+        args.extend_from_slice(paths);
+        self.git(&args, None).map(drop)
+    }
+
+    /// Commits what's staged with `message`, running hooks and signing as configured.
+    pub fn create_commit(&self, message: &str) -> Result<(), Error> {
+        self.git(&["commit", "-q", "-F", "-"], Some(message.as_bytes())).map(drop)
+    }
+
+    /// Checks out the local branch `name`. Fails, changing nothing, when local changes would be
+    /// overwritten.
+    pub fn checkout(&self, name: &str) -> Result<(), Error> {
+        self.git(&["switch", "-q", name], None).map(drop)
+    }
+
+    /// Both sides of a working-copy change: HEAD and the index for a staged change, the index
+    /// and the file on disk for an unstaged one.
+    pub fn working_versions(&self, side: Side, change: &FileChange) -> Result<FileVersions, Error> {
+        let old_path = change.from.as_deref().unwrap_or(&change.path);
+        match side {
+            Side::Staged => {
+                let old = match change.kind {
+                    ChangeKind::Added => None,
+                    _ => self.head_blob(old_path)?,
+                };
+                let new = match change.kind {
+                    ChangeKind::Deleted => None,
+                    _ => self.index_blob(&change.path)?,
+                };
+                Ok(FileVersions { old, new })
+            }
+            Side::Unstaged => {
+                let old = self.index_blob(old_path)?;
+                let new = match change.kind {
+                    ChangeKind::Deleted => None,
+                    _ => read_file(&self.root().join(&change.path))?,
+                };
+                Ok(FileVersions { old, new })
+            }
+        }
+    }
+
+    fn head_blob(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        let Ok(head) = self.repo.head_commit() else { return Ok(None) };
+        self.blob_at(&head.tree().map_err(read_err)?, path)
+    }
+
+    fn index_blob(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        let index = self.repo.index_or_empty().map_err(read_err)?;
+        let Some(entry) = index.entry_by_path(path.into()) else { return Ok(None) };
+        let blob = self.repo.find_object(entry.id).map_err(read_err)?;
+        Ok(Some(blob.detach().data))
+    }
+}
+
+fn read_file(path: &Path) -> Result<Option<Vec<u8>>, Error> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(read_err(e)),
+        Ok(m) if m.is_symlink() => {
+            let target = std::fs::read_link(path).map_err(read_err)?;
+            Ok(Some(target.to_string_lossy().into_owned().into_bytes()))
+        }
+        Ok(m) if m.is_dir() => Ok(None),
+        Ok(_) => std::fs::read(path).map(Some).map_err(read_err),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ordinary_renamed_unmerged_and_untracked_records() {
+        let out = b"1 M. N... 100644 100644 100644 aaa bbb staged.txt\0\
+1 .M N... 100644 100644 100644 aaa bbb edited.txt\0\
+1 MD N... 100644 100644 000000 aaa bbb both.txt\0\
+2 R. N... 100644 100644 100644 aaa bbb R100 new name.txt\0old name.txt\0\
+u UU N... 100644 100644 100644 100644 a b c fight.txt\0\
+? new dir/file.txt\0";
+        let st = parse_status(out);
+        let f = |path: &str, from: Option<&str>, kind| FileChange { path: path.into(), from: from.map(Into::into), kind };
+        assert_eq!(
+            st.staged,
+            [
+                f("both.txt", None, ChangeKind::Modified),
+                f("new name.txt", Some("old name.txt"), ChangeKind::Renamed),
+                f("staged.txt", None, ChangeKind::Modified),
+            ]
+        );
+        assert_eq!(
+            st.unstaged,
+            [
+                f("both.txt", None, ChangeKind::Deleted),
+                f("edited.txt", None, ChangeKind::Modified),
+                f("fight.txt", None, ChangeKind::Conflicted),
+                f("new dir/file.txt", None, ChangeKind::Added),
+            ]
+        );
+    }
+}

@@ -1,29 +1,42 @@
 //! gitux: a native Git client. `cargo run -p gitux [path]` opens the repository containing
 //! `path` (default: the current directory); `-- --snap gitux.png` renders it headless, and
-//! `--scene selected` shows the newest commit selected, `--scene diff` the diff of its first modified file.
+//! `--scene selected` shows the newest commit selected, `--scene diff` the diff of its first
+//! modified file, `--scene changes` the Local Changes page.
 
 #![forbid(unsafe_code)]
 
+mod changes;
 mod detail;
 mod history;
 mod sidebar;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gitux_git::graph::{self, GraphRow};
-use gitux_git::{Branch, ChangeKind, CommitDetail, CommitSummary, Repo};
+use gitux_git::{Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, Repo, Side, Status};
+use rune::tok::{self, type_};
+use rune::{AppSpec, Cx, El, TextEdit, col, el, row, text};
 use rune_kit::diff::{DiffState, FileDiff};
-use rune::tok;
-use rune::{AppSpec, Cx, El, col, el, row};
 
 /// How many commits the history list loads.
 const LOG_LIMIT: usize = 500;
 
-/// What the window shows: a snapshot read from the repository when it opens, and the commit
-/// the user has selected.
+/// The main area's two pages, as Fork's sidebar switches between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Page {
+    /// The working copy: unstaged and staged files and the commit box.
+    Changes,
+    /// The commit history with the detail pane.
+    #[default]
+    History,
+}
+
+/// What the window shows: a snapshot read from the repository, reread after every change gitux
+/// makes, and what the user has selected.
 #[derive(Default)]
 struct State {
     repo: Option<Repo>,
+    page: Page,
     name: String,
     branches: Vec<Branch>,
     head: Option<String>,
@@ -41,6 +54,13 @@ struct State {
     /// The selected file's diff, or why it couldn't be read.
     diff: DiffState,
     diff_error: Option<String>,
+    /// The working copy's changes.
+    status: Status,
+    /// The change shown on the Local Changes page.
+    selected_change: Option<(Side, String)>,
+    commit_message: TextEdit,
+    /// The last git command's failure, shown in a bar until dismissed.
+    notice: Option<String>,
 }
 
 impl State {
@@ -51,20 +71,105 @@ impl State {
         }
     }
 
-    fn try_load(path: &std::path::Path) -> Result<Self, gitux_git::Error> {
-        let repo = Repo::discover(path)?;
+    fn try_load(path: &Path) -> Result<Self, gitux_git::Error> {
+        let mut s = State::default();
+        s.read(Repo::discover(path)?)?;
+        Ok(s)
+    }
+
+    /// Reads everything the window shows from `repo` and keeps it.
+    fn read(&mut self, repo: Repo) -> Result<(), gitux_git::Error> {
         let commits = repo.log(LOG_LIMIT)?;
         let graph = graph::layout(&commits);
-        Ok(State {
-            name: repo.name(),
-            branches: repo.branches()?,
-            head: repo.head_branch()?,
-            graph_width: graph.iter().map(GraphRow::width).max().unwrap_or(0),
-            graph,
-            commits,
-            repo: Some(repo),
-            ..State::default()
-        })
+        self.name = repo.name();
+        self.branches = repo.branches()?;
+        self.head = repo.head_branch()?;
+        self.status = repo.status()?;
+        self.graph_width = graph.iter().map(GraphRow::width).max().unwrap_or(0);
+        self.graph = graph;
+        self.commits = commits;
+        self.repo = Some(repo);
+        Ok(())
+    }
+
+    /// Rereads the repository after a change, from gitux or from outside, keeping the selected
+    /// commit and change where they still exist.
+    fn refresh(&mut self) {
+        let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
+        let selected_id = self.selected.and_then(|i| self.commits.get(i)).map(|c| c.id.clone());
+        let selected_file = self.selected_file;
+        let result = Repo::discover(&root).and_then(|repo| self.read(repo));
+        if let Err(e) = result {
+            self.notice = Some(e.to_string());
+            return;
+        }
+
+        self.selected = None;
+        self.detail = None;
+        self.selected_file = None;
+        if let Some(i) = selected_id.and_then(|id| self.commits.iter().position(|c| c.id == id)) {
+            self.select(i);
+            if self.page == Page::History
+                && let Some(f) = selected_file
+            {
+                self.toggle_file(f);
+            }
+        }
+        if self.page == Page::Changes {
+            match self.selected_change.take() {
+                Some((side, path)) if self.status.side(side).iter().any(|f| f.path == path) => {
+                    self.select_change(side, &path);
+                }
+                _ => self.clear_diff(),
+            }
+        }
+    }
+
+    /// Runs a git command against the repository, then rereads it; a failure goes to `notice`.
+    fn run(&mut self, f: impl FnOnce(&Repo) -> Result<(), gitux_git::Error>) -> bool {
+        let Some(repo) = &self.repo else { return false };
+        let result = f(repo);
+        let ok = result.is_ok();
+        self.notice = result.err().map(|e| e.to_string());
+        self.refresh();
+        ok
+    }
+
+    fn set_page(&mut self, page: Page) {
+        if self.page == page {
+            return;
+        }
+        self.page = page;
+        self.selected_file = None;
+        self.selected_change = None;
+        self.clear_diff();
+    }
+
+    fn clear_diff(&mut self) {
+        self.diff.set_files(Vec::new());
+        self.diff_error = None;
+    }
+
+    /// Shows the diff between the two sides of `change`, or why they couldn't be read.
+    fn show_diff(&mut self, versions: Result<FileVersions, gitux_git::Error>, change: &FileChange) {
+        match versions {
+            Ok(v) => {
+                fn text(b: &Option<Vec<u8>>) -> String {
+                    b.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
+                }
+                let (old_path, new_path) = match change.kind {
+                    ChangeKind::Added => (None, Some(change.path.clone())),
+                    ChangeKind::Deleted => (Some(change.path.clone()), None),
+                    _ => (Some(change.from.clone().unwrap_or_else(|| change.path.clone())), Some(change.path.clone())),
+                };
+                self.diff.set_files(vec![FileDiff::between(old_path, new_path, &text(&v.old), &text(&v.new))]);
+                self.diff_error = None;
+            }
+            Err(e) => {
+                self.diff.set_files(Vec::new());
+                self.diff_error = Some(e.to_string());
+            }
+        }
     }
 
     /// Selects commit `i` and reads its details. Out-of-range indexes are ignored.
@@ -76,8 +181,7 @@ impl State {
         self.selected = Some(i);
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.selected_file = None;
-        self.diff.set_files(Vec::new());
-        self.diff_error = None;
+        self.clear_diff();
     }
 
     /// Shows the diff of file `i` of the selected commit, or goes back to the commit info when
@@ -85,31 +189,14 @@ impl State {
     fn toggle_file(&mut self, i: usize) {
         if self.selected_file == Some(i) {
             self.selected_file = None;
-            self.diff.set_files(Vec::new());
-            self.diff_error = None;
+            self.clear_diff();
             return;
         }
         let (Some(repo), Some(Ok(d))) = (&self.repo, &self.detail) else { return };
-        let Some(f) = d.files.get(i) else { return };
+        let Some(f) = d.files.get(i).cloned() else { return };
+        let versions = repo.file_versions(&d.id, &f);
         self.selected_file = Some(i);
-        match repo.file_versions(&d.id, f) {
-            Ok(v) => {
-                fn text(b: &Option<Vec<u8>>) -> String {
-                    b.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
-                }
-                let (old_path, new_path) = match f.kind {
-                    ChangeKind::Added => (None, Some(f.path.clone())),
-                    ChangeKind::Deleted => (Some(f.path.clone()), None),
-                    _ => (Some(f.from.clone().unwrap_or_else(|| f.path.clone())), Some(f.path.clone())),
-                };
-                self.diff.set_files(vec![FileDiff::between(old_path, new_path, &text(&v.old), &text(&v.new))]);
-                self.diff_error = None;
-            }
-            Err(e) => {
-                self.diff.set_files(Vec::new());
-                self.diff_error = Some(e.to_string());
-            }
-        }
+        self.show_diff(versions, &f);
     }
 
     /// Moves the selection by `delta` rows, clamped to the list; with nothing selected, selects
@@ -140,11 +227,35 @@ fn format_time(seconds: i64) -> String {
         .unwrap_or_default()
 }
 
+/// The last failure, in a bar across the bottom; a click dismisses it.
+fn notice(msg: &str, t: &tok::Theme) -> El {
+    row()
+        .key("notice")
+        .w_full()
+        .px(16.0)
+        .py(8.0)
+        .gap(12.0)
+        .items_center()
+        .fill(rune::oklch(0.45, 0.14, 25.0).alpha(0.35))
+        .on_press(|s: &mut State| s.notice = None)
+        .child(col().grow(1.0).min_w(0.0).child(text(msg.to_string()).font(type_::BODY).color(t.text).w_full().wrap_anywhere()))
+        .child(text("Dismiss").font(type_::LABEL).color(t.text_secondary))
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(true);
-    let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).child(history::view(s, &t));
-    if s.detail.is_some() {
-        main = main.child(el().w_full().h(1.0).fill(t.separator)).child(detail::view(s, cx, &t));
+    let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
+    match s.page {
+        Page::History => {
+            main = main.child(history::view(s, &t));
+            if s.detail.is_some() {
+                main = main.child(el().w_full().h(1.0).fill(t.separator)).child(detail::view(s, cx, &t));
+            }
+        }
+        Page::Changes => main = main.child(changes::view(s, cx, &t)),
+    }
+    if let Some(msg) = &s.notice {
+        main = main.child(notice(msg, &t));
     }
     row()
         .w_full()
@@ -167,6 +278,18 @@ fn main() {
                 };
                 s.toggle_file(modified.unwrap_or(0));
             }),
+            ("notice", |s| {
+                s.set_page(Page::Changes);
+                s.notice = Some("error: Your local changes to the following files would be overwritten by checkout".into());
+            }),
+            ("changes", |s| {
+                s.set_page(Page::Changes);
+                let first = s.status.unstaged.first().map(|f| (Side::Unstaged, f.path.clone()));
+                let first = first.or_else(|| s.status.staged.first().map(|f| (Side::Staged, f.path.clone())));
+                if let Some((side, path)) = first {
+                    s.select_change(side, &path);
+                }
+            }),
         ],
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     });
@@ -182,11 +305,15 @@ mod tests {
         State::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
     }
 
+    /// Clicks the element keyed `key`, then lets layout springs settle so later lookups see
+    /// where things end up.
     fn press(rt: &mut Runtime<State>, key: &str) {
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
     }
 
     #[test]
@@ -240,5 +367,101 @@ mod tests {
         press(&mut rt, &format!("file:{path}"));
         assert_eq!(rt.state.selected_file, None);
         assert!(rt.find("detail-info").is_some());
+    }
+
+    /// A throwaway repository with one commit on `main`, a branch `other`, an edited file and an
+    /// untracked one; removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("gitux-ui-{name}-{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            let s = Scratch(dir);
+            s.git(&["init", "-q", "-b", "main"]);
+            for (k, v) in [("user.name", "Tester"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+                s.git(&["config", k, v]);
+            }
+            std::fs::write(s.0.join("a.txt"), "one\n").unwrap();
+            s.git(&["add", "-A"]);
+            s.git(&["commit", "-q", "-m", "first"]);
+            s.git(&["branch", "other"]);
+            std::fs::write(s.0.join("a.txt"), "two\n").unwrap();
+            std::fs::write(s.0.join("new.txt"), "hi\n").unwrap();
+            s
+        }
+
+        fn git(&self, args: &[&str]) {
+            let ok = std::process::Command::new("git").args(args).current_dir(&self.0).status().unwrap().success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    #[test]
+    fn stage_a_file_and_commit_it_from_the_local_changes_page() {
+        let repo = Scratch::new("commit");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+
+        press(&mut rt, "nav:changes");
+        assert_eq!(rt.state.page, Page::Changes);
+        assert_eq!(rt.state.status.unstaged.len(), 2);
+
+        press(&mut rt, "unstaged:a.txt");
+        assert_eq!(rt.state.selected_change, Some((Side::Unstaged, "a.txt".into())));
+        assert_eq!(rt.state.diff.files().len(), 1);
+
+        press(&mut rt, "unstaged-action:a.txt");
+        assert_eq!(rt.state.status.staged.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+        assert_eq!(rt.state.selected_change, Some((Side::Staged, "a.txt".into())), "the selection follows the file");
+
+        press(&mut rt, "commit");
+        assert!(rt.state.notice.is_some(), "an empty message is refused");
+        assert_eq!(rt.state.commits.len(), 1);
+
+        rt.update(|s, _| s.commit_message = TextEdit::new("second"));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "commit");
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(rt.state.commits.len(), 2);
+        assert_eq!(rt.state.commits[0].summary, "second");
+        assert!(rt.state.status.staged.is_empty());
+        assert_eq!(rt.state.status.unstaged.len(), 1, "new.txt stays unstaged");
+        assert!(rt.state.commit_message.text.is_empty());
+    }
+
+    #[test]
+    fn double_clicking_a_branch_checks_it_out_and_failures_show_a_notice() {
+        let repo = Scratch::new("checkout");
+        std::fs::write(repo.0.join("a.txt"), "one\n").unwrap(); // clean apart from new.txt
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+
+        let (x, y) = rt.find("branch:other").unwrap();
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.head.as_deref(), Some("other"));
+        assert_eq!(rt.state.notice, None);
+
+        rt.update(|s, _| {
+            s.run(|r| r.checkout("no-such-branch"));
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.notice.is_some());
+        assert!(rt.find("notice").is_some());
+        press(&mut rt, "notice");
+        assert_eq!(rt.state.notice, None, "a click dismisses it");
     }
 }
