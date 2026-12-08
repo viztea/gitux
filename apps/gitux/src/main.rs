@@ -483,7 +483,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(el().w(1.0).h_full().fill(style::line()))
         .child(main);
     confirm::view(s, &k, &mut overlays);
+    // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
+    // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
+    // Scrolling keeps the window's clock and the caret is steady under reduced motion.
     rune_kit::root(body, overlays)
+        .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
+        .time_scale(1000.0)
 }
 
 fn main() {
@@ -576,6 +581,28 @@ mod tests {
         rt.pointer_up(x, y);
         for _ in 0..60 {
             rt.frame(1.0 / 60.0);
+        }
+    }
+
+    /// Frames the window still wants after clicking `key`: with motion off, a click lands
+    /// within a frame or two instead of a 0.3 s spring.
+    fn frames_after_click(rt: &mut Runtime<State>, key: &str) -> usize {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        (0..60).take_while(|_| rt.frame(1.0 / 60.0)).count()
+    }
+
+    #[test]
+    fn clicks_land_without_animating() {
+        let s = here();
+        let first = s.commits[0].id.clone();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        for key in ["nav:changes".to_owned(), "nav:history".to_owned(), format!("commit:{first}"), "layout".to_owned()] {
+            let n = frames_after_click(&mut rt, &key);
+            assert!(n <= 3, "{key} kept animating for {n} frames");
         }
     }
 
