@@ -131,7 +131,7 @@ fn body(s: &State) -> El {
         .py(4.0)
         .child(open)
         .child(style::hline())
-        .child(row().w_full().h(style::ROW_H + 4.0).px(GUTTER).items_center().child(style::caps("Recent")))
+        .child(row().w_full().h(style::ROW_H + 4.0).px(GUTTER).items_center().child(style::label("Recent")))
         .child(list)
 }
 

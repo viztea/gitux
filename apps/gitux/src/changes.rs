@@ -187,7 +187,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .gap(ICON_GAP)
         .items_center()
         .fill(style::panel())
-        .child(style::caps(title))
+        .child(style::label(title))
         .child(style::count(files.len()))
         .child(el().grow(1.0));
     if !files.is_empty() && side == Side::Unstaged {
@@ -255,7 +255,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .gap(8.0)
         .px(GUTTER)
         .py(GUTTER)
-        .child(style::caps("Commit"))
+        .child(style::label("Commit"))
         .child(col().w_full().px(8.0).py(6.0).fill(style::bg()).border(1.0, style::line()).child(auto_grow(field, 3, 10)))
         .child(
             row()

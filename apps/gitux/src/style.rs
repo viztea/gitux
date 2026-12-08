@@ -62,7 +62,6 @@ pub const BODY: TextStyle = TextStyle::new(12.0, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(12.0, 600.0);
 pub const SMALL: TextStyle = TextStyle::new(11.0, 500.0);
 /// Section and column headings, in capitals.
-pub const CAPS: TextStyle = TextStyle::new(10.0, 650.0);
 pub const MONO: TextStyle = TextStyle::new(11.5, 400.0).mono();
 pub const MONO_SMALL: TextStyle = TextStyle::new(10.5, 500.0).mono();
 
@@ -176,9 +175,9 @@ pub fn selected(row: El) -> El {
     row.fill(accent().alpha(0.16)).border_sides([0.0, 0.0, 0.0, 2.0], accent())
 }
 
-/// A heading in capitals.
-pub fn caps(label: &str) -> El {
-    rune::text(label.to_uppercase()).font(CAPS).color(faint()).truncate()
+/// A section or field label: sentence case, small, dimmed.
+pub fn label(label: &str) -> El {
+    rune::text(label.to_owned()).font(SMALL).color(dim()).truncate()
 }
 
 /// A count after a heading, in monospace.

@@ -36,7 +36,7 @@ fn field(label: &str, value: El) -> El {
         .h(20.0)
         .gap(8.0)
         .items_center()
-        .child(col().w(80.0).child(style::caps(label)))
+        .child(col().w(80.0).child(style::label(label)))
         .child(col().grow(1.0).min_w(0.0).child(value))
 }
 
@@ -84,7 +84,7 @@ fn info(d: &CommitDetail, t: &tok::Theme) -> El {
         .gap(style::ICON_GAP)
         .items_center()
         .fill(style::panel())
-        .child(style::caps("Commit"))
+        .child(style::label("Commit"))
         .child(text(d.id.chars().take(7).collect::<String>()).font(style::MONO_SMALL).color(style::faint()));
     col()
         .grow(1.0)
@@ -128,7 +128,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
         .self_stretch()
         .min_h(0.0)
         .fill(t.card)
-        .child(row().w_full().h(style::STRIP_H).px(style::GUTTER).items_center().fill(style::panel()).child(style::caps(&count)))
+        .child(row().w_full().h(style::STRIP_H).px(style::GUTTER).items_center().fill(style::panel()).child(style::label(&count)))
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
 }

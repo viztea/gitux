@@ -57,7 +57,7 @@ fn heading(label: &str, n: usize) -> El {
         .px(GUTTER)
         .gap(ICON_GAP)
         .items_center()
-        .child(style::caps(label))
+        .child(style::label(label))
         .child(el().grow(1.0))
         .child(style::count(n))
 }

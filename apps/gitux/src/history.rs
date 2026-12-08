@@ -184,7 +184,7 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(text("No commits yet").font(style::BODY).color(t.text_secondary));
     }
 
-    let head = style::caps;
+    let head = style::label;
     let shown = s.visible();
     let filtered = shown.len() != s.commits.len();
     // A filtered list has no graph, so its column shrinks to a sliver.
