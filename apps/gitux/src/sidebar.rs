@@ -166,7 +166,8 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k, layer)
 }
 
-pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+/// The repository name and current branch above the sidebar: the repository switcher.
+pub fn title(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let title = row()
         .key("sidebar-title")
         .w_full()
@@ -175,14 +176,29 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .gap(ICON_GAP)
         .items_center()
         .child(col().grow(1.0).min_w(0.0).child(text(s.name.clone()).font(style::STRONG).color(t.text).truncate()));
-    let shell = col().key("sidebar").w(220.0).h_full().min_h(0.0).fill(style::panel());
     if s.error.is_some() {
-        return shell.child(crate::repos::switcher(s, title, k, layer)).child(style::hline());
+        return crate::repos::switcher(s, title, k, layer);
     }
     let head_line = match &s.head {
         Some(b) => b.clone(),
         None => "detached HEAD".into(),
     };
+    let branch = row()
+        .gap(4.0)
+        .items_center()
+        .child(rune::icon(&icons::BRANCH, 12.0).color(style::faint()))
+        .child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate());
+    crate::repos::switcher(s, title.child(branch), k, layer)
+}
+
+/// The sidebar island's width; the title above it matches.
+pub const SIDEBAR_W: f32 = 220.0;
+
+pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let shell = col().key("sidebar").w(SIDEBAR_W).h_full().min_h(0.0);
+    if s.error.is_some() {
+        return shell;
+    }
     let changed = s.status.staged.len() + s.status.unstaged.len();
 
     let mut refs = col().key("refs").w_full().pb(12.0).child(heading("Branches", s.branches.len()));
@@ -211,14 +227,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         }
     }
 
-    let branch = row()
-        .gap(4.0)
-        .items_center()
-        .child(rune::icon(&icons::BRANCH, 12.0).color(style::faint()))
-        .child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate());
     shell
-        .child(crate::repos::switcher(s, title.child(branch), k, layer))
-        .child(style::hline())
         .child(el().h(4.0))
         .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
         .child(nav(s, Page::History, "All Commits", None, t))

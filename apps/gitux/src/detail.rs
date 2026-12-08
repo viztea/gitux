@@ -238,15 +238,15 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
-    let pane = row().key("detail").w_full().grow(1.3).min_h(0.0);
+    let pane = row().key("detail").w_full().grow(1.3).min_h(0.0).gap(style::GAP);
     let d = match &s.detail {
         Some(Ok(d)) => d,
-        Some(Err(e)) => return pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary)),
+        Some(Err(e)) => return style::island(pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary))),
         None => return pane,
     };
     let right = match s.selected_file {
         Some(_) => diff(s, &style::kit(cx.system_dark()), t),
         None => info(d, t),
     };
-    pane.child(files(s, d, t)).child(style::vline()).child(right)
+    pane.child(style::island(files(s, d, t))).child(style::island(right.self_stretch()))
 }

@@ -11,6 +11,11 @@ pub fn bg() -> Color {
     oklch(0.165, 0.004, 260.0)
 }
 /// The sidebar and file lists.
+/// The window behind the islands.
+pub fn well() -> Color {
+    oklch(0.125, 0.004, 260.0)
+}
+
 pub fn panel() -> Color {
     oklch(0.185, 0.004, 260.0)
 }
@@ -150,6 +155,16 @@ pub fn kit(dark: bool) -> Kit {
     k
 }
 
+/// Space between islands and around the window's edge.
+pub const GAP: f32 = 4.0;
+/// Island corner radius.
+pub const ISLAND_R: f32 = 5.0;
+
+/// A panel floating on the well: filled, slightly rounded, clipped to its corners.
+pub fn island(e: El) -> El {
+    e.fill(bg()).radius(ISLAND_R).clip_rounded(ISLAND_R)
+}
+
 /// A 22pt ghost icon button with a tooltip.
 pub fn icon_button(i: &'static rune::Icon, help: &str) -> IconButton {
     IconButton::new(i).variant(IconButtonVariant::GhostMuted).label(help).help(help)
@@ -163,11 +178,6 @@ pub fn glyph(i: &'static rune::Icon, color: Color) -> El {
 /// A horizontal hairline.
 pub fn hline() -> El {
     rune::el().w_full().h(1.0).fill(line())
-}
-
-/// A vertical hairline.
-pub fn vline() -> El {
-    rune::el().w(1.0).self_stretch().fill(line())
 }
 
 /// Marks `row` as selected: a tint, and an accent bar down its left edge.

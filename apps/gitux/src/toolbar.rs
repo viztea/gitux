@@ -141,7 +141,6 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .pl(style::GUTTER - 6.0)
         .pr(style::GUTTER)
         .gap(2.0)
-        .fill(style::panel())
         .items_center()
         .child(op_button(s, RemoteOp::Fetch, k))
         .child(op_button(s, RemoteOp::Pull, k))
@@ -152,10 +151,10 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(el().grow(1.0))
         .child(progress);
     if let Some(edit) = &s.new_branch {
-        return col().w_full().child(bar).child(style::hline()).child(new_branch_bar(edit, k, t));
+        return col().w_full().gap(style::GAP).child(bar).child(style::island(new_branch_bar(edit, k, t)));
     }
     if let Some(edit) = &s.stash_message {
-        return col().w_full().child(bar).child(style::hline()).child(stash_bar(edit, k, t));
+        return col().w_full().gap(style::GAP).child(bar).child(style::island(stash_bar(edit, k, t)));
     }
     bar
 }

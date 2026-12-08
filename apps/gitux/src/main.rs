@@ -25,7 +25,7 @@ use gitux_git::{
     Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Stash, Status,
 };
 use rune::tok;
-use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, el, row, text};
+use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, row, text};
 use rune_kit::diff::DiffState;
 
 /// How many commits the history list loads.
@@ -449,29 +449,42 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.reduced_motion(true);
     let k = style::kit(cx.system_dark());
     let mut overlays = Vec::new();
-    let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);
-    if s.repo.is_some() {
-        main = main.child(toolbar::view(s, &k, &t)).child(style::hline());
-    }
+    use style::{GAP, island};
+    let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(GAP);
     match s.page {
         Page::History => {
-            main = main.child(history::view(s, &t));
+            main = main.child(island(history::view(s, &t).grow(1.0)));
             if s.detail.is_some() {
-                main = main.child(style::hline()).child(detail::view(s, cx, &t));
+                main = main.child(detail::view(s, cx, &t));
             }
         }
         Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
     }
     if let Some(msg) = &s.notice {
-        main = main.child(notice(msg, &t));
+        main = main.child(island(notice(msg, &t)));
     }
-    let body = row()
+    // The title and toolbar sit on the well; the panes below are islands.
+    let mut top = row()
+        .key("top")
         .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(sidebar::view(s, &k, &t, &mut overlays))
-        .child(el().w(1.0).h_full().fill(style::line()))
+        .px(GAP)
+        .gap(GAP)
+        .items_start()
+        .child(col().w(sidebar::SIDEBAR_W).child(sidebar::title(s, &k, &t, &mut overlays)));
+    if s.repo.is_some() {
+        top = top.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t)));
+    }
+    let panes = row()
+        .key("panes")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(GAP)
+        .pb(GAP)
+        .gap(GAP)
+        .child(island(sidebar::view(s, &k, &t, &mut overlays)))
         .child(main);
+    let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
