@@ -9,5 +9,6 @@ workspace = true
 
 [dependencies]
 rune.workspace = true
+rune-kit.workspace = true
 gitux-git.workspace = true
 jiff.workspace = true

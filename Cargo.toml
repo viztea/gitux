@@ -28,6 +28,7 @@ todo = "warn"
 # [patch.crates-io] block, must use the same URL and rev. When bumping, re-read
 # `git show <rev>:Cargo.toml` in Rune for its current patch list.
 rune = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
 gitux-git = { path = "crates/gitux-git" }
 thiserror = "2"
 gix = "0.91"

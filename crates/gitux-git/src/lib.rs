@@ -90,6 +90,14 @@ pub struct CommitDetail {
     pub files: Vec<FileChange>,
 }
 
+/// A changed file's contents on each side of a commit; `None` where the file doesn't exist
+/// (an added file has no old side, a deleted one no new side).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileVersions {
+    pub old: Option<Vec<u8>>,
+    pub new: Option<Vec<u8>>,
+}
+
 fn signature(sig: gix::actor::SignatureRef<'_>) -> Result<Signature, Error> {
     Ok(Signature {
         name: sig.name.to_string(),
@@ -171,12 +179,46 @@ impl Repo {
         Ok(commits)
     }
 
+    fn find_commit(&self, id: &str) -> Result<gix::Commit<'_>, Error> {
+        let oid = gix::ObjectId::from_hex(id.as_bytes()).map_err(read_err)?;
+        self.repo.find_commit(oid).map_err(read_err)
+    }
+
+    /// The bytes of `path` in `tree`, or `None` when it isn't there.
+    fn blob_at(&self, tree: &gix::Tree<'_>, path: &str) -> Result<Option<Vec<u8>>, Error> {
+        let Some(entry) = tree.lookup_entry_by_path(path).map_err(read_err)? else { return Ok(None) };
+        if !entry.mode().is_blob_or_symlink() {
+            return Ok(None);
+        }
+        let blob = entry.object().map_err(read_err)?;
+        Ok(Some(blob.detach().data))
+    }
+
+    /// Both sides of `change`, a file the commit `id` touched: its contents in the first parent
+    /// (at `change.from` for a rename or copy) and in the commit.
+    pub fn file_versions(&self, id: &str, change: &FileChange) -> Result<FileVersions, Error> {
+        let commit = self.find_commit(id)?;
+        let new = match change.kind {
+            ChangeKind::Deleted => None,
+            _ => self.blob_at(&commit.tree().map_err(read_err)?, &change.path)?,
+        };
+        let old = match (change.kind, commit.parent_ids().next()) {
+            (ChangeKind::Added, _) | (_, None) => None,
+            (_, Some(p)) => {
+                let parent = self.repo.find_commit(p.detach()).map_err(read_err)?;
+                let path = change.from.as_deref().unwrap_or(&change.path);
+                self.blob_at(&parent.tree().map_err(read_err)?, path)?
+            }
+        };
+        Ok(FileVersions { old, new })
+    }
+
     /// The details of the commit with full hex id `id`.
     pub fn commit(&self, id: &str) -> Result<CommitDetail, Error> {
         use gix::object::tree::diff::ChangeDetached as C;
 
-        let oid = gix::ObjectId::from_hex(id.as_bytes()).map_err(read_err)?;
-        let commit = self.repo.find_commit(oid).map_err(read_err)?;
+        let commit = self.find_commit(id)?;
+        let oid = commit.id;
         let parents: Vec<gix::ObjectId> = commit.parent_ids().map(|p| p.detach()).collect();
 
         let tree = commit.tree().map_err(read_err)?;
@@ -348,5 +390,34 @@ mod tests {
         assert!(root.parents.is_empty());
         assert!(root.files.iter().all(|f| f.kind == ChangeKind::Added));
         assert_eq!(root.files.len(), 4);
+    }
+
+    #[test]
+    fn file_versions_give_each_side_of_a_change() {
+        let s = Scratch::new("versions");
+        s.write("edit.txt", "one\n");
+        s.write("gone.txt", "bye\n");
+        s.write("old.txt", "a file long enough that git sees the move as a rename\n");
+        s.git(&["add", "-A"]);
+        s.commit("root");
+        s.write("edit.txt", "two\n");
+        s.write("new.txt", "hi\n");
+        s.git(&["rm", "-q", "gone.txt"]);
+        s.git(&["mv", "old.txt", "moved.txt"]);
+        s.git(&["add", "-A"]);
+        s.commit("change");
+
+        let repo = Repo::discover(&s.0).unwrap();
+        let id = repo.log(1).unwrap()[0].id.clone();
+        let d = repo.commit(&id).unwrap();
+        let at = |p: &str| repo.file_versions(&id, d.files.iter().find(|f| f.path == p).unwrap()).unwrap();
+        let v = |b: &[u8]| Some(b.to_vec());
+
+        assert_eq!(at("edit.txt"), FileVersions { old: v(b"one\n"), new: v(b"two\n") });
+        assert_eq!(at("new.txt"), FileVersions { old: None, new: v(b"hi\n") });
+        assert_eq!(at("gone.txt"), FileVersions { old: v(b"bye\n"), new: None });
+        let moved = at("moved.txt");
+        assert_eq!(moved.old, moved.new, "a pure rename reads the old path from the parent");
+        assert!(moved.old.is_some());
     }
 }
