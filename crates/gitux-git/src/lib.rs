@@ -5,6 +5,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod graph;
+
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
@@ -28,11 +31,34 @@ pub struct Branch {
     pub is_head: bool,
 }
 
+/// What kind of ref points at a commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelKind {
+    /// A local branch; `head` when HEAD points at it.
+    Branch { head: bool },
+    /// A remote-tracking branch, such as `origin/main`.
+    Remote,
+    Tag,
+}
+
+/// A ref pointing at a commit, as the history shows it beside the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    /// The short name: `main`, `origin/main`, `v1.0`.
+    pub name: String,
+    pub kind: LabelKind,
+}
+
 /// One commit as a history list shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitSummary {
     /// The full hex object id.
     pub id: String,
+    /// Full hex ids of its parents, first parent first.
+    pub parents: Vec<String>,
+    /// Branches and tags pointing at it: HEAD's branch first, then local branches, remote
+    /// branches and tags, each by name.
+    pub labels: Vec<Label>,
     /// The first line of the message.
     pub summary: String,
     pub author: String,
@@ -154,12 +180,65 @@ impl Repo {
         Ok(branches)
     }
 
-    /// Up to `limit` commits reachable from HEAD, newest first. Empty for a repository with no
-    /// commits yet.
+    /// Every branch and tag that points at a commit, keyed by the commit's hex id. Symbolic
+    /// refs such as `origin/HEAD` are left out.
+    fn labels(&self) -> Result<HashMap<gix::ObjectId, Vec<Label>>, Error> {
+        use gix::refs::Category;
+
+        let head = self.head_branch()?;
+        let mut out: HashMap<gix::ObjectId, Vec<Label>> = HashMap::new();
+        for r in self.repo.references().map_err(read_err)?.all().map_err(read_err)? {
+            let mut r = r.map_err(read_err)?;
+            if matches!(r.target(), gix::refs::TargetRef::Symbolic(_)) {
+                continue;
+            }
+            let kind = match r.name().category() {
+                Some(Category::LocalBranch) => {
+                    let name = r.name().shorten().to_string();
+                    LabelKind::Branch { head: head.as_deref() == Some(name.as_str()) }
+                }
+                Some(Category::RemoteBranch) => LabelKind::Remote,
+                Some(Category::Tag) => LabelKind::Tag,
+                _ => continue,
+            };
+            let name = r.name().shorten().to_string();
+            // A tag may point at a tag object; peel to the commit it names. Skip refs that don't
+            // reach a commit (a tag of a tree or blob).
+            let Ok(id) = r.peel_to_commit().map(|c| c.id) else { continue };
+            out.entry(id).or_default().push(Label { name, kind });
+        }
+        for labels in out.values_mut() {
+            let rank = |l: &Label| match l.kind {
+                LabelKind::Branch { head: true } => 0,
+                LabelKind::Branch { head: false } => 1,
+                LabelKind::Remote => 2,
+                LabelKind::Tag => 3,
+            };
+            labels.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name)));
+        }
+        Ok(out)
+    }
+
+    /// Up to `limit` commits reachable from HEAD or any branch, local or remote, newest first.
+    /// Empty for a repository with no commits yet.
     pub fn log(&self, limit: usize) -> Result<Vec<CommitSummary>, Error> {
-        let Some(head) = self.repo.head_id().ok() else { return Ok(Vec::new()) };
-        let walk = head
-            .ancestors()
+        let mut labels = self.labels()?;
+        let mut tips: Vec<gix::ObjectId> = labels
+            .iter()
+            .filter(|(_, ls)| ls.iter().any(|l| l.kind != LabelKind::Tag))
+            .map(|(id, _)| *id)
+            .collect();
+        if let Ok(head) = self.repo.head_id() {
+            tips.push(head.detach());
+        }
+        if tips.is_empty() {
+            return Ok(Vec::new());
+        }
+        tips.sort();
+        tips.dedup();
+        let walk = self
+            .repo
+            .rev_walk(tips)
             .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
             .all()
             .map_err(read_err)?;
@@ -171,6 +250,8 @@ impl Repo {
             let author = commit.author().map_err(read_err)?;
             commits.push(CommitSummary {
                 id: info.id.to_string(),
+                parents: info.parent_ids.iter().map(ToString::to_string).collect(),
+                labels: labels.remove(&info.id).unwrap_or_default(),
                 summary: message.summary().to_string(),
                 author: author.name.to_string(),
                 time: author.time().map_err(read_err)?.seconds,
@@ -419,5 +500,31 @@ mod tests {
         let moved = at("moved.txt");
         assert_eq!(moved.old, moved.new, "a pure rename reads the old path from the parent");
         assert!(moved.old.is_some());
+    }
+
+    #[test]
+    fn log_walks_every_branch_and_labels_tips() {
+        let s = Scratch::new("labels");
+        s.commit("base");
+        s.git(&["tag", "-a", "v1", "-m", "release"]);
+        s.git(&["checkout", "-q", "-b", "side"]);
+        s.commit("on side");
+        s.git(&["checkout", "-q", "main"]);
+        s.commit("on main");
+
+        let repo = Repo::discover(&s.0).unwrap();
+        let log = repo.log(10).unwrap();
+        let by_summary = |m: &str| log.iter().find(|c| c.summary == m).unwrap();
+        assert_eq!(log.len(), 3, "the side branch is walked though HEAD is on main");
+
+        let names = |m: &str| by_summary(m).labels.iter().map(|l| (l.name.clone(), l.kind)).collect::<Vec<_>>();
+        assert_eq!(names("on main"), [("main".into(), LabelKind::Branch { head: true })]);
+        assert_eq!(names("on side"), [("side".into(), LabelKind::Branch { head: false })]);
+        assert_eq!(names("base"), [("v1".into(), LabelKind::Tag)], "an annotated tag peels to its commit");
+
+        let base = by_summary("base").id.clone();
+        assert_eq!(by_summary("on main").parents, std::slice::from_ref(&base));
+        assert_eq!(by_summary("on side").parents, [base]);
+        assert!(by_summary("base").parents.is_empty());
     }
 }

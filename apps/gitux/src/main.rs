@@ -10,6 +10,7 @@ mod sidebar;
 
 use std::path::PathBuf;
 
+use gitux_git::graph::{self, GraphRow};
 use gitux_git::{Branch, ChangeKind, CommitDetail, CommitSummary, Repo};
 use rune_kit::diff::{DiffState, FileDiff};
 use rune::tok;
@@ -27,6 +28,9 @@ struct State {
     branches: Vec<Branch>,
     head: Option<String>,
     commits: Vec<CommitSummary>,
+    /// The branch graph's slice for each of `commits`, and how many lanes it is wide.
+    graph: Vec<GraphRow>,
+    graph_width: usize,
     error: Option<String>,
     /// Index into `commits`.
     selected: Option<usize>,
@@ -49,11 +53,15 @@ impl State {
 
     fn try_load(path: &std::path::Path) -> Result<Self, gitux_git::Error> {
         let repo = Repo::discover(path)?;
+        let commits = repo.log(LOG_LIMIT)?;
+        let graph = graph::layout(&commits);
         Ok(State {
             name: repo.name(),
             branches: repo.branches()?,
             head: repo.head_branch()?,
-            commits: repo.log(LOG_LIMIT)?,
+            graph_width: graph.iter().map(GraphRow::width).max().unwrap_or(0),
+            graph,
+            commits,
             repo: Some(repo),
             ..State::default()
         })
