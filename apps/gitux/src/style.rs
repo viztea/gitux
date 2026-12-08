@@ -84,6 +84,25 @@ pub fn theme() -> tok::Theme {
 pub fn kit(dark: bool) -> Kit {
     let mut k = Kit::neutral(dark);
     k.radius = Radius { xs: 0.0, sm: 2.0, md: 0.0, lg: 0.0, xl: 0.0 };
+    // One type scale: kit widgets (diff view, menus, dialogs, segmented controls) use gitux's
+    // 12pt body, 11pt captions and 11.5pt mono rather than the kit's 13/14pt defaults.
+    let ui = TextStyle::new(12.0, 400.0).lh(16.0);
+    let medium = TextStyle { weight: 500.0, ..ui };
+    let small = TextStyle::new(11.0, 400.0).lh(14.0);
+    k.ty = rune_kit::Type {
+        ui,
+        ui_medium: medium,
+        ui_compact: ui,
+        small,
+        small_medium: TextStyle { weight: 500.0, ..small },
+        body: ui,
+        body_medium: medium,
+        text_small: ui,
+        text_small_medium: medium,
+        text_xsmall: small,
+        text_xsmall_medium: TextStyle { weight: 500.0, ..small },
+        mono: TextStyle::new(11.5, 400.0).mono().lh(16.0),
+    };
     k.c.page = bg();
     k.c.bg_base = panel();
     k.c.bg_deep = bg();

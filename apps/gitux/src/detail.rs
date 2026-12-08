@@ -4,7 +4,7 @@
 use gitux_git::{ChangeKind, CommitDetail, Side, Signature};
 use rune::tok;
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, oklch, row, text};
-use rune_kit::diff::{DiffMode, DiffView};
+use rune_kit::diff::{DiffMode, DiffView, LineKind};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
 use crate::lines::LineAction;
@@ -186,7 +186,11 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         bar = bar.child(text("Select lines on the numbers to stage just those").font(style::SMALL).color(style::faint()));
     }
     let bar = bar.child(el().grow(1.0)).child(modes.build(k));
-    let view = DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff).build(s, k);
+    let view = DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
+        .code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
+        .header_height(style::STRIP_H)
+        .file_header(file_header)
+        .build(s, k);
     col()
         .key("detail-diff")
         .grow(1.0)
@@ -196,6 +200,41 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(bar)
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().child(view))
+}
+
+/// The diff's file band: a STRIP_H row in the app's own type, clicking it folds the file.
+fn file_header(s: &State, i: usize, collapsed: bool) -> El {
+    let Some(f) = s.diff.files().get(i) else { return el() };
+    let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or_default();
+    let path = match (&f.old_path, &f.new_path) {
+        (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
+        _ => path.to_owned(),
+    };
+    let (mut adds, mut dels) = (0, 0);
+    for l in f.hunks.iter().flat_map(|h| &h.lines) {
+        match l.kind {
+            LineKind::Added => adds += 1,
+            LineKind::Removed => dels += 1,
+            _ => {}
+        }
+    }
+    let chevron = if collapsed { &rune_kit::glyphs::CHEVRON_RIGHT } else { &rune_kit::glyphs::CHEVRON_DOWN };
+    row()
+        .key("file-header")
+        .w_full()
+        .h(style::STRIP_H)
+        .pl(style::GUTTER)
+        .pr(style::GUTTER)
+        .gap(style::ICON_GAP)
+        .center_y()
+        .fill(style::panel())
+        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
+        .child(rune::icon(chevron, 12.0).color(style::faint()).w(style::ICON))
+        .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
+        .child(el().grow(1.0))
+        .child(text(format!("+{adds}")).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)))
+        .child(text(format!("−{dels}")).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)))
+        .on_press(move |s: &mut State| s.diff.set_collapsed(i, !collapsed))
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
