@@ -140,6 +140,42 @@ fn signature(sig: gix::actor::SignatureRef<'_>) -> Result<Signature, Error> {
     })
 }
 
+/// Reorders `commits` (newest first by time) so every commit comes before its parents, keeping
+/// time order wherever that already holds. Commit times can tie or run backwards (rebases,
+/// skewed clocks); the history and its graph need children first regardless.
+fn children_first(commits: Vec<CommitSummary>) -> Vec<CommitSummary> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    let index: HashMap<&str, usize> = commits.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+    let mut waiting_children = vec![0usize; commits.len()];
+    for c in &commits {
+        for p in &c.parents {
+            if let Some(&j) = index.get(p.as_str()) {
+                waiting_children[j] += 1;
+            }
+        }
+    }
+    // Among the commits whose children are all out, take the one earliest in time order.
+    let mut ready: BinaryHeap<Reverse<usize>> =
+        (0..commits.len()).filter(|&i| waiting_children[i] == 0).map(Reverse).collect();
+    let mut order = Vec::with_capacity(commits.len());
+    while let Some(Reverse(i)) = ready.pop() {
+        order.push(i);
+        for p in &commits[i].parents {
+            if let Some(&j) = index.get(p.as_str()) {
+                waiting_children[j] -= 1;
+                if waiting_children[j] == 0 {
+                    ready.push(Reverse(j));
+                }
+            }
+        }
+    }
+    drop(index);
+    let mut slots: Vec<Option<CommitSummary>> = commits.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
 /// A repository on disk, found from any path inside its working tree.
 pub struct Repo {
     repo: gix::Repository,
@@ -265,7 +301,7 @@ impl Repo {
                 time: author.time().map_err(read_err)?.seconds,
             });
         }
-        Ok(commits)
+        Ok(children_first(commits))
     }
 
     fn find_commit(&self, id: &str) -> Result<gix::Commit<'_>, Error> {
@@ -585,5 +621,46 @@ mod tests {
         repo.checkout("other").unwrap();
         assert_eq!(Repo::discover(&s.0).unwrap().head_branch().unwrap().as_deref(), Some("other"));
         assert!(matches!(repo.checkout("missing"), Err(Error::Git(_))));
+    }
+
+    #[test]
+    fn only_changes_that_show_up_in_the_view_count() {
+        let s = Scratch::new("affects");
+        s.write(".gitignore", "target/\n");
+        let repo = Repo::discover(&s.0).unwrap();
+        let root = repo.root().canonicalize().unwrap();
+        let git = root.join(".git");
+        let yes = |p: PathBuf| assert!(repo.affects_view(std::slice::from_ref(&p)), "{p:?} should count");
+        let no = |p: PathBuf| assert!(!repo.affects_view(std::slice::from_ref(&p)), "{p:?} should not count");
+
+        yes(root.join("src/main.rs"));
+        no(root.join("target/debug/out.o"));
+        yes(git.join("HEAD"));
+        yes(git.join("index"));
+        yes(git.join("refs/heads/main"));
+        no(git.join("index.lock"));
+        no(git.join("objects/ab/cdef"));
+        no(git.join("logs/HEAD"));
+        assert!(repo.affects_view(&[root.join("target/x"), root.join("README.md")]));
+        assert!(!repo.affects_view(&[]));
+    }
+
+    #[test]
+    fn children_come_before_parents_even_when_times_say_otherwise() {
+        let c = |id: &str, parents: &[&str], time: i64| CommitSummary {
+            id: id.into(),
+            parents: parents.iter().map(|p| p.to_string()).collect(),
+            labels: Vec::new(),
+            summary: id.into(),
+            author: String::new(),
+            time,
+        };
+        // "a" claims to be newer than its child "b" (a skewed clock); "x" is unrelated.
+        let got = children_first(vec![c("a", &[], 30), c("x", &[], 20), c("b", &["a"], 10)]);
+        let ids: Vec<_> = got.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["x", "b", "a"]);
+
+        let same = children_first(vec![c("c", &["b"], 5), c("b", &["a"], 5), c("a", &[], 5)]);
+        assert_eq!(same.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c", "b", "a"]);
     }
 }

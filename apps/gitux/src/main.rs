@@ -11,11 +11,13 @@ mod history;
 mod sidebar;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use gitux_git::graph::{self, GraphRow};
 use gitux_git::{Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, Repo, Side, Status};
 use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, TextEdit, col, el, row, text};
+use rune::{AppSpec, Cx, El, Latest, TextEdit, Tx, Waker, col, el, row, text};
 use rune_kit::diff::{DiffState, FileDiff};
 
 /// How many commits the history list loads.
@@ -31,8 +33,39 @@ enum Page {
     History,
 }
 
+/// Everything the window shows that comes from the repository, read in one go: on the UI
+/// thread after gitux changes something, on a worker when the file watcher sees a change.
+struct Snapshot {
+    repo: Repo,
+    name: String,
+    branches: Vec<Branch>,
+    head: Option<String>,
+    status: Status,
+    commits: Vec<CommitSummary>,
+    graph: Vec<GraphRow>,
+}
+
+impl Snapshot {
+    fn read(root: &Path) -> Result<Snapshot, gitux_git::Error> {
+        let repo = Repo::discover(root)?;
+        let commits = repo.log(LOG_LIMIT)?;
+        Ok(Snapshot {
+            name: repo.name(),
+            branches: repo.branches()?,
+            head: repo.head_branch()?,
+            status: repo.status()?,
+            graph: graph::layout(&commits),
+            commits,
+            repo,
+        })
+    }
+}
+
+/// How long the watcher waits for a burst of file events to end before rereading.
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
+
 /// What the window shows: a snapshot read from the repository, reread after every change gitux
-/// makes, and what the user has selected.
+/// makes or the file watcher sees, and what the user has selected.
 #[derive(Default)]
 struct State {
     repo: Option<Repo>,
@@ -61,6 +94,12 @@ struct State {
     commit_message: TextEdit,
     /// The last git command's failure, shown in a bar until dismissed.
     notice: Option<String>,
+    /// Watches the working tree and git directory; dropping it stops the events.
+    watcher: Option<notify::RecommendedWatcher>,
+    /// Paths the watcher reported changed, for `poll` to look at.
+    events: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    /// Background rereads started by the watcher; the newest one wins.
+    loader: Latest<Result<Snapshot, String>>,
 }
 
 impl State {
@@ -72,37 +111,87 @@ impl State {
     }
 
     fn try_load(path: &Path) -> Result<Self, gitux_git::Error> {
-        let mut s = State::default();
-        s.read(Repo::discover(path)?)?;
+        let mut s = State { loader: Latest::default().debounce(WATCH_DEBOUNCE), ..State::default() };
+        s.apply(Snapshot::read(path)?);
         Ok(s)
     }
 
-    /// Reads everything the window shows from `repo` and keeps it.
-    fn read(&mut self, repo: Repo) -> Result<(), gitux_git::Error> {
-        let commits = repo.log(LOG_LIMIT)?;
-        let graph = graph::layout(&commits);
-        self.name = repo.name();
-        self.branches = repo.branches()?;
-        self.head = repo.head_branch()?;
-        self.status = repo.status()?;
-        self.graph_width = graph.iter().map(GraphRow::width).max().unwrap_or(0);
-        self.graph = graph;
-        self.commits = commits;
-        self.repo = Some(repo);
-        Ok(())
-    }
-
-    /// Rereads the repository after a change, from gitux or from outside, keeping the selected
-    /// commit and change where they still exist.
+    /// Rereads the repository now, after gitux changed it.
     fn refresh(&mut self) {
         let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
+        match Snapshot::read(&root) {
+            Ok(snap) => self.apply(snap),
+            Err(e) => self.notice = Some(e.to_string()),
+        }
+    }
+
+    /// Starts watching the repository: file events wake the window, and `poll` rereads it in
+    /// the background when they matter.
+    fn watch(&mut self, waker: Waker) {
+        use notify::Watcher;
+
+        self.loader.set_waker(waker.clone());
+        let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
+        let (send, recv) = mpsc::channel();
+        let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+            let Ok(ev) = ev else { return };
+            if matches!(ev.kind, notify::EventKind::Access(_)) || ev.paths.is_empty() {
+                return;
+            }
+            if send.send(ev.paths).is_ok() {
+                waker();
+            }
+        });
+        match watcher.and_then(|mut w| w.watch(&root, notify::RecursiveMode::Recursive).map(|()| w)) {
+            Ok(w) => {
+                self.watcher = Some(w);
+                self.events = Some(recv);
+            }
+            Err(e) => self.notice = Some(format!("Not watching for changes: {e}")),
+        }
+    }
+
+    /// Takes the watcher's events and any finished background reread. Returns whether the
+    /// state changed.
+    fn poll(&mut self) -> bool {
+        let mut paths = Vec::new();
+        if let Some(events) = &self.events {
+            while let Ok(batch) = events.try_recv() {
+                paths.extend(batch);
+            }
+        }
+        if let Some(repo) = &self.repo
+            && !paths.is_empty()
+            && repo.affects_view(&paths)
+        {
+            let root = repo.root().to_path_buf();
+            self.loader.request(root, |root| Snapshot::read(&root).map_err(|e| e.to_string()));
+        }
+        match self.loader.take() {
+            Some(Ok(snap)) => {
+                self.apply(snap);
+                true
+            }
+            Some(Err(e)) => {
+                self.notice = Some(e);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Shows `snap`, keeping the selected commit, file and change where they still exist.
+    fn apply(&mut self, snap: Snapshot) {
         let selected_id = self.selected.and_then(|i| self.commits.get(i)).map(|c| c.id.clone());
         let selected_file = self.selected_file;
-        let result = Repo::discover(&root).and_then(|repo| self.read(repo));
-        if let Err(e) = result {
-            self.notice = Some(e.to_string());
-            return;
-        }
+        self.name = snap.name;
+        self.branches = snap.branches;
+        self.head = snap.head;
+        self.status = snap.status;
+        self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
+        self.graph = snap.graph;
+        self.commits = snap.commits;
+        self.repo = Some(snap.repo);
 
         self.selected = None;
         self.detail = None;
@@ -268,6 +357,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn main() {
     rune::run(AppSpec::<State> {
+        setup: Some(|s, waker| s.watch(waker)),
+        poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
         scenes: &[
             ("selected", |s| s.select(0)),
             ("diff", |s| {
@@ -463,5 +554,33 @@ mod tests {
         assert!(rt.find("notice").is_some());
         press(&mut rt, "notice");
         assert_eq!(rt.state.notice, None, "a click dismisses it");
+    }
+
+    #[test]
+    fn edits_made_outside_gitux_show_up_without_a_click() {
+        let repo = Scratch::new("watch");
+        let mut s = State::load(repo.0.clone());
+        let waker: Waker = std::sync::Arc::new(|| {});
+        s.watch(waker);
+        assert!(s.notice.is_none(), "{:?}", s.notice);
+        assert_eq!(s.status.unstaged.len(), 2);
+
+        std::fs::write(repo.0.join("third.txt"), "x\n").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while s.status.unstaged.len() != 3 {
+            assert!(std::time::Instant::now() < deadline, "the watcher never reread the repository");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // A commit from the command line moves HEAD; the history follows.
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "from the terminal"]);
+        while s.commits.first().map(|c| c.summary.as_str()) != Some("from the terminal") {
+            assert!(std::time::Instant::now() < deadline, "the commit never showed up");
+            s.poll();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(s.status.is_clean());
     }
 }
