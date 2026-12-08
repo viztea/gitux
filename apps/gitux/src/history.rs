@@ -3,9 +3,9 @@
 //! select a commit.
 
 use gitux_git::graph::GraphRow;
-use gitux_git::{Label, LabelKind};
+use gitux_git::{CommitSummary, Label, LabelKind};
 use rune::tok;
-use rune::{Color, El, Key, LineCap, Path, ScrollSpec, Shape, canvas_with, col, el, oklch, row, text};
+use rune::{Color, El, Key, text_input, LineCap, Path, ScrollSpec, Shape, canvas_with, col, el, oklch, row, text};
 
 use crate::style::{self, ROW_H};
 use crate::{State, format_time};
@@ -110,6 +110,63 @@ fn table_row(graph: El, cells: [El; 4]) -> El {
         .child(col().w(ID_W).child(id))
 }
 
+impl State {
+    /// Indices into `commits` of the rows the search leaves showing: those whose message,
+    /// author, hash or ref names contain every word of the query, ignoring case.
+    pub(crate) fn visible(&self) -> Vec<usize> {
+        let query = self.search.text.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return (0..self.commits.len()).collect();
+        }
+        let matches = |c: &CommitSummary| {
+            let mut hay = format!("{}\n{}\n{}", c.summary, c.author, c.id).to_lowercase();
+            for l in &c.labels {
+                hay.push('\n');
+                hay.push_str(&l.name.to_lowercase());
+            }
+            words.iter().all(|w| hay.contains(w))
+        };
+        self.commits.iter().enumerate().filter(|(_, c)| matches(c)).map(|(i, _)| i).collect()
+    }
+}
+
+/// The search field over the history, with how many commits match.
+fn search_bar(s: &State, shown: usize, t: &tok::Theme) -> El {
+    let field = text_input(&s.search, style::BODY)
+        .key("search")
+        .label("Search commits")
+        .placeholder("Search message, author, hash or branch", style::faint())
+        .color(t.text)
+        .grow(1.0)
+        .on_edit(|s: &mut State| &mut s.search)
+        .on_key_preview(|s: &mut State, k, _| {
+            if k.key == Key::Escape {
+                s.search = Default::default();
+                return true;
+            }
+            if k.key == Key::Enter || k.key == Key::Down {
+                s.step(if s.selected.is_some() { 1 } else { 0 });
+                return true;
+            }
+            false
+        });
+    let mut bar = row()
+        .key("search-bar")
+        .w_full()
+        .h(style::STRIP_H)
+        .px(10.0)
+        .gap(8.0)
+        .items_center()
+        .fill(style::bg())
+        .child(text("⌕").font(style::BODY).color(style::faint()))
+        .child(field);
+    if !s.search.text.trim().is_empty() {
+        bar = bar.child(text(format!("{shown} of {}", s.commits.len())).font(style::MONO_SMALL).color(style::faint()));
+    }
+    bar
+}
+
 fn row_key(id: &str) -> String {
     format!("commit:{id}")
 }
@@ -125,7 +182,10 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
     }
 
     let head = style::caps;
-    let graph_w = s.graph_width.max(1) as f32 * LANE_W;
+    let shown = s.visible();
+    let filtered = shown.len() != s.commits.len();
+    // A filtered list has no graph, so its column shrinks to a sliver.
+    let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * LANE_W };
     let header = table_row(el().w(graph_w), [head("DESCRIPTION"), head("AUTHOR"), head("DATE"), head("COMMIT")])
         .key("history-header")
         .h(style::STRIP_H)
@@ -134,7 +194,11 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
     let head_id = head_id.map(|c| c.id.as_str());
 
     let mut list = col().key("history-rows").w_full();
-    for (i, c) in s.commits.iter().enumerate() {
+    if shown.is_empty() {
+        list = list.child(row().h(ROW_H).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
+    }
+    for (n, &i) in shown.iter().enumerate() {
+        let c = &s.commits[i];
         let selected = s.selected == Some(i);
         let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
         let mut desc = row().w_full().gap(4.0).items_center();
@@ -144,7 +208,8 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         desc = desc.child(
             col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(style::BODY).color(fg).truncate()),
         );
-        let graph = match s.graph.get(i) {
+        // The graph only joins up when every row shows.
+        let graph = match s.graph.get(i).filter(|_| !filtered) {
             Some(g) => graph_cell(g, s.graph_width, Some(c.id.as_str()) == head_id),
             None => el().w(graph_w),
         };
@@ -158,7 +223,7 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         .on_press(move |s: &mut State| s.select(i));
         let r = if selected {
             style::selected(r)
-        } else if i % 2 == 1 {
+        } else if n % 2 == 1 {
             r.fill(t.hover)
         } else {
             r
@@ -192,6 +257,8 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
+        .child(search_bar(s, shown.len(), t))
+        .child(style::hline())
         .child(header)
         .child(style::hline())
         .child(rows)

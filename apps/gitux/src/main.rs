@@ -132,6 +132,8 @@ struct State {
     change_menu: Option<(String, PointerPress)>,
     /// Whether the commit box amends HEAD instead of making a new commit.
     amend: bool,
+    /// The history's search field; rows that don't match every word are hidden.
+    search: TextEdit,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
 }
@@ -390,13 +392,16 @@ impl State {
 
     /// Moves the selection by `delta` rows, clamped to the list; with nothing selected, selects
     /// the first commit.
+    /// Moves the selection `delta` rows through the commits the search leaves showing.
     fn step(&mut self, delta: isize) {
-        let Some(last) = self.commits.len().checked_sub(1) else { return };
-        let i = match self.selected {
-            Some(i) => i.saturating_add_signed(delta).min(last),
+        let shown = self.visible();
+        let Some(last) = shown.len().checked_sub(1) else { return };
+        let at = self.selected.and_then(|i| shown.iter().position(|&j| j == i));
+        let pos = match at {
+            Some(p) => p.saturating_add_signed(delta).min(last),
             None => 0,
         };
-        self.select(i);
+        self.select(shown[pos]);
     }
 }
 
@@ -499,6 +504,11 @@ fn main() {
                 let mut e = TextEdit::default();
                 e.focused = true;
                 s.stash_message = Some(e);
+            }),
+            ("search", |s| {
+                s.search.text = "graph".into();
+                s.search.focused = true;
+                s.step(0);
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
@@ -904,5 +914,42 @@ mod tests {
         let main: Vec<_> = rt.state.commits.iter().filter(|c| c.labels.iter().any(|l| l.name == "main")).collect();
         assert_eq!(main[0].summary, "first, fixed");
         assert!(main[0].parents.is_empty(), "replaced, not stacked on top");
+    }
+
+    #[test]
+    fn search_filters_the_history_and_arrows_walk_the_matches() {
+        let repo = Scratch::new("search");
+        repo.git(&["commit", "-q", "-am", "Tweak the parser"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "Unrelated"]);
+        repo.git(&["commit", "-q", "--allow-empty", "-m", "Parser speedup"]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        assert_eq!(rt.state.commits.len(), 4);
+
+        press(&mut rt, "search");
+        rt.key(KeyEvent::from(Key::Text("PARSER".into())));
+        for _ in 0..5 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.search.text, "PARSER", "the field has focus");
+        let shown: Vec<_> = rt.state.visible().iter().map(|&i| rt.state.commits[i].summary.clone()).collect();
+        assert_eq!(shown, ["Parser speedup", "Tweak the parser"], "case is ignored");
+        let unrelated = rt.state.commits.iter().find(|c| c.summary == "Unrelated").unwrap().id.clone();
+        assert!(rt.find(&format!("commit:{unrelated}")).is_none(), "non-matches are hidden");
+
+        rt.key(KeyEvent::from(Key::Down));
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1.0 / 60.0);
+        let selected = rt.state.selected.map(|i| rt.state.commits[i].summary.as_str());
+        assert_eq!(selected, Some("Tweak the parser"), "the second match, skipping Unrelated");
+
+        rt.update(|s, _| s.search.text = "speedup main".into());
+        assert_eq!(rt.state.visible().len(), 1, "ref names match too");
+
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.search.text, "");
+        assert_eq!(rt.state.visible().len(), 4);
     }
 }
