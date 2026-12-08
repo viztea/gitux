@@ -456,6 +456,7 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = style::theme();
+    cx.reduced_motion(true);
     let k = style::kit(cx.system_dark());
     let mut overlays = Vec::new();
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0);

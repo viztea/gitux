@@ -83,7 +83,7 @@ pub fn theme() -> tok::Theme {
 /// rune-kit's neutral kit, squared off and flattened, with compact buttons.
 pub fn kit(dark: bool) -> Kit {
     let mut k = Kit::neutral(dark);
-    k.radius = Radius { xs: 0.0, sm: 2.0, md: 2.0, lg: 3.0, xl: 3.0 };
+    k.radius = Radius { xs: 0.0, sm: 2.0, md: 0.0, lg: 0.0, xl: 0.0 };
     k.c.page = bg();
     k.c.bg_base = panel();
     k.c.bg_deep = bg();
@@ -96,6 +96,20 @@ pub fn kit(dark: bool) -> Kit {
     k.c.text_base = text();
     k.c.text_muted = dim();
     k.c.text_faint = faint();
+    // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
+    k.c.surface_raised = panel();
+    k.c.std_border = oklch(0.40, 0.0, 0.0);
+    k.elevation.md = vec![rune::Shadow { y: 2.0, blur: 6.0, color: oklch(0.0, 0.0, 0.0).alpha(0.35), ..rune::Shadow::default() }];
+    k.elevation.floating = k.elevation.md.clone();
+    k.elevation.overlay = k.elevation.md.clone();
+    k.metrics.popup_backdrop = None;
+    // No animation anywhere: overlays, controls and hover/press snap.
+    let still = rune::tok::motion::INSTANT;
+    k.motion.control = still;
+    k.motion.overlay = still;
+    k.motion.disclosure = still;
+    k.motion.hover = Some((rune::Anim::INSTANT, rune::Anim::INSTANT));
+    k.motion.press = Some((rune::Anim::INSTANT, rune::Anim::INSTANT));
     k.elevation.button_neutral = Vec::new();
     k.elevation.button_contrast = Vec::new();
     let m = |height, padding_x, icon| ButtonMetrics { height, padding_x, radius: 2.0, icon };
