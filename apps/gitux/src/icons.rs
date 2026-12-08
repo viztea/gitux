@@ -40,3 +40,7 @@ glyph!(
     "remote",
     r#"<path d="M4.5 12.5a3 3 0 0 1-.4-6 4 4 0 0 1 7.8 0 3 3 0 0 1-.4 6z"/>"#
 );
+glyph!(MINIMIZE, "minimize", r#"<path d="M4 8.5h8"/>"#);
+glyph!(MAXIMIZE, "maximize", r#"<path d="M4.5 4.5h7v7h-7z"/>"#);
+glyph!(RESTORE, "restore", r#"<path d="M4.5 6.5h5v5h-5z"/><path d="M6.5 6.5v-2h5v5h-2"/>"#);
+glyph!(CLOSE, "close", r#"<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>"#);

@@ -473,7 +473,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(col().w(sidebar::SIDEBAR_W).child(sidebar::title(s, &k, &t, &mut overlays)));
     if s.repo.is_some() {
         top = top.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t)));
+    } else {
+        top = top.child(rune::el().grow(1.0).h(style::BAR_H));
     }
+    let top = top.pr(0.0).window_drag().child(window_controls(cx.is_maximized()));
     let panes = row()
         .key("panes")
         .w_full()
@@ -495,7 +498,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn main() {
-    rune::run(AppSpec::<State> {
+    let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
         poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
         scenes: &[
@@ -560,7 +563,32 @@ fn main() {
             }),
         ],
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
-    });
+    };
+    // gitux draws its own title bar: the top band moves the window and holds square window
+    // buttons, on every desktop (`own_frame` replaces KDE's or X11's native frame too).
+    rune::App::new(spec).titlebar(rune::Titlebar::new(style::BAR_H).controls(false).own_frame(true)).run();
+}
+
+/// Minimise, maximise or restore, and close, square at the title bar's height.
+fn window_controls(maximized: bool) -> El {
+    let button = |key: &'static str, icon: &'static rune::Icon, hover: rune::Color| {
+        rune::el()
+            .key(key)
+            .w(40.0)
+            .h(style::BAR_H)
+            .center()
+            .hover(hover)
+            .press(hover)
+            .child(style::glyph(icon, style::dim()))
+    };
+    let (max_icon, max_label) = if maximized { (&icons::RESTORE, "Restore") } else { (&icons::MAXIMIZE, "Maximize") };
+    row()
+        .key("window-controls")
+        .child(button("window-minimize", &icons::MINIMIZE, style::raised()).label("Minimize").on_press_tx_any(|tx| tx.minimize()))
+        .child(button("window-maximize", max_icon, style::raised()).label(max_label).on_press_tx_any(|tx| tx.toggle_maximized()))
+        .child(
+            button("window-close", &icons::CLOSE, style::danger().alpha(0.85)).label("Close").on_press_tx_any(|tx| tx.close_window()),
+        )
 }
 
 #[cfg(test)]
@@ -591,6 +619,17 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         (0..60).take_while(|_| rt.frame(1.0 / 60.0)).count()
+    }
+
+    #[test]
+    fn the_title_bar_has_window_buttons() {
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(here(), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        for key in ["window-minimize", "window-maximize", "window-close"] {
+            let (x, y) = rt.find(key).expect(key);
+            assert!(y < style::BAR_H && x > 900.0, "{key} sits in the title bar's right end");
+        }
     }
 
     #[test]
