@@ -1,0 +1,12 @@
+[package]
+name = "gitux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rune.workspace = true
+gitux-git.workspace = true

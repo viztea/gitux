@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/gitux",
+    "crates/gitux-git",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+todo = "warn"
+
+[workspace.dependencies]
+# Rune is pre-release: pin a rev of its `dev` branch. Every Rune line below, including the
+# [patch.crates-io] block, must use the same URL and rev. When bumping, re-read
+# `git show <rev>:Cargo.toml` in Rune for its current patch list.
+rune = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+gitux-git = { path = "crates/gitux-git" }
+thiserror = "2"
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
+
+# Rune renders on the GPU; keep dependencies optimized even in debug builds.
+[profile.dev.package."*"]
+debug = false
+opt-level = 3
