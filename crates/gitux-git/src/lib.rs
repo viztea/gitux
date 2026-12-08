@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod graph;
+pub mod partial;
 mod worktree;
 
 pub use worktree::{RemoteOp, Side, Stash, Status};
@@ -827,5 +828,27 @@ mod tests {
         assert_eq!(log.len(), 1, "amended, not added");
         assert_eq!(log[0].summary, "first");
         assert_eq!(repo.commit(&log[0].id).unwrap().files.len(), 2);
+    }
+
+    #[test]
+    fn stage_content_writes_the_index_and_keeps_the_working_file() {
+        let s = Scratch::new("partial");
+        s.write("a.txt", "a\nb\nc\n");
+        s.git(&["add", "-A"]);
+        s.commit("first");
+        let repo = Repo::discover(&s.0).unwrap();
+        s.write("a.txt", "a\nB\nc\nd\n");
+
+        repo.stage_content("a.txt", b"a\nB\nc\n", true).unwrap();
+        assert_eq!(repo.index_blob("a.txt").unwrap().as_deref(), Some(&b"a\nB\nc\n"[..]));
+        let st = repo.status().unwrap();
+        assert_eq!((st.staged.len(), st.unstaged.len()), (1, 1), "the rest stays unstaged");
+
+        repo.write_working_file("a.txt", b"a\nB\nc\n").unwrap();
+        assert!(repo.status().unwrap().unstaged.is_empty());
+
+        s.write("new.txt", "x\ny\n");
+        repo.stage_content("new.txt", b"x\n", true).unwrap();
+        assert_eq!(repo.index_blob("new.txt").unwrap().as_deref(), Some(&b"x\n"[..]), "untracked files can be part-staged");
     }
 }

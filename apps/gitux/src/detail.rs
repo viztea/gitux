@@ -1,13 +1,14 @@
 //! The pane under the history: the files the selected commit changed on the left; on the right
 //! the commit's message and metadata, or the diff of the file picked on the left.
 
-use gitux_git::{ChangeKind, CommitDetail, Signature};
+use gitux_git::{ChangeKind, CommitDetail, Side, Signature};
 use rune::tok;
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, oklch, row, text};
 use rune_kit::diff::{DiffMode, DiffView};
-use rune_kit::{Kit, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
-use crate::style;
+use crate::lines::LineAction;
+use crate::{icons, style};
 use crate::{State, format_time};
 
 const FILES_W: f32 = 320.0;
@@ -146,17 +147,45 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
             tx.motion(tok::motion::SNAPPY);
             s.diff.set_mode(if i == 1 { DiffMode::Split } else { DiffMode::Unified });
         });
-    let bar = row()
+    let mut bar = row()
         .key("diff-bar")
         .w_full()
         .h(style::STRIP_H)
         .pl(style::GUTTER)
         .pr(style::EDGE)
         .fill(style::panel())
-        .gap(12.0)
-        .items_center()
-        .justify_end()
-        .child(modes.build(k));
+        .gap(style::ICON_GAP)
+        .items_center();
+    // On the Local Changes page, lines picked on the line numbers can be staged, unstaged or
+    // discarded on their own.
+    let picked = if s.page == crate::Page::Changes { s.selected_changes() } else { 0 };
+    let side = s.selected_change.as_ref().map(|(side, _)| *side);
+    if picked > 0 {
+        let lines = if picked == 1 { "1 line".to_string() } else { format!("{picked} lines") };
+        bar = bar.child(text(lines).font(style::MONO_SMALL).color(style::dim()));
+        let action = |label: &str, icon: &'static rune::Icon, act: LineAction, key: &str, variant: ButtonVariant| {
+            Button::new(label.to_string())
+                .icon(icon)
+                .variant(variant)
+                .on_press(move |s: &mut State| s.line_action(act))
+                .build(k)
+                .key(key.to_string())
+        };
+        match side {
+            Some(Side::Unstaged) => {
+                bar = bar
+                    .child(action("Stage Lines", &icons::STAGE, LineAction::Stage, "stage-lines", ButtonVariant::Submit))
+                    .child(action("Discard Lines…", &icons::DISCARD, LineAction::Discard, "discard-lines", ButtonVariant::Ghost));
+            }
+            Some(Side::Staged) => {
+                bar = bar.child(action("Unstage Lines", &icons::UNSTAGE, LineAction::Unstage, "unstage-lines", ButtonVariant::Submit));
+            }
+            None => {}
+        }
+    } else if s.page == crate::Page::Changes {
+        bar = bar.child(text("Select lines on the numbers to stage just those").font(style::SMALL).color(style::faint()));
+    }
+    let bar = bar.child(el().grow(1.0)).child(modes.build(k));
     let view = DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff).build(s, k);
     col()
         .key("detail-diff")

@@ -414,7 +414,7 @@ impl Repo {
         self.blob_at(&head.tree().map_err(read_err)?, path)
     }
 
-    fn index_blob(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
+    pub(crate) fn index_blob(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {
         let index = self.repo.index_or_empty().map_err(read_err)?;
         let Some(entry) = index.entry_by_path(path.into()) else { return Ok(None) };
         let blob = self.repo.find_object(entry.id).map_err(read_err)?;

@@ -11,6 +11,7 @@ mod detail;
 mod history;
 mod icons;
 mod layout;
+mod lines;
 mod sidebar;
 mod style;
 mod toolbar;
@@ -25,7 +26,7 @@ use gitux_git::{
 };
 use rune::tok;
 use rune::{AppSpec, Cx, El, Latest, PointerPress, TextEdit, Tx, Waker, col, el, row, text};
-use rune_kit::diff::{DiffState, FileDiff};
+use rune_kit::diff::DiffState;
 
 /// How many commits the history list loads.
 const LOG_LIMIT: usize = 500;
@@ -353,15 +354,7 @@ impl State {
     fn show_diff(&mut self, versions: Result<FileVersions, gitux_git::Error>, change: &FileChange) {
         match versions {
             Ok(v) => {
-                fn text(b: &Option<Vec<u8>>) -> String {
-                    b.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
-                }
-                let (old_path, new_path) = match change.kind {
-                    ChangeKind::Added => (None, Some(change.path.clone())),
-                    ChangeKind::Deleted => (Some(change.path.clone()), None),
-                    _ => (Some(change.from.clone().unwrap_or_else(|| change.path.clone())), Some(change.path.clone())),
-                };
-                self.diff.set_files(vec![FileDiff::between(old_path, new_path, &text(&v.old), &text(&v.new))]);
+                self.diff.set_files(vec![lines::file_diff(change, &v)]);
                 self.diff_error = None;
             }
             Err(e) => {
@@ -525,6 +518,17 @@ fn main() {
             }),
             ("layout", |s| {
                 s.layout_open = true;
+            }),
+            ("lines", |s| {
+                use rune_kit::diff::{LineRange, LineRef, Side as DiffSide};
+                s.set_page(Page::Changes);
+                let first = s.status.unstaged.iter().find(|f| f.kind == ChangeKind::Modified).map(|f| f.path.clone());
+                if let Some(path) = first {
+                    s.select_change(Side::Unstaged, &path);
+                    let start = LineRef::new(DiffSide::Old, 1);
+                    let end = LineRef::new(DiffSide::New, 1);
+                    s.diff.set_selection(Some(LineRange { file: 0, start, end }));
+                }
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
@@ -1006,5 +1010,54 @@ mod tests {
         }
         press(&mut rt, "layout-reset");
         assert_eq!(rt.state.layout, layout::Layout::default());
+    }
+
+    #[test]
+    fn selected_lines_stage_unstage_and_discard_on_their_own() {
+        use rune_kit::diff::{LineRange, LineRef, Side as DiffSide};
+        let repo = Scratch::new("lines");
+        std::fs::write(repo.0.join("a.txt"), "a\nb\nc\nd\ne\nf\ng\nh\n").unwrap();
+        repo.git(&["commit", "-q", "-am", "letters"]);
+        std::fs::write(repo.0.join("a.txt"), "a\nB\nc\nd\ne\nf\ng\nH\n").unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+        press(&mut rt, "unstaged:a.txt");
+        let pick = |old: u32, new: u32| {
+            Some(LineRange { file: 0, start: LineRef::new(DiffSide::Old, old), end: LineRef::new(DiffSide::New, new) })
+        };
+        let index = |repo: &Scratch| {
+            let out = std::process::Command::new("git").args(["show", ":a.txt"]).current_dir(&repo.0).output().unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+
+        rt.update(|s, _| s.diff.set_selection(pick(2, 2)));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.selected_changes(), 2, "b and B");
+        press(&mut rt, "stage-lines");
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(index(&repo), "a\nB\nc\nd\ne\nf\ng\nh\n", "only the first change is staged");
+        assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nH\n");
+
+        press(&mut rt, "staged:a.txt");
+        rt.update(|s, _| s.diff.set_selection(pick(2, 2)));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        press(&mut rt, "unstage-lines");
+        assert_eq!(index(&repo), "a\nb\nc\nd\ne\nf\ng\nh\n", "unstaged again");
+
+        press(&mut rt, "unstaged:a.txt");
+        rt.update(|s, _| s.diff.set_selection(pick(8, 8)));
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        press(&mut rt, "discard-lines");
+        assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
+        press(&mut rt, "confirm-ok");
+        assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
     }
 }

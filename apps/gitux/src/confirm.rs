@@ -14,6 +14,8 @@ pub enum Confirm {
     Discard(Vec<FileChange>),
     /// Delete this stash.
     DropStash(Stash),
+    /// Discard the lines selected in the diff; how many changed lines that is.
+    DiscardLines(usize),
 }
 
 impl Confirm {
@@ -22,6 +24,8 @@ impl Confirm {
             Confirm::Discard(files) if files.len() == 1 => format!("Discard changes to {}?", files[0].path),
             Confirm::Discard(files) => format!("Discard changes to {} files?", files.len()),
             Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
+            Confirm::DiscardLines(1) => "Discard 1 changed line?".into(),
+            Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
         }
     }
 
@@ -32,6 +36,7 @@ impl Confirm {
                     .into()
             }
             Confirm::DropStash(stash) => format!("“{}” is deleted. This cannot be undone.", stash.message),
+            Confirm::DiscardLines(_) => "The working file goes back to its staged text on these lines. This cannot be undone.".into(),
         }
     }
 
@@ -39,6 +44,7 @@ impl Confirm {
         match self {
             Confirm::Discard(_) => "Discard",
             Confirm::DropStash(_) => "Drop Stash",
+            Confirm::DiscardLines(_) => "Discard Lines",
         }
     }
 }
@@ -54,6 +60,7 @@ impl State {
                     self.clear_diff();
                 }
             }
+            Confirm::DiscardLines(_) => self.apply_lines(crate::lines::LineAction::Discard),
             Confirm::DropStash(stash) => {
                 self.run(|r| r.stash_drop(stash.index));
             }
