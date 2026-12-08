@@ -1,0 +1,38 @@
+//! gitux's icons: 16-unit outline glyphs drawn in the element's colour, sized to sit on the
+//! same grid as the text beside them.
+
+use rune::Icon;
+
+macro_rules! glyph {
+    ($name:ident, $id:literal, $body:literal) => {
+        pub static $name: Icon = Icon {
+            name: concat!("gitux-", $id),
+            view: 16.0,
+            body: concat!(
+                r#"<g fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">"#,
+                $body,
+                "</g>"
+            ),
+        };
+    };
+}
+
+glyph!(FETCH, "fetch", r#"<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/>"#);
+glyph!(PULL, "pull", r#"<path d="M8 2.5v8"/><path d="M4.5 7 8 10.5 11.5 7"/><path d="M3 13.5h10"/>"#);
+glyph!(PUSH, "push", r#"<path d="M8 13.5v-8"/><path d="M4.5 9 8 5.5 11.5 9"/><path d="M3 2.5h10"/>"#);
+glyph!(
+    BRANCH,
+    "branch",
+    r#"<circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="3.5" r="1.5"/><path d="M5 5v6"/><path d="M11 5c0 3.5-6 2.5-6 6"/>"#
+);
+glyph!(STASH, "stash", r#"<path d="M2.5 3h11v3h-11z"/><path d="M3.5 6v7h9V6"/><path d="M6.5 8.5h3"/>"#);
+glyph!(DISCARD, "discard", r#"<path d="M3 6.5h7a3.5 3.5 0 0 1 0 7H6"/><path d="M5.5 4 3 6.5 5.5 9"/>"#);
+glyph!(STAGE, "stage", r#"<path d="M8 3.5v9"/><path d="M3.5 8h9"/>"#);
+glyph!(UNSTAGE, "unstage", r#"<path d="M3.5 8h9"/>"#);
+glyph!(STAGE_ALL, "stage-all", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M8 5v6"/><path d="M5 8h6"/>"#);
+glyph!(UNSTAGE_ALL, "unstage-all", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M5 8h6"/>"#);
+glyph!(LAYOUT, "layout", r#"<path d="M2.5 2.5h11v11h-11z"/><path d="M2.5 6h11"/><path d="M6.5 6v7.5"/>"#);
+glyph!(SEARCH, "search", r#"<circle cx="7" cy="7" r="4.5"/><path d="M13.5 13.5 10.2 10.2"/>"#);
+glyph!(CHANGES, "changes", r#"<path d="M3.5 2.5h6l3 3v8h-9z"/><path d="M8 6.5v4"/><path d="M6 8.5h4"/>"#);
+glyph!(HISTORY, "history", r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>"#);
+glyph!(DRAG, "drag", r#"<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2"/>"#);

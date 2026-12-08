@@ -9,7 +9,8 @@ use rune::{Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, 
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
 
 use crate::confirm::Confirm;
-use crate::style::{self, ROW_H};
+use crate::style::{self, EDGE, GUTTER, ICON_GAP, ROW_H};
+use crate::icons;
 use crate::{State, detail};
 
 const LIST_W: f32 = 360.0;
@@ -119,9 +120,9 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
     };
     let selected = s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == f.path);
     let (p1, p2, p3) = (f.path.clone(), f.path.clone(), f.path.clone());
-    let action = match side {
-        Side::Unstaged => "Stage",
-        Side::Staged => "Unstage",
+    let (action, icon) = match side {
+        Side::Unstaged => ("Stage", &icons::STAGE),
+        Side::Staged => ("Unstage", &icons::UNSTAGE),
     };
     let side_key = match side {
         Side::Unstaged => "unstaged",
@@ -131,17 +132,16 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         .key(format!("{side_key}:{}", f.path))
         .w_full()
         .h(ROW_H)
-        .gap(8.0)
-        .pl(10.0)
-        .pr(4.0)
+        .gap(ICON_GAP)
+        .pl(GUTTER)
+        .pr(EDGE)
         .items_center()
         .on_press(move |s: &mut State| s.select_change(side, &p1))
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
         .child(detail::badge_el(letter, color))
         .child(col().grow(1.0).min_w(0.0).child(text(path).font(style::BODY).color(t.text).truncate_middle()))
         .child(
-            Button::new(action)
-                .variant(ButtonVariant::GhostFaint)
+            style::icon_button(icon, action)
                 .on_press(move |s: &mut State| s.toggle_stage(side, &p3))
                 .build(k)
                 .key(format!("{side_key}-action:{}", f.path)),
@@ -175,16 +175,16 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
 /// One list (unstaged or staged) under a header with its count and an all-files button.
 fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let files = s.status.side(side);
-    let (title, all, key) = match side {
-        Side::Unstaged => ("Unstaged", "Stage All", "unstaged"),
-        Side::Staged => ("Staged", "Unstage All", "staged"),
+    let (title, all, all_icon, key) = match side {
+        Side::Unstaged => ("Unstaged", "Stage all", &icons::STAGE_ALL, "unstaged"),
+        Side::Staged => ("Staged", "Unstage all", &icons::UNSTAGE_ALL, "staged"),
     };
     let mut header = row()
         .w_full()
         .h(style::STRIP_H)
-        .pl(10.0)
-        .pr(4.0)
-        .gap(6.0)
+        .pl(GUTTER)
+        .pr(EDGE)
+        .gap(ICON_GAP)
         .items_center()
         .fill(style::panel())
         .child(style::caps(title))
@@ -192,8 +192,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .child(el().grow(1.0));
     if !files.is_empty() && side == Side::Unstaged {
         header = header.child(
-            Button::new("Discard All…")
-                .variant(ButtonVariant::GhostFaint)
+            style::icon_button(&icons::DISCARD, "Discard all unstaged changes…")
                 .on_press(|s: &mut State| s.ask_discard(None))
                 .build(k)
                 .key("discard-all"),
@@ -201,8 +200,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
     }
     if !files.is_empty() {
         header = header.child(
-            Button::new(all)
-                .variant(ButtonVariant::GhostMuted)
+            style::icon_button(all_icon, all)
                 .on_press(move |s: &mut State| s.stage_all(side))
                 .build(k)
                 .key(format!("{key}-all")),
@@ -214,7 +212,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
             Side::Unstaged => "No unstaged changes",
             Side::Staged => "Nothing staged",
         };
-        list = list.child(row().h(ROW_H).px(10.0).items_center().child(text(empty).font(style::BODY).color(style::faint())));
+        list = list.child(row().h(ROW_H).pl(style::INDENT).items_center().child(text(empty).font(style::BODY).color(style::faint())));
     }
     for f in files {
         list = list.child(file_row(s, side, f, k, t, layer));
@@ -232,7 +230,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
     let field = text_input(&s.commit_message, style::BODY)
         .key("commit-message")
         .label("Commit message")
-        .placeholder("Commit message (Ctrl+Enter to commit)", t.text_secondary)
+        .placeholder("Summary, blank line, details. Ctrl+Enter commits.", style::faint())
         .color(t.text)
         .w_full()
         .on_edit(|s: &mut State| &mut s.commit_message)
@@ -255,11 +253,14 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .key("commit-box")
         .w_full()
         .gap(8.0)
-        .padding(10.0)
+        .px(GUTTER)
+        .py(GUTTER)
+        .child(style::caps("Commit"))
         .child(col().w_full().px(8.0).py(6.0).fill(style::bg()).border(1.0, style::line()).child(auto_grow(field, 3, 10)))
         .child(
             row()
                 .w_full()
+                .h(24.0)
                 .items_center()
                 .child(
                     Checkbox::new(s.amend)
@@ -271,6 +272,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
                 .child(el().grow(1.0))
                 .child(
                     Button::new(label)
+                        .icon(&rune_kit::glyphs::CHECK)
                         .variant(if ready { ButtonVariant::Submit } else { ButtonVariant::Neutral })
                         .on_press(|s: &mut State| s.commit())
                         .build(k)

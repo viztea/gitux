@@ -9,6 +9,7 @@ mod changes;
 mod confirm;
 mod detail;
 mod history;
+mod icons;
 mod layout;
 mod sidebar;
 mod style;

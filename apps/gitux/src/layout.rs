@@ -182,13 +182,14 @@ fn column_row(column: Column, on: bool, k: &Kit) -> El {
         .opacity(if locked { 0.55 } else { 1.0 });
     row()
         .w_full()
-        .h(30.0)
-        .px(8.0)
-        .gap(8.0)
+        .h(28.0)
+        .pl(6.0)
+        .pr(style::GUTTER)
+        .gap(style::ICON_GAP)
         .items_center()
         .fill(style::bg())
         .border(1.0, style::line())
-        .child(text("⋮⋮").font(style::SMALL).color(if locked { style::line() } else { style::faint() }))
+        .child(style::glyph(&crate::icons::DRAG, if locked { style::line() } else { style::faint() }))
         .child(check)
         .child(el().grow(1.0))
         .child(text(state).font(style::SMALL).color(style::faint()))
@@ -196,11 +197,11 @@ fn column_row(column: Column, on: bool, k: &Kit) -> El {
 
 fn body(s: &State, k: &Kit) -> El {
     let spacing = SegmentedControl::new(&["Comfortable", "Compact"], Some(s.layout.compact as usize))
-        .width(Some(230.0))
+        .width(Some(200.0))
         .on_pick(|s: &mut State, i, _| s.change_layout(|l| l.compact = i == 1))
         .build(k)
         .key("layout-spacing");
-    let left = col().w(230.0).gap(6.0).child(label("Row spacing")).child(spacing);
+    let left = col().w(200.0).gap(6.0).child(label("Row spacing")).child(spacing);
 
     let items = s.layout.columns.iter().map(|&(c, on)| {
         SortableItem::new(c.id(), c.name(), column_row(c, on, k))
@@ -216,14 +217,14 @@ fn body(s: &State, k: &Kit) -> El {
     let right = col().grow(1.0).min_w(0.0).gap(6.0).child(label("Columns")).child(list);
 
     let reset = Button::new("Reset")
-        .variant(ButtonVariant::Neutral)
+        .variant(ButtonVariant::Ghost)
         .on_press(|s: &mut State| s.change_layout(|l| *l = Layout::default()))
         .build(k)
         .key("layout-reset");
     col()
         .key("layout-body")
         .w_full()
-        .gap(12.0)
+        .gap(style::GUTTER)
         .child(
             row()
                 .w_full()
@@ -237,21 +238,22 @@ fn body(s: &State, k: &Kit) -> El {
                 )
                 .child(reset),
         )
-        .child(row().w_full().gap(20.0).child(left).child(right))
+        .child(style::hline())
+        .child(row().w_full().gap(style::GUTTER * 2.0).child(left).child(right))
 }
 
 /// The Layout button, with its popover when open.
 pub fn button(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let trigger = Button::new("Layout")
-        .variant(ButtonVariant::GhostMuted)
+    let trigger = style::icon_button(&crate::icons::LAYOUT, "Table layout")
+        .pressed(s.layout_open)
         .on_press(|s: &mut State| s.layout_open = !s.layout_open)
         .build(k)
         .key("layout");
     let mut pop = Popover::new("layout-popover")
         .trigger(trigger)
         .open(s.layout_open)
-        .width(560.0)
-        .padding(14.0)
+        .width(540.0)
+        .padding(style::GUTTER)
         .arrow(false)
         .surface_fill(style::panel())
         .on_close(|s: &mut State| s.layout_open = false);

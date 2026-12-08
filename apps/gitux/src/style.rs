@@ -4,7 +4,7 @@
 
 use rune::tok::{self, TextStyle};
 use rune::{Color, El, oklch};
-use rune_kit::{BySize, ButtonMetrics, Kit, Radius};
+use rune_kit::{BySize, ButtonMetrics, IconButton, SegmentedMetrics, IconButtonMetrics, IconButtonVariant, Kit, Radius};
 
 /// The main area behind the history and diffs.
 pub fn bg() -> Color {
@@ -38,10 +38,25 @@ pub fn danger() -> Color {
     oklch(0.66, 0.19, 25.0)
 }
 
+// The grid. Everything sits on 4pt steps; text in every pane starts `GUTTER` in from its left
+// edge, and a row's trailing icon button ends `EDGE` in from its right, so labels and buttons
+// line up from the sidebar to the commit box.
+
 /// Every list row: commits, files, refs.
 pub const ROW_H: f32 = 22.0;
 /// Header strips over lists and panes.
 pub const STRIP_H: f32 = 28.0;
+/// The toolbar and the sidebar's title, so their bottom rules meet.
+pub const BAR_H: f32 = 36.0;
+/// Where text starts in from a pane's left edge.
+pub const GUTTER: f32 = 12.0;
+/// How far a row's trailing button sits in from the right edge.
+pub const EDGE: f32 = 6.0;
+/// Icon size beside text, and the gap after it.
+pub const ICON: f32 = 14.0;
+pub const ICON_GAP: f32 = 6.0;
+/// Where a label that follows an icon starts: rows without an icon indent to the same line.
+pub const INDENT: f32 = GUTTER + ICON + ICON_GAP;
 
 pub const BODY: TextStyle = TextStyle::new(12.0, 400.0);
 pub const STRONG: TextStyle = TextStyle::new(12.0, 600.0);
@@ -91,7 +106,26 @@ pub fn kit(dark: bool) -> Kit {
         large: m(26.0, 12.0, 16.0),
         extra_large: m(32.0, 14.0, 16.0),
     });
+    k.metrics.segmented = Some(SegmentedMetrics { height: 22.0, padding_x: 10.0, radius: 2.0, inset: 2.0, gap: 0.0 });
+    let m = |size, icon| IconButtonMetrics { size, radius: 2.0, icon };
+    k.metrics.icon_button = Some(BySize {
+        mini: m(16.0, 12.0),
+        small: m(18.0, 12.0),
+        regular: m(22.0, ICON),
+        large: m(28.0, 16.0),
+        extra_large: m(32.0, 16.0),
+    });
     k
+}
+
+/// A 22pt ghost icon button with a tooltip.
+pub fn icon_button(i: &'static rune::Icon, help: &str) -> IconButton {
+    IconButton::new(i).variant(IconButtonVariant::GhostMuted).label(help).help(help)
+}
+
+/// An icon in the text's colour, at the grid's icon size.
+pub fn glyph(i: &'static rune::Icon, color: Color) -> El {
+    rune::icon(i, ICON).color(color)
 }
 
 /// A horizontal hairline.

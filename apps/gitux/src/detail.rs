@@ -26,14 +26,16 @@ pub(crate) fn badge(kind: ChangeKind) -> (&'static str, Color) {
 
 /// A change's letter, coloured, in a fixed-width monospace cell.
 pub(crate) fn badge_el(letter: &'static str, color: Color) -> El {
-    el().size(12.0, 16.0).center().child(text(letter).font(style::MONO_SMALL).color(color))
+    el().size(style::ICON, style::ROW_H).center().child(text(letter).font(style::MONO_SMALL).color(color))
 }
 
 fn field(label: &str, value: El) -> El {
     row()
         .w_full()
+        .h(20.0)
         .gap(8.0)
-        .child(col().w(72.0).child(style::caps(label)))
+        .items_center()
+        .child(col().w(80.0).child(style::caps(label)))
         .child(col().grow(1.0).min_w(0.0).child(value))
 }
 
@@ -58,8 +60,8 @@ fn info(d: &CommitDetail, t: &tok::Theme) -> El {
         .w_full()
         .min_w(0.0)
         .gap(4.0)
-        .px(16.0)
-        .py(12.0)
+        .px(style::GUTTER)
+        .py(style::GUTTER)
         .child(text(subject.to_string()).font(style::STRONG).color(t.text).w_full().wrap_anywhere())
         .child(el().h(6.0))
         .child(field("Author", person(&d.author, t)));
@@ -74,7 +76,23 @@ fn info(d: &CommitDetail, t: &tok::Theme) -> El {
         c = c.child(el().h(8.0)).child(style::hline()).child(el().h(8.0))
             .child(text(body.to_string()).font(style::MONO).color(t.text).w_full().wrap_anywhere());
     }
-    col().grow(1.0).min_w(0.0).self_stretch().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(c)
+    let header = row()
+        .w_full()
+        .h(style::STRIP_H)
+        .px(style::GUTTER)
+        .gap(style::ICON_GAP)
+        .items_center()
+        .fill(style::panel())
+        .child(style::caps("Commit"))
+        .child(text(d.id.chars().take(7).collect::<String>()).font(style::MONO_SMALL).color(style::faint()));
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .self_stretch()
+        .min_h(0.0)
+        .child(header)
+        .child(style::hline())
+        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(c))
 }
 
 fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
@@ -93,8 +111,8 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
             .key(format!("file:{}", f.path))
             .w_full()
             .h(style::ROW_H)
-            .gap(8.0)
-            .px(10.0)
+            .gap(style::ICON_GAP)
+            .px(style::GUTTER)
             .items_center()
             .on_press(move |s: &mut State| s.toggle_file(i))
             .child(badge_el(letter, color))
@@ -109,7 +127,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
         .self_stretch()
         .min_h(0.0)
         .fill(t.card)
-        .child(row().w_full().h(style::STRIP_H).px(10.0).items_center().child(style::caps(&count)))
+        .child(row().w_full().h(style::STRIP_H).px(style::GUTTER).items_center().fill(style::panel()).child(style::caps(&count)))
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
@@ -123,7 +141,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
     }
     let split = s.diff.mode() == DiffMode::Split;
     let modes = SegmentedControl::new(&["Unified", "Split"], Some(split as usize))
-        .width(Some(160.0))
+        .width(Some(140.0))
         .on_pick(|s: &mut State, i, tx: &mut Tx| {
             tx.motion(tok::motion::SNAPPY);
             s.diff.set_mode(if i == 1 { DiffMode::Split } else { DiffMode::Unified });
@@ -131,8 +149,9 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
     let bar = row()
         .key("diff-bar")
         .w_full()
-        .h(style::STRIP_H + 4.0)
-        .px(8.0)
+        .h(style::STRIP_H)
+        .pl(style::GUTTER)
+        .pr(style::EDGE)
         .fill(style::panel())
         .gap(12.0)
         .items_center()

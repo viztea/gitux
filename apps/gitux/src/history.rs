@@ -98,7 +98,7 @@ const ID_W: f32 = 64.0;
 
 /// One table row: the layout's columns in order, each made by `cell`.
 fn table_row(layout: &Layout, h: f32, mut cell: impl FnMut(Column) -> Option<El>) -> El {
-    let mut r = row().w_full().h(h).pl(8.0).pr(12.0).gap(12.0).items_center();
+    let mut r = row().w_full().h(h).px(style::GUTTER).gap(style::GUTTER).items_center();
     for c in layout.shown() {
         let Some(content) = cell(c) else { continue };
         r = r.child(match c {
@@ -157,11 +157,12 @@ fn search_bar(s: &State, shown: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<
         .key("search-bar")
         .w_full()
         .h(style::STRIP_H)
-        .px(10.0)
-        .gap(8.0)
+        .pl(style::GUTTER)
+        .pr(style::EDGE)
+        .gap(style::ICON_GAP)
         .items_center()
         .fill(style::bg())
-        .child(text("⌕").font(style::BODY).color(style::faint()))
+        .child(style::glyph(&crate::icons::SEARCH, style::faint()))
         .child(field);
     if !s.search.text.trim().is_empty() {
         bar = bar.child(text(format!("{shown} of {}", s.commits.len())).font(style::MONO_SMALL).color(style::faint()));

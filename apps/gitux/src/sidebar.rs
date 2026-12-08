@@ -12,7 +12,8 @@ use rune_kit::{Kit, MenuItem, context_menu};
 use gitux_git::Stash;
 
 use crate::confirm::Confirm;
-use crate::style::{self, ROW_H};
+use crate::style::{self, GUTTER, ICON, ICON_GAP, ROW_H};
+use crate::icons;
 use crate::{Page, State};
 
 fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme) -> El {
@@ -21,14 +22,19 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         Page::Changes => "nav:changes",
         Page::History => "nav:history",
     };
+    let icon = match page {
+        Page::Changes => &icons::CHANGES,
+        Page::History => &icons::HISTORY,
+    };
     let mut item = row()
         .key(key)
         .w_full()
-        .h(ROW_H + 2.0)
-        .px(12.0)
-        .gap(8.0)
+        .h(ROW_H)
+        .px(GUTTER)
+        .gap(ICON_GAP)
         .items_center()
         .on_press(move |s: &mut State| s.set_page(page))
+        .child(style::glyph(icon, if on { style::accent() } else { style::faint() }))
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(label.to_string()).font(if on { style::STRONG } else { style::BODY }).color(if on { t.text } else { style::dim() }).truncate(),
@@ -46,28 +52,39 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
 fn heading(label: &str, n: usize) -> El {
     row()
         .w_full()
-        .px(12.0)
-        .pt(14.0)
-        .pb(4.0)
-        .gap(6.0)
+        .h(ROW_H)
+        .mt(8.0)
+        .px(GUTTER)
+        .gap(ICON_GAP)
         .items_center()
         .child(style::caps(label))
         .child(el().grow(1.0))
         .child(style::count(n))
 }
 
-/// A ref's row: its name, a click jumps to its commit.
+/// The icon column at the start of a ref row, so names line up under the page labels.
+fn slot(content: Option<El>) -> El {
+    let cell = el().w(ICON).h(ROW_H).center();
+    match content {
+        Some(c) => cell.child(c),
+        None => cell,
+    }
+}
+
+/// A ref's row: its name, a click jumps to its commit. The checked-out branch is bold, with a
+/// check in its icon column.
 fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
     let target = name.to_string();
-    let mut item = row()
+    let mark = strong.then(|| rune::icon(&rune_kit::glyphs::CHECK_SMALL, ICON).color(style::accent()));
+    row()
         .key(key)
         .w_full()
         .h(ROW_H)
-        .pl(20.0)
-        .pr(12.0)
-        .gap(6.0)
+        .px(GUTTER)
+        .gap(ICON_GAP)
         .items_center()
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump_to(&target, tx))
+        .child(slot(mark))
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(name.to_string())
@@ -75,11 +92,7 @@ fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
                     .color(if strong { t.text } else { style::dim() })
                     .truncate(),
             ),
-        );
-    if strong {
-        item = item.child(text("HEAD").font(style::MONO_SMALL).color(style::accent()));
-    }
-    item
+        )
 }
 
 fn branch_row(s: &State, name: &str, is_head: bool, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
@@ -122,15 +135,14 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .key(format!("stash:{i}"))
         .w_full()
         .h(ROW_H)
-        .pl(20.0)
-        .pr(12.0)
-        .gap(8.0)
+        .px(GUTTER)
+        .gap(ICON_GAP)
         .items_center()
         .on_double_press(move |s: &mut State| {
             s.run(|r| r.stash_pop(i));
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.stash_menu = Some((i, at)))
-        .child(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint()))
+        .child(slot(Some(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint()))))
         .child(col().grow(1.0).min_w(0.0).child(text(stash.message.clone()).font(style::BODY).color(style::dim()).truncate()));
     let point = s.stash_menu.filter(|(n, _)| *n == i).map(|(_, at)| at);
     if point.is_none() {
@@ -155,13 +167,14 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let title = col()
+    let title = row()
+        .key("sidebar-title")
         .w_full()
-        .px(12.0)
-        .pt(12.0)
-        .pb(10.0)
-        .gap(2.0)
-        .child(text(s.name.clone()).font(style::STRONG).color(t.text).truncate());
+        .h(style::BAR_H)
+        .px(GUTTER)
+        .gap(ICON_GAP)
+        .items_center()
+        .child(col().grow(1.0).min_w(0.0).child(text(s.name.clone()).font(style::STRONG).color(t.text).truncate()));
     let shell = col().key("sidebar").w(220.0).h_full().min_h(0.0).fill(style::panel());
     if s.error.is_some() {
         return shell.child(title);
@@ -198,13 +211,18 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         }
     }
 
+    let branch = row()
+        .gap(4.0)
+        .items_center()
+        .child(rune::icon(&icons::BRANCH, 12.0).color(style::faint()))
+        .child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate());
     shell
-        .child(title.child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate()))
+        .child(title.child(branch))
         .child(style::hline())
-        .child(el().h(6.0))
+        .child(el().h(4.0))
         .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
         .child(nav(s, Page::History, "All Commits", None, t))
-        .child(el().h(6.0))
+        .child(el().h(4.0))
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs))
 }
