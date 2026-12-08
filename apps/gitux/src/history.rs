@@ -10,13 +10,14 @@ use rune::{Color, El, Key, text_input, LineCap, Path, ScrollSpec, Shape, canvas_
 
 use crate::layout::{self, Column, Layout};
 use crate::style;
-use crate::{State, format_time};
+use crate::{State, icons};
 
 /// Horizontal space per graph lane. Rows are all `ROW_H` tall, so the graph's slices meet edge
 /// to edge.
-const LANE_W: f32 = 12.0;
-const DOT_R: f32 = 3.5;
-const LINE_W: f32 = 1.5;
+const LANE_W: f32 = 14.0;
+const DOT_R: f32 = 4.0;
+const MERGE_R: f32 = 3.0;
+const LINE_W: f32 = 2.0;
 
 /// Lane colours, cycled by the graph's palette index.
 fn lane_color(i: usize) -> Color {
@@ -25,7 +26,7 @@ fn lane_color(i: usize) -> Color {
 }
 
 /// One row's slice of the graph: the halves of the edges through it and the commit's dot.
-fn graph_cell(g: &GraphRow, width: usize, head: bool, row_h: f32) -> El {
+fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, row_h: f32) -> El {
     let g = g.clone();
     canvas_with(move |[_, h], _| {
         let x = |col: usize| col as f32 * LANE_W + LANE_W / 2.0;
@@ -65,35 +66,108 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, row_h: f32) -> El {
             let r = DOT_R - 0.5;
             s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, style::bg())
         } else {
-            s.rounded_rect([cx - DOT_R, mid - DOT_R, 2.0 * DOT_R, 2.0 * DOT_R], DOT_R, c)
+            // Merges are smaller, so the commits that did the work stand out.
+            let r = if merge { MERGE_R } else { DOT_R };
+            s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c)
         }
     })
     .w(width.max(1) as f32 * LANE_W)
     .h(row_h)
 }
 
-/// A branch or tag name in an outlined tag before the message; HEAD's branch is solid.
-fn label_chip(l: &Label) -> El {
+/// One label before a message. A local branch whose remote twin points at the same commit
+/// carries a cloud instead of a second chip, as Fork folds `main` and `origin/main`.
+struct Chip<'a> {
+    name: &'a str,
+    kind: LabelKind,
+    synced: bool,
+}
+
+/// Folds each remote branch into the local branch of the same name on the same commit.
+fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
+    let local = |n: &str| labels.iter().any(|l| matches!(l.kind, LabelKind::Branch { .. }) && l.name == n);
+    let tracked = |remote: &str| remote.split_once('/').is_some_and(|(_, b)| local(b));
+    let mut out = Vec::new();
+    for l in labels {
+        match l.kind {
+            LabelKind::Remote if tracked(&l.name) => {}
+            LabelKind::Branch { .. } => {
+                let synced = labels
+                    .iter()
+                    .any(|r| r.kind == LabelKind::Remote && r.name.split_once('/').is_some_and(|(_, b)| b == l.name));
+                out.push(Chip { name: &l.name, kind: l.kind, synced });
+            }
+            kind => out.push(Chip { name: &l.name, kind, synced: false }),
+        }
+    }
+    out
+}
+
+/// A branch or tag label in its lane's colour: HEAD's branch solid, other branches tinted,
+/// remotes outlined, tags amber, each led by its kind's icon.
+fn label_chip(c: &Chip, lane: Color) -> El {
     let tag = oklch(0.80, 0.13, 80.0);
-    let (fill, edge, fg) = match l.kind {
-        LabelKind::Branch { head: true } => (style::accent(), style::accent(), oklch(0.14, 0.01, 260.0)),
-        LabelKind::Branch { head: false } => (style::accent().alpha(0.12), style::accent().alpha(0.7), style::text()),
-        LabelKind::Remote => (Color::TRANSPARENT, style::line(), style::dim()),
-        LabelKind::Tag => (tag.alpha(0.10), tag.alpha(0.7), tag),
+    let ink = oklch(0.16, 0.01, 260.0);
+    let (fill, edge, fg, icon, icon_c) = match c.kind {
+        LabelKind::Branch { head: true } => (lane, lane, ink, &icons::BRANCH, ink),
+        LabelKind::Branch { head: false } => (lane.alpha(0.16), lane.alpha(0.55), style::text(), &icons::BRANCH, lane),
+        LabelKind::Remote => (Color::TRANSPARENT, style::line(), style::dim(), &icons::REMOTE, style::dim()),
+        LabelKind::Tag => (tag.alpha(0.12), tag.alpha(0.55), tag, &icons::TAG, tag),
     };
-    row()
-        .px(5.0)
+    let mut chip = row()
+        .pl(3.0)
+        .pr(5.0)
         .h(16.0)
+        .gap(3.0)
         .radius(2.0)
         .fill(fill)
         .border(1.0, edge)
         .items_center()
-        .child(text(l.name.clone()).font(style::SMALL).color(fg).truncate())
+        .child(rune::icon(icon, 11.0).color(icon_c))
+        .child(text(c.name.to_owned()).font(style::SMALL).color(fg).truncate());
+    if c.synced {
+        chip = chip.child(rune::icon(&icons::REMOTE, 11.0).color(icon_c));
+    }
+    chip
+}
+
+/// A round avatar with the author's initials on a colour picked from their name.
+fn avatar(name: &str) -> El {
+    let initials: String = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;
+    el()
+        .size(16.0, 16.0)
+        .radius(8.0)
+        .fill(oklch(0.52, 0.11, hue as f32))
+        .center()
+        .child(text(initials).font(rune::TextStyle::new(8.0, 700.0)).color(oklch(0.97, 0.0, 0.0)))
+}
+
+/// When a commit was made, as the list shows it: the time for today and yesterday, the day
+/// and month this year, the full date before.
+pub(crate) fn short_time(seconds: i64, now: &jiff::Zoned) -> String {
+    let Ok(t) = jiff::Timestamp::from_second(seconds) else { return String::new() };
+    let t = t.to_zoned(now.time_zone().clone());
+    let (day, today) = (t.date(), now.date());
+    if day == today {
+        t.strftime("Today %H:%M").to_string()
+    } else if today.yesterday().is_ok_and(|y| y == day) {
+        t.strftime("Yesterday %H:%M").to_string()
+    } else if day.year() == today.year() {
+        t.strftime("%-d %b %H:%M").to_string()
+    } else {
+        t.strftime("%-d %b %Y").to_string()
+    }
 }
 
 /// Column widths; the description column takes the rest.
 const AUTHOR_W: f32 = 150.0;
-const DATE_W: f32 = 118.0;
+const DATE_W: f32 = 104.0;
 const ID_W: f32 = 64.0;
 
 /// One table row: the layout's columns in order, each made by `cell`.
@@ -200,6 +274,7 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let head_id = s.commits.iter().find(|c| c.labels.iter().any(|l| l.kind == LabelKind::Branch { head: true }));
     let head_id = head_id.map(|c| c.id.as_str());
 
+    let now = jiff::Zoned::now();
     let mut list = col().key("history-rows").w_full();
     if shown.is_empty() {
         list = list.child(row().h(row_h).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
@@ -208,22 +283,34 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
         let c = &s.commits[i];
         let selected = s.selected == Some(i);
         let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
+        let merge = c.parents.len() > 1;
+        let is_head = Some(c.id.as_str()) == head_id;
+        let lane = s.graph.get(i).map_or(style::accent(), |g| lane_color(g.color));
         let mut desc = row().key(format!("desc:{}", c.id)).w_full().gap(4.0).items_center();
-        for l in &c.labels {
-            desc = desc.child(label_chip(l));
+        for chip in chips(&c.labels) {
+            desc = desc.child(label_chip(&chip, lane));
         }
+        // Merges read quieter than the commits they bring in; HEAD's is bold.
+        let summary_c = if merge && !selected { dim } else { fg };
+        let summary_f = if is_head { style::STRONG } else { style::BODY };
         desc = desc.child(
-            col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(style::BODY).color(fg).truncate()),
+            col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(summary_f).color(summary_c).truncate()),
         );
         let mut desc = Some(desc);
         let r = table_row(&s.layout, row_h, |col| match col {
             // The graph only joins up when every row shows.
             Column::Graph => {
-                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, Some(c.id.as_str()) == head_id, row_h))
+                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, row_h))
             }
             Column::Description => desc.take(),
-            Column::Author => Some(text(c.author.clone()).font(style::BODY).color(dim).truncate()),
-            Column::Date => Some(text(format_time(c.time)).font(style::MONO).color(dim).truncate()),
+            Column::Author => Some(
+                row()
+                    .gap(style::ICON_GAP)
+                    .items_center()
+                    .child(avatar(&c.author))
+                    .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
+            ),
+            Column::Date => Some(text(short_time(c.time, &now)).font(style::BODY).color(dim).truncate()),
             Column::Commit => Some(
                 text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
             ),
@@ -271,4 +358,34 @@ pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(header)
         .child(style::hline())
         .child(rows)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_read_relative_to_today() {
+        let tz = jiff::tz::TimeZone::UTC;
+        let now = jiff::civil::datetime(2026, 12, 8, 15, 0, 0, 0).to_zoned(tz.clone()).expect("valid date");
+        let at = |y, m, d, h| jiff::civil::datetime(y, m, d, h, 30, 0, 0).to_zoned(tz.clone()).expect("valid date").timestamp().as_second();
+        assert_eq!(short_time(at(2026, 12, 8, 9), &now), "Today 09:30");
+        assert_eq!(short_time(at(2026, 12, 7, 22), &now), "Yesterday 22:30");
+        assert_eq!(short_time(at(2026, 3, 4, 10), &now), "4 Mar 10:30");
+        assert_eq!(short_time(at(2025, 3, 4, 10), &now), "4 Mar 2025");
+    }
+
+    #[test]
+    fn remote_twins_fold_into_their_local_branch() {
+        let l = |name: &str, kind| Label { name: name.into(), kind };
+        let labels = [
+            l("main", LabelKind::Branch { head: true }),
+            l("origin/main", LabelKind::Remote),
+            l("origin/old", LabelKind::Remote),
+            l("v1", LabelKind::Tag),
+        ];
+        let got: Vec<_> = chips(&labels).iter().map(|c| (c.name.to_owned(), c.synced)).collect();
+        assert_eq!(got, [("main".into(), true), ("origin/old".into(), false), ("v1".into(), false)]);
+    }
 }
