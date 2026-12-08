@@ -9,6 +9,7 @@ mod changes;
 mod confirm;
 mod detail;
 mod history;
+mod layout;
 mod sidebar;
 mod style;
 mod toolbar;
@@ -134,6 +135,12 @@ struct State {
     amend: bool,
     /// The history's search field; rows that don't match every word are hidden.
     search: TextEdit,
+    /// The history table's row spacing and columns, and where they're saved (none in tests).
+    layout: layout::Layout,
+    layout_path: Option<PathBuf>,
+    layout_open: bool,
+    /// The Layout popover's column list drag state.
+    layout_sort: rune_kit::SortableState,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
 }
@@ -411,7 +418,12 @@ fn startup() -> State {
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    State::load(path)
+    let mut s = State::load(path);
+    s.layout_path = layout::Layout::path();
+    if let Some(p) = &s.layout_path {
+        s.layout = layout::Layout::load(p);
+    }
+    s
 }
 
 /// A date and time in the local zone, as the history and detail panes show them.
@@ -447,7 +459,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     match s.page {
         Page::History => {
-            main = main.child(history::view(s, &t));
+            main = main.child(history::view(s, &t, &k, &mut overlays));
             if s.detail.is_some() {
                 main = main.child(style::hline()).child(detail::view(s, cx, &t));
             }
@@ -509,6 +521,9 @@ fn main() {
                 s.search.text = "graph".into();
                 s.search.focused = true;
                 s.step(0);
+            }),
+            ("layout", |s| {
+                s.layout_open = true;
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
@@ -951,5 +966,44 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.search.text, "");
         assert_eq!(rt.state.visible().len(), 4);
+    }
+
+    #[test]
+    fn the_layout_popover_hides_columns_changes_spacing_and_saves() {
+        let repo = Scratch::new("layout");
+        let saved = repo.0.join("layout-config");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(repo.0.clone());
+        s.layout_path = Some(saved.clone());
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let id = rt.state.commits[0].id.clone();
+        let row_h = |rt: &Runtime<State>| rt.state.layout.row_h();
+        assert_eq!(row_h(&rt), style::ROW_H);
+
+        press(&mut rt, "layout");
+        assert!(rt.state.layout_open);
+        assert!(rt.find("layout-body").is_some());
+        press(&mut rt, "layout-col:author");
+        assert!(!rt.state.layout.shown().any(|c| c == layout::Column::Author));
+        press(&mut rt, "layout-col:description");
+        assert!(rt.state.layout.shown().any(|c| c == layout::Column::Description), "description stays");
+        assert!(saved.exists(), "changes are saved");
+        assert_eq!(layout::Layout::load(&saved), rt.state.layout);
+
+        rt.update(|s, _| s.change_layout(|l| l.compact = false));
+        rt.update(|s, _| s.layout_open = false);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(row_h(&rt) > style::ROW_H);
+        assert!(rt.find(&format!("commit:{id}")).is_some());
+
+        rt.update(|s, _| s.layout_open = true);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        press(&mut rt, "layout-reset");
+        assert_eq!(rt.state.layout, layout::Layout::default());
     }
 }

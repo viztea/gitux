@@ -5,9 +5,11 @@
 use gitux_git::graph::GraphRow;
 use gitux_git::{CommitSummary, Label, LabelKind};
 use rune::tok;
+use rune_kit::Kit;
 use rune::{Color, El, Key, text_input, LineCap, Path, ScrollSpec, Shape, canvas_with, col, el, oklch, row, text};
 
-use crate::style::{self, ROW_H};
+use crate::layout::{self, Column, Layout};
+use crate::style;
 use crate::{State, format_time};
 
 /// Horizontal space per graph lane. Rows are all `ROW_H` tall, so the graph's slices meet edge
@@ -23,7 +25,7 @@ fn lane_color(i: usize) -> Color {
 }
 
 /// One row's slice of the graph: the halves of the edges through it and the commit's dot.
-fn graph_cell(g: &GraphRow, width: usize, head: bool) -> El {
+fn graph_cell(g: &GraphRow, width: usize, head: bool, row_h: f32) -> El {
     let g = g.clone();
     canvas_with(move |[_, h], _| {
         let x = |col: usize| col as f32 * LANE_W + LANE_W / 2.0;
@@ -67,7 +69,7 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool) -> El {
         }
     })
     .w(width.max(1) as f32 * LANE_W)
-    .h(ROW_H)
+    .h(row_h)
 }
 
 /// A branch or tag name in an outlined tag before the message; HEAD's branch is solid.
@@ -94,20 +96,20 @@ const AUTHOR_W: f32 = 150.0;
 const DATE_W: f32 = 118.0;
 const ID_W: f32 = 64.0;
 
-fn table_row(graph: El, cells: [El; 4]) -> El {
-    let [desc, author, date, id] = cells;
-    row()
-        .w_full()
-        .h(ROW_H)
-        .pl(8.0)
-        .pr(12.0)
-        .gap(12.0)
-        .items_center()
-        .child(graph)
-        .child(col().grow(1.0).min_w(0.0).child(desc))
-        .child(col().w(AUTHOR_W).child(author))
-        .child(col().w(DATE_W).child(date))
-        .child(col().w(ID_W).child(id))
+/// One table row: the layout's columns in order, each made by `cell`.
+fn table_row(layout: &Layout, h: f32, mut cell: impl FnMut(Column) -> Option<El>) -> El {
+    let mut r = row().w_full().h(h).pl(8.0).pr(12.0).gap(12.0).items_center();
+    for c in layout.shown() {
+        let Some(content) = cell(c) else { continue };
+        r = r.child(match c {
+            Column::Graph => content,
+            Column::Description => col().grow(1.0).min_w(0.0).child(content),
+            Column::Author => col().w(AUTHOR_W).child(content),
+            Column::Date => col().w(DATE_W).child(content),
+            Column::Commit => col().w(ID_W).child(content),
+        });
+    }
+    r
 }
 
 impl State {
@@ -132,7 +134,7 @@ impl State {
 }
 
 /// The search field over the history, with how many commits match.
-fn search_bar(s: &State, shown: usize, t: &tok::Theme) -> El {
+fn search_bar(s: &State, shown: usize, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let field = text_input(&s.search, style::BODY)
         .key("search")
         .label("Search commits")
@@ -164,14 +166,14 @@ fn search_bar(s: &State, shown: usize, t: &tok::Theme) -> El {
     if !s.search.text.trim().is_empty() {
         bar = bar.child(text(format!("{shown} of {}", s.commits.len())).font(style::MONO_SMALL).color(style::faint()));
     }
-    bar
+    bar.child(layout::button(s, k, layer))
 }
 
 fn row_key(id: &str) -> String {
     format!("commit:{id}")
 }
 
-pub fn view(s: &State, t: &tok::Theme) -> El {
+pub fn view(s: &State, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(err) = &s.error {
         return col().key("history").grow(1.0).w_full().center().padding(24.0)
             .child(text(err.clone()).font(style::BODY).color(t.text_secondary));
@@ -186,7 +188,11 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
     let filtered = shown.len() != s.commits.len();
     // A filtered list has no graph, so its column shrinks to a sliver.
     let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * LANE_W };
-    let header = table_row(el().w(graph_w), [head("DESCRIPTION"), head("AUTHOR"), head("DATE"), head("COMMIT")])
+    let row_h = s.layout.row_h();
+    let header = table_row(&s.layout, style::STRIP_H, |c| match c {
+        Column::Graph => (!filtered).then(|| el().w(graph_w)),
+        c => Some(head(c.name())),
+    })
         .key("history-header")
         .h(style::STRIP_H)
         .fill(style::panel());
@@ -195,30 +201,32 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
 
     let mut list = col().key("history-rows").w_full();
     if shown.is_empty() {
-        list = list.child(row().h(ROW_H).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
+        list = list.child(row().h(row_h).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
     }
     for (n, &i) in shown.iter().enumerate() {
         let c = &s.commits[i];
         let selected = s.selected == Some(i);
         let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
-        let mut desc = row().w_full().gap(4.0).items_center();
+        let mut desc = row().key(format!("desc:{}", c.id)).w_full().gap(4.0).items_center();
         for l in &c.labels {
             desc = desc.child(label_chip(l));
         }
         desc = desc.child(
             col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(style::BODY).color(fg).truncate()),
         );
-        // The graph only joins up when every row shows.
-        let graph = match s.graph.get(i).filter(|_| !filtered) {
-            Some(g) => graph_cell(g, s.graph_width, Some(c.id.as_str()) == head_id),
-            None => el().w(graph_w),
-        };
-        let r = table_row(graph, [
-            desc,
-            text(c.author.clone()).font(style::BODY).color(dim).truncate(),
-            text(format_time(c.time)).font(style::MONO).color(dim).truncate(),
-            text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
-        ])
+        let mut desc = Some(desc);
+        let r = table_row(&s.layout, row_h, |col| match col {
+            // The graph only joins up when every row shows.
+            Column::Graph => {
+                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, Some(c.id.as_str()) == head_id, row_h))
+            }
+            Column::Description => desc.take(),
+            Column::Author => Some(text(c.author.clone()).font(style::BODY).color(dim).truncate()),
+            Column::Date => Some(text(format_time(c.time)).font(style::MONO).color(dim).truncate()),
+            Column::Commit => Some(
+                text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
+            ),
+        })
         .key(row_key(&c.id))
         .on_press(move |s: &mut State| s.select(i));
         let r = if selected {
@@ -257,7 +265,7 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .child(search_bar(s, shown.len(), t))
+        .child(search_bar(s, shown.len(), t, k, layer))
         .child(style::hline())
         .child(header)
         .child(style::hline())
