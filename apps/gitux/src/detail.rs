@@ -9,7 +9,7 @@ use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
 use crate::lines::LineAction;
 use crate::{icons, style};
-use crate::{State, format_time};
+use crate::State;
 
 const FILES_W: f32 = 320.0;
 
@@ -30,52 +30,171 @@ pub(crate) fn badge_el(letter: &'static str, color: Color) -> El {
     el().size(style::ICON, style::ROW_H).center().child(text(letter).font(style::MONO_SMALL).color(color))
 }
 
+/// One metadata row: a dimmed label in a fixed column, then its value.
 fn field(label: &str, value: El) -> El {
     row()
         .w_full()
-        .h(20.0)
-        .gap(8.0)
+        .h(style::ROW_H)
+        .gap(style::GUTTER)
         .items_center()
-        .child(col().w(80.0).child(style::label(label)))
-        .child(col().grow(1.0).min_w(0.0).child(value))
+        .child(col().w(72.0).child(style::label(label)))
+        .child(row().grow(1.0).min_w(0.0).gap(style::ICON_GAP).items_center().child(value))
 }
 
-fn person(sig: &Signature, t: &tok::Theme) -> El {
-    text(format!("{} <{}>  ·  {}", sig.name, sig.email, format_time(sig.time)))
-        .font(style::BODY)
-        .color(t.text)
-        .truncate()
+fn long_time(seconds: i64) -> String {
+    jiff::Timestamp::from_second(seconds)
+        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%a %-d %b %Y, %H:%M").to_string())
+        .unwrap_or_default()
 }
 
-fn mono(s: &str, t: &tok::Theme) -> El {
-    text(s.to_string()).font(style::MONO).color(t.text).truncate()
+/// The avatar, name, email and date of a commit's author.
+fn byline(sig: &Signature, t: &tok::Theme) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(crate::history::avatar(&sig.name, 32.0))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    row()
+                        .gap(style::ICON_GAP)
+                        .items_center()
+                        .child(text(sig.name.clone()).font(style::STRONG).color(t.text).truncate())
+                        .child(text(sig.email.clone()).font(style::BODY).color(style::faint()).truncate().min_w(0.0).shrink()),
+                )
+                .child(text(long_time(sig.time)).font(style::BODY).color(style::dim())),
+        )
 }
 
-fn info(d: &CommitDetail, t: &tok::Theme) -> El {
+/// A commit id as a link: clicking selects that commit in the history when it is loaded.
+fn commit_link(s: &State, id: &str) -> El {
+    let short: String = id.chars().take(7).collect();
+    let at = s.commits.iter().position(|c| c.id == id);
+    let summary = at.map(|i| s.commits[i].summary.clone()).unwrap_or_default();
+    let mut link = row()
+        .key(format!("parent:{id}"))
+        .gap(style::ICON_GAP)
+        .items_center()
+        .min_w(0.0)
+        .child(text(short).font(style::MONO).color(if at.is_some() { style::accent() } else { style::dim() }))
+        .child(text(summary).font(style::BODY).color(style::dim()).truncate().min_w(0.0).shrink());
+    if let Some(i) = at {
+        link = link.on_press(move |s: &mut State| s.select(i));
+    }
+    link
+}
+
+fn info(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
     let (subject, body) = match d.message.split_once('\n') {
         Some((s, b)) => (s, b.trim()),
         None => (d.message.as_str(), ""),
     };
+    let id = d.id.clone();
+    let copy = style::icon_button(&rune_kit::glyphs::COPY, "Copy SHA")
+        .control_size(rune_kit::ControlSize::Small)
+        .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(id.clone()))
+        .build(&style::kit(true))
+        .key("copy-sha");
+    let mut meta = col()
+        .w_full()
+        .child(field("SHA", text(d.id.clone()).font(style::MONO).color(t.text).truncate().min_w(0.0).shrink()).child(copy));
+    for (i, p) in d.parents.iter().enumerate() {
+        let label = match (i, d.parents.len()) {
+            (0, 1) => "Parent",
+            (0, _) => "Parents",
+            _ => "",
+        };
+        meta = meta.child(field(label, commit_link(s, p)));
+    }
+    if d.committer.name != d.author.name || d.committer.email != d.author.email {
+        meta = meta.child(field(
+            "Committer",
+            text(format!("{} · {}", d.committer.name, long_time(d.committer.time))).font(style::BODY).color(t.text).truncate(),
+        ));
+    }
+    let summary = s.commits.iter().position(|c| c.id == d.id);
+    if let Some(i) = summary.filter(|&i| !s.commits[i].labels.is_empty()) {
+        let lane = s.graph.get(i).map_or(style::accent(), |g| crate::history::lane_color(g.color));
+        let mut refs = row().gap(4.0).items_center();
+        for chip in crate::history::chips(&s.commits[i].labels) {
+            refs = refs.child(crate::history::label_chip(&chip, lane));
+        }
+        meta = meta.child(field("Refs", refs));
+    }
+
     let mut c = col()
         .key("detail-info")
         .w_full()
         .min_w(0.0)
-        .gap(4.0)
-        .px(style::GUTTER)
-        .py(style::GUTTER)
-        .child(text(subject.to_string()).font(style::STRONG).color(t.text).w_full().wrap_anywhere())
-        .child(el().h(6.0))
-        .child(field("Author", person(&d.author, t)));
-    if d.committer != d.author {
-        c = c.child(field("Committer", person(&d.committer, t)));
-    }
-    c = c.child(field("SHA", mono(&d.id, t)));
-    for (i, p) in d.parents.iter().enumerate() {
-        c = c.child(field(if i == 0 { "Parents" } else { "" }, mono(p, t)));
-    }
+        .padding(style::GUTTER)
+        .gap(style::GUTTER)
+        .child(byline(&d.author, t))
+        .child(meta)
+        .child(style::hline())
+        .child(text(subject.to_string()).font(rune::TextStyle::new(14.0, 600.0).lh(20.0)).color(t.text).w_full().wrap());
     if !body.is_empty() {
-        c = c.child(el().h(8.0)).child(style::hline()).child(el().h(8.0))
-            .child(text(body.to_string()).font(style::MONO).color(t.text).w_full().wrap_anywhere());
+        c = c.child(text(body.to_string()).font(rune::TextStyle { line_height: 18.0, ..style::BODY }).color(style::dim()).w_full().wrap());
+    }
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .self_stretch()
+        .min_h(0.0)
+        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(c))
+}
+
+/// `+adds −dels` in the diff's colours; either side is left out at zero.
+fn line_counts(adds: u32, dels: u32) -> El {
+    let mut r = row().gap(4.0).items_center();
+    if adds > 0 {
+        r = r.child(text(format!("+{adds}")).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)));
+    }
+    if dels > 0 {
+        r = r.child(text(format!("−{dels}")).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)));
+    }
+    r
+}
+
+fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
+    let count = match d.files.len() {
+        1 => "1 file".to_string(),
+        n => format!("{n} files"),
+    };
+    let (adds, dels) = d.stats.values().fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
+    let mut list = col().key("detail-files").w_full();
+    for (i, f) in d.files.iter().enumerate() {
+        let (letter, color) = badge(f.kind);
+        // The name reads first; its folder follows, dimmed, and gives way when space runs out.
+        let (dir, name) = match f.path.rsplit_once('/') {
+            Some((dir, name)) => (dir.to_owned(), name.to_owned()),
+            None => (String::new(), f.path.clone()),
+        };
+        let dir = match &f.from {
+            Some(from) => format!("from {from}"),
+            None => dir,
+        };
+        let (a, r) = d.stats.get(&f.path).copied().unwrap_or_default();
+        let mut item = row()
+            .key(format!("file:{}", f.path))
+            .w_full()
+            .h(style::ROW_H)
+            .gap(style::ICON_GAP)
+            .pl(style::GUTTER)
+            .pr(style::GUTTER)
+            .items_center()
+            .on_press(move |s: &mut State| s.toggle_file(i))
+            .child(badge_el(letter, color))
+            .child(text(name).font(style::BODY).color(t.text).truncate())
+            .child(text(dir).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink().grow(1.0))
+            .child(line_counts(a, r));
+        if s.selected_file == Some(i) {
+            item = style::selected(item);
+        }
+        list = list.child(item);
     }
     let header = row()
         .w_full()
@@ -84,51 +203,14 @@ fn info(d: &CommitDetail, t: &tok::Theme) -> El {
         .gap(style::ICON_GAP)
         .items_center()
         .fill(style::panel())
-        .child(style::label("Commit"))
-        .child(text(d.id.chars().take(7).collect::<String>()).font(style::MONO_SMALL).color(style::faint()));
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .self_stretch()
-        .min_h(0.0)
-        .child(header)
-        .child(style::hline())
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(c))
-}
-
-fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
-    let count = match d.files.len() {
-        1 => "1 changed file".to_string(),
-        n => format!("{n} changed files"),
-    };
-    let mut list = col().key("detail-files").w_full();
-    for (i, f) in d.files.iter().enumerate() {
-        let (letter, color) = badge(f.kind);
-        let path = match &f.from {
-            Some(from) => format!("{from} → {}", f.path),
-            None => f.path.clone(),
-        };
-        let mut item = row()
-            .key(format!("file:{}", f.path))
-            .w_full()
-            .h(style::ROW_H)
-            .gap(style::ICON_GAP)
-            .px(style::GUTTER)
-            .items_center()
-            .on_press(move |s: &mut State| s.toggle_file(i))
-            .child(badge_el(letter, color))
-            .child(col().grow(1.0).min_w(0.0).child(text(path).font(style::BODY).color(t.text).truncate_middle()));
-        if s.selected_file == Some(i) {
-            item = style::selected(item);
-        }
-        list = list.child(item);
-    }
+        .child(style::label(&count))
+        .child(el().grow(1.0))
+        .child(line_counts(adds, dels));
     col()
         .w(FILES_W)
         .self_stretch()
         .min_h(0.0)
-        .fill(t.card)
-        .child(row().w_full().h(style::STRIP_H).px(style::GUTTER).items_center().fill(style::panel()).child(style::label(&count)))
+        .child(header)
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
@@ -246,7 +328,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
     };
     let right = match s.selected_file {
         Some(_) => diff(s, &style::kit(cx.system_dark()), t),
-        None => info(d, t),
+        None => info(s, d, t),
     };
     pane.child(style::island(files(s, d, t))).child(style::island(right.self_stretch()))
 }

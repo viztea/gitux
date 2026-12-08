@@ -123,6 +123,9 @@ pub struct CommitDetail {
     pub message: String,
     /// Files changed against the first parent (against nothing for a root commit), by path.
     pub files: Vec<FileChange>,
+    /// Lines added and removed per file, by new path; a binary file has none. Empty when git
+    /// couldn't count them.
+    pub stats: std::collections::HashMap<String, (u32, u32)>,
 }
 
 /// A changed file's contents on each side of a commit; `None` where the file doesn't exist
@@ -400,6 +403,7 @@ impl Repo {
         files.sort_by(|a, b| a.path.cmp(&b.path));
 
         let message = commit.message_raw_sloppy().to_string();
+        let stats = self.line_stats(&oid.to_string(), parents.first().map(ToString::to_string).as_deref()).unwrap_or_default();
         Ok(CommitDetail {
             id: oid.to_string(),
             parents: parents.iter().map(ToString::to_string).collect(),
@@ -407,8 +411,48 @@ impl Repo {
             committer: signature(commit.committer().map_err(read_err)?)?,
             message: message.trim_end().to_string(),
             files,
+            stats,
         })
     }
+
+    /// `git diff-tree --numstat` between `parent` (or nothing) and `id`, by new path.
+    fn line_stats(&self, id: &str, parent: Option<&str>) -> Result<std::collections::HashMap<String, (u32, u32)>, Error> {
+        let mut args = vec!["diff-tree", "-r", "-M", "--numstat", "-z", "--root", "--no-commit-id"];
+        args.extend(parent);
+        args.push(id);
+        let out = worktree::run_git(self.root(), &args, None)?;
+        Ok(parse_numstat(&String::from_utf8_lossy(&out)))
+    }
+}
+
+/// Parses `--numstat -z`: `adds\tdels\tpath\0`, or for a rename `adds\tdels\t\0old\0new\0`.
+/// Binary files (`-\t-`) are left out.
+fn parse_numstat(out: &str) -> std::collections::HashMap<String, (u32, u32)> {
+    let mut stats = std::collections::HashMap::new();
+    let mut parts = out.split('\0');
+    while let Some(head) = parts.next() {
+        let mut f = head.splitn(3, '\t');
+        let (Some(a), Some(d), Some(path)) = (f.next(), f.next(), f.next()) else { continue };
+        let path = if path.is_empty() {
+            parts.next();
+            parts.next().unwrap_or_default()
+        } else {
+            path
+        };
+        if let (Ok(a), Ok(d)) = (a.parse(), d.parse()) {
+            stats.insert(path.to_owned(), (a, d));
+        }
+    }
+    stats
+}
+
+#[cfg(test)]
+#[test]
+fn numstat_reads_plain_renamed_and_binary_files() {
+    let s = parse_numstat("3\t1\tsrc/a.rs\0-\t-\tlogo.png\0\x35\t0\t\0old.rs\0new.rs\0");
+    assert_eq!(s.get("src/a.rs"), Some(&(3, 1)));
+    assert_eq!(s.get("new.rs"), Some(&(5, 0)));
+    assert!(!s.contains_key("logo.png") && !s.contains_key("old.rs"));
 }
 
 #[cfg(test)]

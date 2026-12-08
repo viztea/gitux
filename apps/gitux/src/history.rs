@@ -41,7 +41,7 @@ const MERGE_R: f32 = 3.0;
 const LINE_W: f32 = 2.0;
 
 /// Lane colours, cycled by the graph's palette index.
-fn lane_color(i: usize) -> Color {
+pub(crate) fn lane_color(i: usize) -> Color {
     const HUES: [f32; 8] = [256.0, 150.0, 30.0, 300.0, 75.0, 200.0, 345.0, 110.0];
     oklch(0.72, 0.15, HUES[i % HUES.len()])
 }
@@ -98,14 +98,14 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, row_h: f32) -
 
 /// One label before a message. A local branch whose remote twin points at the same commit
 /// carries a cloud instead of a second chip, as Fork folds `main` and `origin/main`.
-struct Chip<'a> {
+pub(crate) struct Chip<'a> {
     name: &'a str,
     kind: LabelKind,
     synced: bool,
 }
 
 /// Folds each remote branch into the local branch of the same name on the same commit.
-fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
+pub(crate) fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
     let local = |n: &str| labels.iter().any(|l| matches!(l.kind, LabelKind::Branch { .. }) && l.name == n);
     let tracked = |remote: &str| remote.split_once('/').is_some_and(|(_, b)| local(b));
     let mut out = Vec::new();
@@ -126,7 +126,7 @@ fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
 
 /// A branch or tag label in its lane's colour: HEAD's branch solid, other branches tinted,
 /// remotes outlined, tags amber, each led by its kind's icon.
-fn label_chip(c: &Chip, lane: Color) -> El {
+pub(crate) fn label_chip(c: &Chip, lane: Color) -> El {
     let tag = oklch(0.80, 0.13, 80.0);
     let ink = oklch(0.16, 0.01, 260.0);
     let (fill, edge, fg, icon, icon_c) = match c.kind {
@@ -153,7 +153,7 @@ fn label_chip(c: &Chip, lane: Color) -> El {
 }
 
 /// A round avatar with the author's initials on a colour picked from their name.
-fn avatar(name: &str) -> El {
+pub(crate) fn avatar(name: &str, size: f32) -> El {
     let initials: String = name
         .split_whitespace()
         .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
@@ -162,11 +162,11 @@ fn avatar(name: &str) -> El {
         .collect();
     let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;
     el()
-        .size(16.0, 16.0)
-        .radius(8.0)
+        .size(size, size)
+        .radius(size / 2.0)
         .fill(oklch(0.52, 0.11, hue as f32))
         .center()
-        .child(text(initials).font(rune::TextStyle::new(8.0, 700.0)).color(oklch(0.97, 0.0, 0.0)))
+        .child(text(initials).font(rune::TextStyle::new(size / 2.0, 700.0)).color(oklch(0.97, 0.0, 0.0)))
 }
 
 /// When a commit was made, as the list shows it: the time for today and yesterday, the day
@@ -328,7 +328,7 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
                 row()
                     .gap(style::ICON_GAP)
                     .items_center()
-                    .child(avatar(&c.author))
+                    .child(avatar(&c.author, 16.0))
                     .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
             ),
             Column::Date => Some(text(short_time(c.time, &now)).font(style::BODY).color(dim).truncate()),

@@ -422,12 +422,6 @@ fn startup() -> State {
 }
 
 /// A date and time in the local zone, as the history and detail panes show them.
-fn format_time(seconds: i64) -> String {
-    jiff::Timestamp::from_second(seconds)
-        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default()
-}
-
 /// The last failure, in a bar across the bottom; a click dismisses it.
 fn notice(msg: &str, t: &tok::Theme) -> El {
     row()
@@ -630,6 +624,22 @@ mod tests {
             let (x, y) = rt.find(key).expect(key);
             assert!(y < style::BAR_H && x > 900.0, "{key} sits in the title bar's right end");
         }
+    }
+
+    #[test]
+    fn clicking_a_parent_selects_it_and_files_show_line_counts() {
+        let s = here();
+        let first = s.commits[0].id.clone();
+        let parent = s.commits[0].parents[0].clone();
+        let at = s.commits.iter().position(|c| c.id == parent).expect("parent is loaded");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, &format!("commit:{first}"));
+        let Some(Ok(d)) = &rt.state.detail else { panic!("detail loads") };
+        assert!(d.files.iter().any(|f| d.stats.contains_key(&f.path)), "line counts for the changed files");
+        press(&mut rt, &format!("parent:{parent}"));
+        assert_eq!(rt.state.selected, Some(at));
     }
 
     #[test]
