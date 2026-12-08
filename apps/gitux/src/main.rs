@@ -1,25 +1,36 @@
 //! gitux: a native Git client. `cargo run -p gitux [path]` opens the repository containing
-//! `path` (default: the current directory); `-- --snap gitux.png` renders it headless.
+//! `path` (default: the current directory); `-- --snap gitux.png` renders it headless, and
+//! `--scene selected` shows the newest commit selected.
 
 #![forbid(unsafe_code)]
 
+mod detail;
+mod history;
+mod sidebar;
+
 use std::path::PathBuf;
 
-use gitux_git::{Branch, CommitSummary, Repo};
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, ScrollSpec, col, el, row, text};
+use gitux_git::{Branch, CommitDetail, CommitSummary, Repo};
+use rune::tok;
+use rune::{AppSpec, Cx, El, col, el, row};
 
 /// How many commits the history list loads.
 const LOG_LIMIT: usize = 500;
 
-/// What the window shows: a snapshot read from the repository when it opens.
+/// What the window shows: a snapshot read from the repository when it opens, and the commit
+/// the user has selected.
 #[derive(Default)]
 struct State {
+    repo: Option<Repo>,
     name: String,
     branches: Vec<Branch>,
     head: Option<String>,
     commits: Vec<CommitSummary>,
     error: Option<String>,
+    /// Index into `commits`.
+    selected: Option<usize>,
+    /// The selected commit's details, or why they couldn't be read.
+    detail: Option<Result<CommitDetail, String>>,
 }
 
 impl State {
@@ -37,8 +48,30 @@ impl State {
             branches: repo.branches()?,
             head: repo.head_branch()?,
             commits: repo.log(LOG_LIMIT)?,
-            error: None,
+            repo: Some(repo),
+            ..State::default()
         })
+    }
+
+    /// Selects commit `i` and reads its details. Out-of-range indexes are ignored.
+    fn select(&mut self, i: usize) {
+        let (Some(repo), Some(c)) = (&self.repo, self.commits.get(i)) else { return };
+        if self.selected == Some(i) {
+            return;
+        }
+        self.selected = Some(i);
+        self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
+    }
+
+    /// Moves the selection by `delta` rows, clamped to the list; with nothing selected, selects
+    /// the first commit.
+    fn step(&mut self, delta: isize) {
+        let Some(last) = self.commits.len().checked_sub(1) else { return };
+        let i = match self.selected {
+            Some(i) => i.saturating_add_signed(delta).min(last),
+            None => 0,
+        };
+        self.select(i);
     }
 }
 
@@ -51,108 +84,79 @@ fn startup() -> State {
     State::load(path)
 }
 
+/// A date and time in the local zone, as the history and detail panes show them.
 fn format_time(seconds: i64) -> String {
     jiff::Timestamp::from_second(seconds)
         .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%b %-d, %Y %H:%M").to_string())
         .unwrap_or_default()
 }
 
-fn sidebar(s: &State, t: &tok::Theme) -> El {
-    let shell = col().key("sidebar").w(240.0).h_full().min_h(0.0).gap(4.0).padding(12.0).fill(t.card)
-        .child(text(s.name.clone()).font(type_::TITLE).color(t.text).truncate());
-    if s.error.is_some() {
-        return shell;
-    }
-    let head_line = match &s.head {
-        Some(b) => b.clone(),
-        None => "detached HEAD".into(),
-    };
-    let mut branches = col().key("branches").gap(2.0);
-    for b in &s.branches {
-        let label = text(b.name.clone())
-            .font(if b.is_head { type_::TITLE } else { type_::BODY })
-            .color(if b.is_head { t.text } else { t.text_secondary })
-            .truncate();
-        let mut item = row().key(format!("branch:{}", b.name)).w_full().px(8.0).py(4.0).radius(5.0).child(label);
-        if b.is_head {
-            item = item.fill(t.hover);
-        }
-        branches = branches.child(item);
-    }
-
-    shell
-        .child(text(head_line).font(type_::LABEL).color(t.text_secondary).truncate())
-        .child(el().h(12.0))
-        .child(text("BRANCHES").font(type_::SECTION).color(t.text_secondary).truncate())
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(branches))
-}
-
-/// Column widths of the history list, after the description column takes the rest.
-const AUTHOR_W: f32 = 160.0;
-const DATE_W: f32 = 150.0;
-const ID_W: f32 = 80.0;
-
-fn history_row(cells: [El; 4]) -> El {
-    let [desc, author, date, id] = cells;
-    row()
-        .w_full()
-        .px(12.0)
-        .py(5.0)
-        .gap(12.0)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(desc))
-        .child(col().w(AUTHOR_W).child(author))
-        .child(col().w(DATE_W).child(date))
-        .child(col().w(ID_W).child(id))
-}
-
-fn history(s: &State, t: &tok::Theme) -> El {
-    if let Some(err) = &s.error {
-        return col().key("main").grow(1.0).h_full().center().padding(24.0)
-            .child(text(err.clone()).font(type_::BODY).color(t.text_secondary));
-    }
-    if s.commits.is_empty() {
-        return col().key("main").grow(1.0).h_full().center()
-            .child(text("No commits yet").font(type_::BODY).color(t.text_secondary));
-    }
-
-    let head = |label: &str| text(label.to_string()).font(type_::SECTION).color(t.text_secondary).truncate();
-    let header = history_row([head("DESCRIPTION"), head("AUTHOR"), head("DATE"), head("COMMIT")]).key("history-header");
-
-    let mut list = col().key("history-rows").w_full();
-    for (i, c) in s.commits.iter().enumerate() {
-        let r = history_row([
-            text(c.summary.clone()).font(type_::BODY).color(t.text).truncate(),
-            text(c.author.clone()).font(type_::BODY).color(t.text_secondary).truncate(),
-            text(format_time(c.time)).font(type_::BODY).color(t.text_secondary).truncate(),
-            text(c.short_id().to_string()).font(type_::BODY.mono()).color(t.text_secondary).truncate(),
-        ])
-        .key(format!("commit:{}", c.id));
-        list = list.child(if i % 2 == 1 { r.fill(t.hover) } else { r });
-    }
-
-    col()
-        .key("main")
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .min_h(0.0)
-        .child(header)
-        .child(el().w_full().h(1.0).fill(t.separator))
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
-}
-
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
+    let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).child(history::view(s, &t));
+    if let Some(d) = &s.detail {
+        main = main.child(el().w_full().h(1.0).fill(t.separator)).child(detail::view(d, &t));
+    }
     row()
         .w_full()
         .h_full()
         .fill(t.bg)
-        .child(sidebar(s, &t))
+        .child(sidebar::view(s, &t))
         .child(el().w(1.0).h_full().fill(t.separator))
-        .child(history(s, &t))
+        .child(main)
 }
 
 fn main() {
-    rune::run(AppSpec::new("gitux", (1100.0, 700.0), startup, view));
+    rune::run(AppSpec::<State> {
+        scenes: &[("selected", |s| s.select(0))],
+        ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
+    });
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use rune::{Env, Key, KeyEvent, Runtime};
+
+    fn here() -> State {
+        State::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+    }
+
+    #[test]
+    fn clicking_a_commit_opens_its_details_and_arrows_move_the_selection() {
+        let s = here();
+        assert!(s.commits.len() >= 2, "this checkout has history");
+        let first = s.commits[0].id.clone();
+        let second = s.commits[1].id.clone();
+
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("detail").is_none(), "no pane until a commit is selected");
+
+        press(&mut rt, &format!("commit:{first}"));
+        assert_eq!(rt.state.selected, Some(0));
+        let Some(Ok(d)) = &rt.state.detail else { panic!("details read") };
+        assert_eq!(d.id, first);
+        assert!(rt.find("detail").is_some());
+
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(1));
+        let Some(Ok(d)) = &rt.state.detail else { panic!("details read") };
+        assert_eq!(d.id, second);
+
+        rt.key(KeyEvent::from(Key::Up));
+        rt.key(KeyEvent::from(Key::Up));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.selected, Some(0), "clamped at the top");
+    }
 }
