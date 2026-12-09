@@ -3,6 +3,7 @@
 //! with Take Ours, Take Theirs and Mark Resolved per file. Selecting a conflict opens the merge
 //! view (`merge_view`) in place of the diff.
 
+use crate::style::MenuGlyph;
 use gitux_git::{ChangeKind, FileChange, Operation, OperationKind, Take};
 use rune::tok;
 use rune::{El, PointerPress, ScrollSpec, Tx, col, el, row, text};
@@ -212,9 +213,9 @@ fn conflict_row(s: &State, f: &FileChange, k: &Kit, t: &tok::Theme, layer: &mut 
     }
     let (p1, p2, p3) = (f.path.clone(), f.path.clone(), f.path.clone());
     context_menu(format!("conflict-menu:{}", f.path), item, point)
-        .item(MenuItem::new("Take Ours").key("menu:take-ours").icon(&crate::icons::TAKE_OURS).on_select(move |s: &mut State| s.take_side(Take::Ours, &p1)))
-        .item(MenuItem::new("Take Theirs").key("menu:take-theirs").icon(&crate::icons::TAKE_THEIRS).on_select(move |s: &mut State| s.take_side(Take::Theirs, &p2)))
-        .item(MenuItem::new("Mark Resolved").key("menu:mark-resolved").icon(&crate::icons::RESOLVED).on_select(move |s: &mut State| s.mark_resolved(&p3)))
+        .item(MenuItem::new("Take Ours").key("menu:take-ours").glyph(&crate::icons::TAKE_OURS).on_select(move |s: &mut State| s.take_side(Take::Ours, &p1)))
+        .item(MenuItem::new("Take Theirs").key("menu:take-theirs").glyph(&crate::icons::TAKE_THEIRS).on_select(move |s: &mut State| s.take_side(Take::Theirs, &p2)))
+        .item(MenuItem::new("Mark Resolved").key("menu:mark-resolved").glyph(&crate::icons::RESOLVED).on_select(move |s: &mut State| s.mark_resolved(&p3)))
         .on_close(|s: &mut State| s.in_progress.menu = None)
         .build(k, layer)
 }

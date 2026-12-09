@@ -9,6 +9,7 @@
 //! Right-click a file in a commit's file list or on the Local Changes page for "File History"
 //! and "Blame".
 
+use crate::style::MenuGlyph;
 use std::ops::Range;
 
 use gitux_git::blame::{BlameLine, FileRevision, blame_groups};
@@ -197,11 +198,11 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
 pub(crate) fn menu_items(path: &str) -> [MenuItem; 2] {
     let (a, b) = (path.to_owned(), path.to_owned());
     [
-        MenuItem::new("File History").key("menu:file-history").icon(&crate::icons::HISTORY).on_select(move |s: &mut State| {
+        MenuItem::new("File History").key("menu:file-history").glyph(&crate::icons::HISTORY).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_file_view(&a, FileTab::History);
         }),
-        MenuItem::new("Blame").key("menu:blame").icon(&crate::icons::BLAME).on_select(move |s: &mut State| {
+        MenuItem::new("Blame").key("menu:blame").glyph(&crate::icons::BLAME).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_file_view(&b, FileTab::Blame);
         }),
@@ -226,11 +227,11 @@ pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option
         Some(gitux_git::Side::Unstaged) => {
             let (a, b) = (path.to_owned(), path.to_owned());
             menu = menu
-                .item(MenuItem::new("Stage").key("menu:stage").icon(&crate::icons::STAGE).on_select(move |s: &mut State| {
+                .item(MenuItem::new("Stage").key("menu:stage").glyph(&crate::icons::STAGE).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.toggle_stage(gitux_git::Side::Unstaged, &a);
                 }))
-                .item(MenuItem::new("Discard Changes…").key("menu:discard").icon(&crate::icons::DISCARD).danger(true).on_select(move |s: &mut State| {
+                .item(MenuItem::new("Discard Changes…").key("menu:discard").danger_glyph(&crate::icons::DISCARD).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.ask_discard(Some(&b));
                 }))
@@ -239,7 +240,7 @@ pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option
         Some(gitux_git::Side::Staged) => {
             let a = path.to_owned();
             menu = menu
-                .item(MenuItem::new("Unstage").key("menu:unstage").icon(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
+                .item(MenuItem::new("Unstage").key("menu:unstage").glyph(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.toggle_stage(gitux_git::Side::Staged, &a);
                 }))
@@ -251,11 +252,11 @@ pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option
     menu.item(history)
         .item(blame)
         .separator()
-        .item(MenuItem::new("Copy Path").key("menu:copy-path").icon(&crate::icons::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+        .item(MenuItem::new("Copy Path").key("menu:copy-path").glyph(&crate::icons::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.file_view.menu = None;
             tx.copy(c.clone());
         }))
-        .item(MenuItem::new("Open").key("menu:open").icon(&crate::icons::OPEN).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Open").key("menu:open").glyph(&crate::icons::OPEN).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_in_app(&o);
         }))

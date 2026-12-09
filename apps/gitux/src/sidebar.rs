@@ -5,6 +5,7 @@
 //! branch to check it out as a tracking branch. Right-click a local branch or a stash for its
 //! menu; double-click a stash to pop it.
 
+use crate::style::MenuGlyph;
 use rune::tok;
 use rune::{El, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Kit, MenuItem, context_menu};
@@ -192,15 +193,15 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let dropped = stash.clone();
     context_menu(format!("stash-menu:{i}"), item, point)
-        .item(MenuItem::new("Apply Stash").key("menu:stash-apply").icon(&crate::icons::STASH).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Apply Stash").key("menu:stash-apply").glyph(&crate::icons::STASH).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.run(|r| r.stash_apply(i));
         }))
-        .item(MenuItem::new("Pop Stash").key("menu:stash-pop").icon(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Pop Stash").key("menu:stash-pop").glyph(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.run(|r| r.stash_pop(i));
         }))
-        .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").icon(&crate::icons::TRASH).danger(true).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").danger_glyph(&crate::icons::TRASH).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.confirm = Some(Confirm::DropStash(dropped.clone()));
         }))

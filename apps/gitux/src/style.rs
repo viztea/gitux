@@ -287,3 +287,20 @@ pub fn sans_family() -> &'static str {
         None => "Inter",
     }
 }
+
+/// Menu rows with gitux's icons at their own 16 points: the kit draws `MenuItem::icon` at 14,
+/// which blurs glyphs drawn on a 16-unit pixel grid.
+pub trait MenuGlyph {
+    fn glyph(self, icon: &'static rune::Icon) -> Self;
+    /// A destructive row, its icon in the danger ink like its label.
+    fn danger_glyph(self, icon: &'static rune::Icon) -> Self;
+}
+
+impl MenuGlyph for rune_kit::MenuItem {
+    fn glyph(self, icon: &'static rune::Icon) -> Self {
+        self.lead(rune::icon(icon, ICON).key("icon").color(dim()))
+    }
+    fn danger_glyph(self, icon: &'static rune::Icon) -> Self {
+        self.danger(true).lead(rune::icon(icon, ICON).key("icon").color(danger()))
+    }
+}
