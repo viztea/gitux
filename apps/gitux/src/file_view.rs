@@ -14,7 +14,7 @@ use std::ops::Range;
 use gitux_git::blame::{BlameLine, FileRevision, blame_groups};
 use rune::tok;
 use rune::{Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::diff::{DiffMode, DiffState, DiffView, LineKind};
+use rune_kit::diff::{DiffMode, DiffState};
 use rune_kit::{Kit, MenuItem, SegmentedControl, context_menu};
 
 use crate::style::{self, EDGE, GAP, GUTTER, ICON_GAP, ROW_H, island};
@@ -52,6 +52,10 @@ pub struct FileView {
     pub selected: Option<usize>,
     pub diff: DiffState,
     pub diff_error: Option<String>,
+    /// The revision's change and file versions the diff was built from.
+    pub diff_source: Option<(gitux_git::FileChange, gitux_git::FileVersions)>,
+    /// The two sides when the file is an image.
+    pub diff_images: Option<crate::diff_tools::Images>,
     /// Each line with its commit, read when the Blame tab first shows; `None` until then.
     pub blame: Option<Result<Vec<BlameLine>, String>>,
     /// Runs of consecutive lines from one commit, as ranges into the blame's lines.
@@ -77,7 +81,6 @@ impl State {
     /// Opens the file view on `path` (relative to the repository root) at `tab`.
     pub(crate) fn open_file_view(&mut self, path: &str, tab: FileTab) {
         let Some(repo) = &self.repo else { return };
-        self.change_menu = None;
         let (revisions, history_error) = match repo.file_history(path, HISTORY_LIMIT) {
             Ok(r) => (r, None),
             Err(e) => (Vec::new(), Some(e.to_string())),
@@ -111,16 +114,26 @@ impl State {
         let Some(repo) = &self.repo else { return };
         let Some(r) = self.file_view.revisions.get(i) else { return };
         let versions = repo.file_versions(&r.commit.id, &r.change);
-        let diff = versions.map(|v| lines::file_diff(&r.change, &v, rune_kit::diff::DiffOptions::new()));
-        let fv = &mut self.file_view;
-        fv.selected = Some(i);
-        match diff {
-            Ok(d) => {
+        let change = r.change.clone();
+        self.file_view.selected = Some(i);
+        match versions {
+            Ok(v) => {
+                // Built with the same options as the commit's diff, via the shared rebuild.
+                let opts = self.diff_options();
+                let d = lines::file_diff(&change, &v, opts);
+                let fv = &mut self.file_view;
                 fv.diff.set_files(vec![d]);
+                fv.diff.set_wrap(self.widths.wrap);
+                fv.diff_source = Some((change, v));
                 fv.diff_error = None;
+                self.diff_nav = None;
+                self.load_diff_images(crate::diff_tools::Which::File);
             }
             Err(e) => {
+                let fv = &mut self.file_view;
                 fv.diff.set_files(Vec::new());
+                fv.diff_source = None;
+                fv.diff_images = None;
                 fv.diff_error = Some(e.to_string());
             }
         }
@@ -135,7 +148,10 @@ impl State {
             return;
         }
         self.file_view.picked = Some(id.to_owned());
+        // To the history under the file view, which stays open.
+        let fv = std::mem::take(&mut self.file_view);
         self.set_page(Page::History);
+        self.file_view = fv;
         match self.commits.iter().position(|c| c.id == id) {
             Some(i) => self.select(i),
             // Older than the history loads: show its details all the same.
@@ -192,9 +208,10 @@ pub(crate) fn menu_items(path: &str) -> [MenuItem; 2] {
     ]
 }
 
-/// `item`, the row keyed `key` for the file at `path`, with a right-click menu of
-/// [`menu_items`].
-pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, k: &Kit, layer: &mut Vec<El>) -> El {
+/// `item`, the row keyed `key` for the file at `path`, with the one right-click menu every
+/// file row shares: stage, unstage or discard it (for a local change on `side`), file history
+/// and blame, copy its path and open it.
+pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option<gitux_git::Side>, k: &Kit, layer: &mut Vec<El>) -> El {
     let (row, file) = (key.to_owned(), path.to_owned());
     let item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
         s.file_view.menu = Some((row.clone(), file.clone(), at));
@@ -204,9 +221,44 @@ pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, k: &Kit, lay
         return item;
     }
     let [history, blame] = menu_items(path);
-    context_menu(format!("file-menu:{key}"), item, point)
-        .item(history)
+    let mut menu = context_menu(format!("file-menu:{key}"), item, point);
+    match side {
+        Some(gitux_git::Side::Unstaged) => {
+            let (a, b) = (path.to_owned(), path.to_owned());
+            menu = menu
+                .item(MenuItem::new("Stage").key("menu:stage").icon(&crate::icons::STAGE).on_select(move |s: &mut State| {
+                    s.file_view.menu = None;
+                    s.toggle_stage(gitux_git::Side::Unstaged, &a);
+                }))
+                .item(MenuItem::new("Discard Changes…").key("menu:discard").icon(&crate::icons::DISCARD).danger(true).on_select(move |s: &mut State| {
+                    s.file_view.menu = None;
+                    s.ask_discard(Some(&b));
+                }))
+                .separator();
+        }
+        Some(gitux_git::Side::Staged) => {
+            let a = path.to_owned();
+            menu = menu
+                .item(MenuItem::new("Unstage").key("menu:unstage").icon(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
+                    s.file_view.menu = None;
+                    s.toggle_stage(gitux_git::Side::Staged, &a);
+                }))
+                .separator();
+        }
+        None => {}
+    }
+    let (c, o) = (path.to_owned(), path.to_owned());
+    menu.item(history)
         .item(blame)
+        .separator()
+        .item(MenuItem::new("Copy Path").key("menu:copy-path").icon(&crate::icons::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.file_view.menu = None;
+            tx.copy(c.clone());
+        }))
+        .item(MenuItem::new("Open").key("menu:open").icon(&crate::icons::OPEN).on_select(move |s: &mut State| {
+            s.file_view.menu = None;
+            s.open_in_app(&o);
+        }))
         .on_close(|s: &mut State| s.file_view.menu = None)
         .build(k, layer)
 }
@@ -341,32 +393,9 @@ fn revision_list(s: &State, revisions: &[FileRevision], t: &tok::Theme) -> El {
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
-/// The diff's file band: the path, a rename's old path, and line counts.
-fn diff_header(s: &State, i: usize, _collapsed: bool) -> El {
-    let Some(f) = s.file_view.diff.files().get(i) else { return el() };
-    let path = match (&f.old_path, &f.new_path) {
-        (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
-        (a, b) => b.as_deref().or(a.as_deref()).unwrap_or_default().to_owned(),
-    };
-    let lines = f.hunks.iter().flat_map(|h| &h.lines);
-    let adds = lines.clone().filter(|l| l.kind == LineKind::Added).count();
-    let dels = lines.filter(|l| l.kind == LineKind::Removed).count();
-    row()
-        .w_full()
-        .h(style::STRIP_H)
-        .px(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
-        .fill(style::panel())
-        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
-        .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
-        .child(el().grow(1.0))
-        .child(text(format!("+{adds}")).font(style::MONO_SMALL).color(rune::oklch(0.72, 0.16, 150.0)))
-        .child(text(format!("−{dels}")).font(style::MONO_SMALL).color(rune::oklch(0.66, 0.19, 25.0)))
-}
 
 /// The selected revision's diff of the file, under the unified/split switch.
-fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
+fn revision_diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if let Some(e) = &s.file_view.diff_error {
         return message("file-diff", e);
     }
@@ -382,15 +411,24 @@ fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .gap(ICON_GAP)
         .items_center()
         .fill(style::panel())
-        .child(col().grow(1.0).min_w(0.0).child(text(summary).font(style::BODY).color(t.text_secondary).truncate()))
+        .child(col().grow(1.0).min_w(0.0).child(text(summary).font(style::BODY).color(t.text_secondary).truncate()));
+    // The same tools as the commit's diff bar.
+    let bar = match s.file_view.diff.selection() {
+        Some(_) => bar.child(
+            rune_kit::Button::new("Copy")
+                .icon(&icons::COPY)
+                .variant(rune_kit::ButtonVariant::Ghost)
+                .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_selected_lines(tx))
+                .build(k)
+                .key("copy-lines"),
+        ),
+        None => bar,
+    };
+    let bar = bar
+        .child(crate::diff_tools::controls(s, k, layer))
+        .child(el().w(1.0).h(14.0).mx(2.0).fill(style::line()))
         .child(modes);
-    let view = DiffView::new(|s: &State| &s.file_view.diff, |s: &mut State| &mut s.file_view.diff)
-        .code_font(rune::TextStyle { line_height: LINE_H, ..style::MONO })
-        .header_height(style::STRIP_H)
-        .file_header(diff_header)
-        .look(crate::diff_tools::look(k))
-        .fold_row(crate::diff_tools::FOLD)
-        .build(s, k);
+    let view = crate::diff_tools::view(s, k, crate::diff_tools::Which::File);
     col()
         .key("file-diff")
         .grow(1.0)
@@ -401,7 +439,7 @@ fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(col().grow(1.0).min_h(0.0).w_full().child(view))
 }
 
-fn history_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
+fn history_tab(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let fv = &s.file_view;
     let top = match &fv.history_error {
         Some(e) => message("file-history", e),
@@ -417,7 +455,7 @@ fn history_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .min_h(0.0)
         .child(island(top).grow(1.0).w_full().min_h(80.0))
         .child(crate::layout::grip(crate::layout::Pane::Detail))
-        .child(island(revision_diff(s, k, t)).h(s.widths.get(crate::layout::Pane::Detail)).shrink().w_full().min_h(0.0))
+        .child(island(revision_diff(s, k, t, layer)).h(s.widths.get(crate::layout::Pane::Detail)).shrink().w_full().min_h(0.0))
 }
 
 /// Each commit's heat by the rank of its time among the file's commits, so the scale spreads
@@ -586,7 +624,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
     let k = style::kit(cx.system_dark());
     let path = s.file_view.path.clone().unwrap_or_default();
     let body = match s.file_view.tab {
-        FileTab::History => history_tab(s, &k, t),
+        FileTab::History => history_tab(s, &k, t, layer),
         FileTab::Blame => blame_tab(s, cx, t, layer),
     };
     col()
@@ -809,7 +847,7 @@ mod tests {
         press(&mut rt, "menu:blame");
         assert_eq!(rt.state.file_view.path.as_deref(), Some("b.txt"));
         assert_eq!(rt.state.file_view.tab, FileTab::Blame);
-        assert!(rt.state.change_menu.is_none());
+        assert!(rt.state.file_view.menu.is_none());
         assert!(rt.find("blame").is_some());
 
         press(&mut rt, "file-view-close");

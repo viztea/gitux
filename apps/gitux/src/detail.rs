@@ -4,7 +4,7 @@
 use gitux_git::{ChangeKind, CommitDetail, Side, Signature};
 use rune::tok;
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, oklch, row, text};
-use rune_kit::diff::{DiffMode, DiffView, LineKind};
+use rune_kit::diff::DiffMode;
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::lines::LineAction;
@@ -82,12 +82,20 @@ fn commit_link(s: &State, id: &str) -> El {
         .child(text(short).font(style::MONO).color(if at.is_some() { style::accent() } else { style::dim() }))
         .child(text(summary).font(style::BODY).color(style::dim()).truncate().min_w(0.0).shrink());
     if let Some(i) = at {
-        link = link.on_press(move |s: &mut State| s.select(i));
+        let id = id.to_owned();
+        link = link.on_press(move |s: &mut State| {
+            // Under a blame, the linked commit shows in the same panel.
+            if s.file_view.is_open() {
+                s.pick_blame(&id);
+            } else {
+                s.select(i);
+            }
+        });
     }
     link
 }
 
-fn info(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
+fn info(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit) -> El {
     let (subject, body) = match d.message.split_once('\n') {
         Some((s, b)) => (s, b.trim()),
         None => (d.message.as_str(), ""),
@@ -96,7 +104,7 @@ fn info(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
     let copy = style::icon_button(&rune_kit::glyphs::COPY, "Copy SHA")
         .control_size(rune_kit::ControlSize::Small)
         .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(id.clone()))
-        .build(&style::kit(true))
+        .build(k)
         .key("copy-sha");
     let mut meta = col()
         .w_full()
@@ -192,7 +200,7 @@ fn file_row(s: &State, d: &CommitDetail, i: usize, depth: Option<usize>, t: &tok
     } else {
         item = item.hover(style::raised());
     }
-    crate::file_view::with_menu(s, item, &format!("file:{}", f.path), &f.path, k, layer)
+    crate::file_view::with_menu(s, item, &format!("file:{}", f.path), &f.path, None, k, layer)
 }
 
 fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -310,17 +318,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
     } else {
         bar
     };
-    let view = match crate::diff_tools::image_card(s) {
-        Some(card) => card,
-        None => DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
-            .code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
-            .header_height(style::STRIP_H)
-            .file_header(file_header)
-            .look(crate::diff_tools::look(k))
-            .fold_row(crate::diff_tools::FOLD)
-            .labels(crate::diff_tools::labels(s))
-            .build(s, k),
-    };
+    let view = crate::diff_tools::view(s, k, crate::diff_tools::Which::Commit);
     col()
         .key("detail-diff")
         .grow(1.0)
@@ -332,42 +330,6 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
         .child(col().grow(1.0).min_h(0.0).w_full().child(view))
 }
 
-/// The diff's file band: a STRIP_H row in the app's own type, clicking it folds the file.
-fn file_header(s: &State, i: usize, collapsed: bool) -> El {
-    let Some(f) = s.diff.files().get(i) else { return el() };
-    let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or_default();
-    let actions = crate::diff_tools::header_actions(s, path);
-    let path = match (&f.old_path, &f.new_path) {
-        (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
-        _ => path.to_owned(),
-    };
-    let (mut adds, mut dels) = (0, 0);
-    for l in f.hunks.iter().flat_map(|h| &h.lines) {
-        match l.kind {
-            LineKind::Added => adds += 1,
-            LineKind::Removed => dels += 1,
-            _ => {}
-        }
-    }
-    let chevron = if collapsed { &rune_kit::glyphs::CHEVRON_RIGHT } else { &rune_kit::glyphs::CHEVRON_DOWN };
-    row()
-        .key("file-header")
-        .w_full()
-        .h(style::STRIP_H)
-        .pl(style::GUTTER)
-        .pr(style::GUTTER)
-        .gap(style::ICON_GAP)
-        .center_y()
-        .fill(style::panel())
-        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
-        .child(rune::icon(chevron, 12.0).color(style::faint()).w(style::ICON))
-        .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
-        .child(el().grow(1.0))
-        .child(actions)
-        .child(text(if f.binary { String::new() } else { format!("+{adds}") }).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)))
-        .child(text(if f.binary { String::new() } else { format!("−{dels}") }).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)))
-        .on_press(move |s: &mut State| s.diff.set_collapsed(i, !collapsed))
-}
 
 /// The commit panel under a list of commits (the history, a blame), added to `split`: a grip
 /// that drags its height, the commit's details, and a × in the corner that closes it. Escape and
@@ -427,7 +389,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
     let k = style::kit(cx.system_dark());
     let right = match s.selected_file {
         Some(_) => diff(s, &k, t, layer),
-        None => info(s, d, t),
+        None => info(s, d, t, &k),
     };
     pane.child(style::island(files(s, d, t, &k, layer))).child(crate::layout::grip(crate::layout::Pane::Files)).child(style::island(right.self_stretch()))
 }

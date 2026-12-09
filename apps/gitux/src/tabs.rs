@@ -88,6 +88,13 @@ impl State {
         old.events = None;
         old.branch_picker = None;
         old.tab_menu = false;
+        old.refs_ui.popover = None;
+        old.refs_ui.renaming = None;
+        old.commit_form = None;
+        old.new_branch = None;
+        old.stash_message = None;
+        old.diff_context_menu = false;
+        old.file_view.menu = None;
         if let Some(t) = park.and_then(|i| self.tabs.get_mut(i)) {
             t.parked = Some(Box::new(old));
         }

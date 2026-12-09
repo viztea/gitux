@@ -269,6 +269,10 @@ fn search_bar(s: &State, shown: usize, t: &tok::Theme) -> El {
         .on_edit(|s: &mut State| &mut s.search)
         .on_key_preview(|s: &mut State, k, _| {
             if k.key == Key::Escape {
+                // Clears the search; with nothing to clear, Escape goes on to close the panel.
+                if s.search.text.is_empty() {
+                    return false;
+                }
                 s.search = Default::default();
                 return true;
             }

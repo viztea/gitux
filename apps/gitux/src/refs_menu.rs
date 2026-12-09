@@ -477,7 +477,7 @@ pub fn branch_menu(s: &State, name: &str, is_head: bool, item: El, point: Option
         }));
         let b = n();
         menu = menu
-            .item(MenuItem::new(format!("Compare with {current}")).key("menu:compare").icon(&crate::icons::COMPARE).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            .item(MenuItem::new("Show in History").key("menu:show").icon(&crate::icons::HISTORY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
                 s.close_menus();
                 s.jump_to(&b, tx);
             }))
@@ -1184,7 +1184,7 @@ mod tests {
 
         // Compare jumps to the tip.
         right_click(&mut rt, "branch:feature");
-        press(&mut rt, "menu:compare");
+        press(&mut rt, "menu:show");
         let at = rt.state.selected.map(|i| rt.state.commits[i].summary.clone());
         assert_eq!(at.as_deref(), Some("unmerged"));
 

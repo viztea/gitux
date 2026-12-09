@@ -3,12 +3,23 @@
 //! file's header, and the cards that stand in for a binary file or an image.
 
 use rune::{El, Tx, col, el, oklch, row, text};
-use rune_kit::diff::{DiffLabel, DiffLook, DiffOptions, FileDiff, FoldRow, LineKind, LineRef, Side as DiffSide};
+use gitux_git::{FileChange, FileVersions};
+use rune_kit::diff::{DiffLabel, DiffLook, DiffOptions, DiffState, FileDiff, FoldRow, LineKind, LineRef, Side as DiffSide};
 use rune_kit::{Kit, Popover};
 
 use crate::State;
 use crate::icons;
 use crate::style;
+
+/// Which of the app's two diffs: the commit's (or the local change's), or the file history's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Which {
+    Commit,
+    File,
+}
+
+/// An image diff's two sides, decoding or decoded.
+pub(crate) type Images = (Option<rune::image::Image>, Option<rune::image::Image>);
 
 /// The choices for how many unchanged lines to keep around each change.
 pub(crate) const CONTEXTS: [u32; 4] = [3, 5, 10, 25];
@@ -43,8 +54,8 @@ pub(crate) fn human_size(n: usize) -> String {
 }
 
 /// The diff's own wording: "unchanged" lines, and a binary file's sizes before and after.
-pub(crate) fn labels(s: &State) -> impl Fn(DiffLabel<'_>) -> Option<String> + 'static {
-    let sizes = s.diff_source.as_ref().map(|(_, v)| (v.old.as_ref().map(Vec::len), v.new.as_ref().map(Vec::len)));
+pub(crate) fn labels(s: &State, w: Which) -> impl Fn(DiffLabel<'_>) -> Option<String> + 'static {
+    let sizes = s.source_of(w).map(|(_, v)| (v.old.as_ref().map(Vec::len), v.new.as_ref().map(Vec::len)));
     let binary = match sizes {
         Some((Some(a), Some(b))) => format!("Binary file · {} → {}", human_size(a), human_size(b)),
         Some((None, Some(b))) => format!("Binary file added · {}", human_size(b)),
@@ -96,21 +107,69 @@ impl State {
 
     /// Builds the diff again from the file versions it was read from, with the current options.
     pub(crate) fn rebuild_diff(&mut self) {
-        let files = self.diff_source.as_ref().map(|(c, v)| crate::lines::file_diff(c, v, self.diff_options()));
-        self.diff.set_files(files.into_iter().collect());
-        self.diff.set_wrap(self.widths.wrap);
+        let opts = self.diff_options();
+        for w in [Which::Commit, Which::File] {
+            let files: Vec<_> = self.source_of(w).map(|(c, v)| crate::lines::file_diff(c, v, opts)).into_iter().collect();
+            let wrap = self.widths.wrap;
+            let d = self.diff_of_mut(w);
+            d.set_files(files);
+            d.set_wrap(wrap);
+        }
         self.diff_nav = None;
     }
 
-    /// Starts decoding the two sides of an image file, when the diff is of one.
-    pub(crate) fn load_diff_images(&mut self) {
-        self.diff_images = None;
-        let (Some(cache), Some((c, v))) = (&self.images, &self.diff_source) else { return };
-        if !is_image(&c.path) {
-            return;
+    /// The diff the bar's controls and keys act on: the file history's while that tab shows,
+    /// else the commit's (or the local change's).
+    pub(crate) fn active_diff(&self) -> Which {
+        if self.file_view.is_open() && self.file_view.tab == crate::file_view::FileTab::History {
+            Which::File
+        } else {
+            Which::Commit
         }
-        let load = |b: &Option<Vec<u8>>| b.as_ref().filter(|b| !b.is_empty()).map(|b| cache.load(b.clone()));
-        self.diff_images = Some((load(&v.old), load(&v.new)));
+    }
+
+    pub(crate) fn diff_of(&self, w: Which) -> &DiffState {
+        match w {
+            Which::Commit => &self.diff,
+            Which::File => &self.file_view.diff,
+        }
+    }
+
+    pub(crate) fn diff_of_mut(&mut self, w: Which) -> &mut DiffState {
+        match w {
+            Which::Commit => &mut self.diff,
+            Which::File => &mut self.file_view.diff,
+        }
+    }
+
+    pub(crate) fn source_of(&self, w: Which) -> Option<&(FileChange, FileVersions)> {
+        match w {
+            Which::Commit => self.diff_source.as_ref(),
+            Which::File => self.file_view.diff_source.as_ref(),
+        }
+    }
+
+    fn images_of(&self, w: Which) -> Option<&Images> {
+        match w {
+            Which::Commit => self.diff_images.as_ref(),
+            Which::File => self.file_view.diff_images.as_ref(),
+        }
+    }
+
+    /// Starts decoding the two sides of an image file, when diff `w` is of one.
+    pub(crate) fn load_diff_images(&mut self, w: Which) {
+        let images = (|| {
+            let (cache, (c, v)) = (self.images.as_ref()?, self.source_of(w)?);
+            if !is_image(&c.path) {
+                return None;
+            }
+            let load = |b: &Option<Vec<u8>>| b.as_ref().filter(|b| !b.is_empty()).map(|b| cache.load(b.clone()));
+            Some((load(&v.old), load(&v.new)))
+        })();
+        match w {
+            Which::Commit => self.diff_images = images,
+            Which::File => self.file_view.diff_images = images,
+        }
     }
 
     pub(crate) fn toggle_wrap(&mut self) {
@@ -124,6 +183,7 @@ impl State {
         self.widths.ignore_ws = !self.widths.ignore_ws;
         self.widths.save();
         self.diff.set_selection(None);
+        self.file_view.diff.set_selection(None);
         self.rebuild_diff();
     }
 
@@ -136,7 +196,8 @@ impl State {
 
     /// Scrolls to the next (`step` 1) or previous (-1) run of changes, wrapping round.
     pub(crate) fn jump_change(&mut self, step: i32, tx: &mut Tx) {
-        let Some(d) = self.diff.files().first() else { return };
+        let w = self.active_diff();
+        let Some(d) = self.diff_of(w).files().first() else { return };
         let starts = change_starts(d);
         if starts.is_empty() {
             return;
@@ -148,12 +209,12 @@ impl State {
             None => n - 1,
         } as usize;
         self.diff_nav = Some(at);
-        self.diff.scroll_to_line(0, starts[at], tx);
+        self.diff_of_mut(w).scroll_to_line(0, starts[at], tx);
     }
 
     /// Copies the selected lines' code, without numbers or +/- markers.
     pub(crate) fn copy_selected_lines(&mut self, tx: &mut Tx) {
-        if let Some(t) = self.diff.selected_text() {
+        if let Some(t) = self.diff_of(self.active_diff()).selected_text() {
             tx.copy(t);
         }
     }
@@ -212,7 +273,7 @@ fn divider() -> El {
 
 /// The bar's view controls: previous and next change, wrap, whitespace and context.
 pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let changes = s.diff.files().first().map_or(0, |d| change_starts(d).len());
+    let changes = s.diff_of(s.active_diff()).files().first().map_or(0, |d| change_starts(d).len());
     let mut r = row().key("diff-controls").gap(2.0).items_center();
     if changes > 0 {
         let at = match s.diff_nav {
@@ -283,9 +344,11 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// The actions on the diffed file's header: stage, unstage or discard it from Local Changes;
 /// blame or history; copy its path; open it.
-pub(crate) fn header_actions(s: &State, path: &str) -> El {
+pub(crate) fn header_actions(s: &State, w: Which, path: &str) -> El {
     let mut r = row().key("file-header-actions").gap(2.0).items_center();
-    if s.page == crate::Page::Changes
+    if w == Which::Commit
+        && !s.file_view.is_open()
+        && s.page == crate::Page::Changes
         && let Some((side, _)) = &s.selected_change
     {
         let side = *side;
@@ -307,11 +370,70 @@ pub(crate) fn header_actions(s: &State, path: &str) -> El {
         .child(toggle("header-open", &icons::OPEN, "Open in default app", false).on_press(move |s: &mut State| s.open_in_app(&o)))
 }
 
+/// A diff's file band: a chevron that folds the file, its path, the header actions and its
+/// line counts. The same for the commit's diff and the file history's.
+pub(crate) fn file_header(s: &State, w: Which, i: usize, collapsed: bool) -> El {
+    let Some(f) = s.diff_of(w).files().get(i) else { return el() };
+    let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or_default();
+    let actions = header_actions(s, w, path);
+    let path = match (&f.old_path, &f.new_path) {
+        (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
+        _ => path.to_owned(),
+    };
+    let (mut adds, mut dels) = (0, 0);
+    for l in f.hunks.iter().flat_map(|h| &h.lines) {
+        match l.kind {
+            LineKind::Added => adds += 1,
+            LineKind::Removed => dels += 1,
+            _ => {}
+        }
+    }
+    let count = |n: String| if f.binary { String::new() } else { n };
+    let chevron = if collapsed { &rune_kit::glyphs::CHEVRON_RIGHT } else { &rune_kit::glyphs::CHEVRON_DOWN };
+    row()
+        .key("file-header")
+        .w_full()
+        .h(style::STRIP_H)
+        .pl(style::GUTTER)
+        .pr(style::GUTTER)
+        .gap(style::ICON_GAP)
+        .center_y()
+        .fill(style::panel())
+        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
+        .child(rune::icon(chevron, 12.0).color(style::faint()).w(style::ICON))
+        .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
+        .child(el().grow(1.0))
+        .child(actions)
+        .child(text(count(format!("+{adds}"))).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)))
+        .child(text(count(format!("−{dels}"))).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)))
+        .on_press(move |s: &mut State| s.diff_of_mut(w).set_collapsed(i, !collapsed))
+}
+
+/// The diff view for diff `w`, with the app's colours, fold rows, labels and file band; or
+/// the image card when it is of an image.
+pub(crate) fn view(s: &State, k: &Kit, w: Which) -> El {
+    if let Some(card) = image_card(s, w) {
+        return card;
+    }
+    let v = match w {
+        Which::Commit => rune_kit::diff::DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
+            .file_header(|s: &State, i, c| file_header(s, Which::Commit, i, c)),
+        Which::File => rune_kit::diff::DiffView::new(|s: &State| &s.file_view.diff, |s: &mut State| &mut s.file_view.diff)
+            .file_header(|s: &State, i, c| file_header(s, Which::File, i, c)),
+    };
+    v.code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
+        .header_height(style::STRIP_H)
+        .look(look(k))
+        .fold_row(FOLD)
+        .labels(labels(s, w))
+        .build(s, k)
+}
+
 /// The two sides of an image, side by side, each with its pixel size and file size; `None`
 /// until the diff is of an image whose sides have started decoding.
-pub(crate) fn image_card(s: &State) -> Option<El> {
-    let (old, new) = s.diff_images.as_ref()?;
-    let (_, v) = s.diff_source.as_ref()?;
+pub(crate) fn image_card(s: &State, w: Which) -> Option<El> {
+    let (old, new) = s.images_of(w)?;
+    let (_, v) = s.source_of(w)?;
     let side = |label: &str, img: &Option<rune::image::Image>, bytes: &Option<Vec<u8>>| -> El {
         let mut info = label.to_string();
         let body = match img {

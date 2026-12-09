@@ -125,7 +125,7 @@ struct State {
     /// options change.
     diff_source: Option<(FileChange, FileVersions)>,
     /// An image diff's two sides, decoding or decoded.
-    diff_images: Option<(Option<rune::image::Image>, Option<rune::image::Image>)>,
+    diff_images: Option<diff_tools::Images>,
     /// Decodes images for image diffs; set once the window has a waker.
     images: Option<rune::image::ImageCache>,
     /// Which run of changes the previous/next buttons last went to.
@@ -166,7 +166,6 @@ struct State {
     /// The Stash bar's message field, while the bar is open.
     stash_message: Option<TextEdit>,
     /// The unstaged file whose context menu is open, and where it was opened.
-    change_menu: Option<(String, PointerPress)>,
     /// Whether the commit box amends HEAD instead of making a new commit.
     amend: bool,
     /// The history's search field; rows that don't match every word are hidden.
@@ -254,7 +253,8 @@ impl State {
         self.waker = Some(waker.clone());
         self.images = Some(rune::image::ImageCache::new(waker.clone()));
         // A diff shown before the window was up (a scene) gets its images now.
-        self.load_diff_images();
+        self.load_diff_images(diff_tools::Which::Commit);
+        self.load_diff_images(diff_tools::Which::File);
         let Some(repo) = self.repo.as_ref() else { return };
         let root = repo.root().to_path_buf();
         // Events are sorted on the watcher's thread, which learns the ignored directories, so a
@@ -445,6 +445,9 @@ impl State {
     }
 
     fn set_page(&mut self, page: Page) {
+        // Going to a page shows it: an open file view or commit form closes.
+        self.close_file_view();
+        self.commit_form = None;
         if self.page == page {
             return;
         }
@@ -468,7 +471,7 @@ impl State {
             Ok(v) => {
                 self.diff_source = Some((change.clone(), v));
                 self.rebuild_diff();
-                self.load_diff_images();
+                self.load_diff_images(diff_tools::Which::Commit);
                 self.diff_error = None;
             }
             Err(e) => {
@@ -643,7 +646,9 @@ pub(crate) fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 
 /// F7 and Shift+F7 step through a shown diff's changes; Ctrl+C copies its selected lines.
 fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    if s.diff.files().is_empty() {
+    // Whichever diff shows: the file history's, or the commit's.
+    let w = s.active_diff();
+    if s.diff_of(w).files().is_empty() {
         return false;
     }
     match &ev.key {
@@ -651,7 +656,7 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
             s.jump_change(if ev.mods.shift { -1 } else { 1 }, tx);
             true
         }
-        rune::Key::Text(t) if t.eq_ignore_ascii_case("c") && ev.mods.cmd && s.diff.selection().is_some() => {
+        rune::Key::Text(t) if t.eq_ignore_ascii_case("c") && ev.mods.cmd && s.diff_of(w).selection().is_some() => {
             s.copy_selected_lines(tx);
             true
         }
@@ -1281,7 +1286,7 @@ mod tests {
         press(&mut rt, "nav:changes");
 
         right_click(&mut rt, "unstaged:a.txt");
-        assert!(rt.state.change_menu.is_some());
+        assert!(rt.state.file_view.menu.is_some());
         press(&mut rt, "menu:discard");
         assert!(matches!(&rt.state.confirm, Some(confirm::Confirm::Discard(f)) if f.len() == 1));
         press(&mut rt, "confirm-ok");
@@ -1357,6 +1362,49 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.search.text, "");
         assert_eq!(rt.state.visible().len(), 4);
+    }
+
+    #[test]
+    fn panels_close_the_same_ways_and_navigation_leaves_the_file_view() {
+        let repo = Scratch::new("sweep");
+        std::fs::write(repo.0.join("staged.txt"), "s\n").unwrap();
+        repo.git(&["add", "staged.txt"]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        let esc = |rt: &mut Runtime<State>| {
+            rt.key(KeyEvent::from(Key::Escape));
+            rt.frame(1.0 / 60.0);
+        };
+
+        // A local change's diff closes on a second click, and on Escape.
+        press(&mut rt, "nav:changes");
+        press(&mut rt, "unstaged:a.txt");
+        assert!(rt.state.selected_change.is_some());
+        press(&mut rt, "unstaged:a.txt");
+        assert!(rt.state.selected_change.is_none() && rt.state.diff.files().is_empty());
+        press(&mut rt, "unstaged:a.txt");
+        esc(&mut rt);
+        assert!(rt.state.selected_change.is_none());
+
+        // Staged rows can be unstaged from their menu.
+        right_click(&mut rt, "staged:staged.txt");
+        press(&mut rt, "menu:unstage");
+        assert!(rt.state.status.unstaged.iter().any(|f| f.path == "staged.txt"));
+
+        // The sidebar leaves an open file view.
+        rt.update(|s, _| s.open_file_view("a.txt", file_view::FileTab::History));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "nav:history");
+        assert!(!rt.state.file_view.is_open(), "All Commits shows the history");
+
+        // The Push shortcut opens its options, and Escape closes them.
+        rt.update(|s, _| s.toggle_popover(refs_menu::popover_for(RemoteOp::Push)));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.refs_ui.popover.is_some());
+        esc(&mut rt);
+        assert!(rt.state.refs_ui.popover.is_none());
     }
 
     #[test]

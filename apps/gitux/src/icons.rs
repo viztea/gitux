@@ -64,7 +64,6 @@ glyph!(REBASE, "rebase", r#"<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" 
 glyph!(MERGE, "merge", r#"<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="8.5" r="1.5"/><path d="M4.5 5v6"/><path d="M4.5 5c0 2.5 2.5 3.5 5.5 3.5"/>"#);
 glyph!(TRASH, "trash", r#"<path d="M2.5 4.5h11"/><path d="M6.5 4.5v-2h3v2"/><path d="M4 4.5l.7 9h6.6l.7-9"/>"#);
 glyph!(RENAME, "rename", r#"<path d="M10.5 2.5l3 3L6 13H3v-3z"/>"#);
-glyph!(COMPARE, "compare", r#"<path d="M3 5.5h9"/><path d="M9.5 3l2.5 2.5L9.5 8"/><path d="M13 10.5H4"/><path d="M6.5 8L4 10.5 6.5 13"/>"#);
 glyph!(LINK, "link", r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7"/><path d="M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#);
 glyph!(BLAME, "blame", r#"<path d="M2.5 4.5h2"/><path d="M6.5 4.5h7"/><path d="M2.5 8.5h2"/><path d="M6.5 8.5h7"/><path d="M2.5 12.5h2"/><path d="M6.5 12.5h5"/>"#);
 glyph!(LIST, "list", r#"<path d="M5.5 4.5h8"/><path d="M5.5 8.5h8"/><path d="M5.5 12.5h8"/><path d="M2.5 4.5h.01"/><path d="M2.5 8.5h.01"/><path d="M2.5 12.5h.01"/>"#);

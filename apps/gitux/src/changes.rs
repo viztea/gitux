@@ -5,8 +5,8 @@
 
 use gitux_git::{FileChange, Side};
 use rune::tok;
-use rune::{oklch, Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
+use rune::{oklch, Cx, TextEdit, El, Key, ScrollSpec, Tx, col, el, row, text, text_input};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit};
 
 use crate::confirm::Confirm;
 use crate::style::{self, EDGE, GUTTER, ICON_GAP, ROW_H};
@@ -192,7 +192,14 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
         .pr(EDGE)
         .items_center()
         .hover_group()
-        .on_press(move |s: &mut State| s.select_change(side, &p1))
+        .on_press(move |s: &mut State| {
+            if s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == p1) {
+                s.selected_change = None;
+                s.clear_diff();
+            } else {
+                s.select_change(side, &p1);
+            }
+        })
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
         .child(detail::badge_el(letter, color))
         .child(text(name).font(style::BODY).color(t.text).truncate())
@@ -204,31 +211,11 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
     if selected {
         item = style::selected(item);
     }
-    if side == Side::Staged {
-        return crate::file_view::with_menu(s, item, &format!("staged:{}", f.path), &f.path, k, layer);
-    }
-    let p = f.path.clone();
-    item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.change_menu = Some((p.clone(), at)));
-    let point = s.change_menu.as_ref().filter(|(p, _)| *p == f.path).map(|(_, at)| *at);
-    if point.is_none() {
-        return item;
-    }
-    let (p1, p2) = (f.path.clone(), f.path.clone());
-    let [file_history, blame] = crate::file_view::menu_items(&f.path);
-    context_menu(format!("change-menu:{}", f.path), item, point)
-        .item(MenuItem::new("Stage").key("menu:stage").icon(&crate::icons::STAGE).on_select(move |s: &mut State| {
-            s.change_menu = None;
-            s.toggle_stage(Side::Unstaged, &p1);
-        }))
-        .item(MenuItem::new("Discard Changes…").key("menu:discard").icon(&crate::icons::DISCARD).danger(true).on_select(move |s: &mut State| {
-            s.change_menu = None;
-            s.ask_discard(Some(&p2));
-        }))
-        .separator()
-        .item(file_history)
-        .item(blame)
-        .on_close(|s: &mut State| s.change_menu = None)
-        .build(k, layer)
+    let key = match side {
+        Side::Staged => format!("staged:{}", f.path),
+        Side::Unstaged => format!("unstaged:{}", f.path),
+    };
+    crate::file_view::with_menu(s, item, &key, &f.path, Some(side), k, layer)
 }
 
 /// One list (unstaged or staged) under a header with its count and an all-files button.

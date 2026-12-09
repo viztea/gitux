@@ -42,9 +42,9 @@ pub struct Dynamic {
 
 /// gitux's own commands.
 pub const BUILTIN: &[Command] = &[
-    Command { id: "remote.fetch", title: "Fetch", keys: Some("mod+shift+f"), run: |s, _| s.start_op(RemoteOp::Fetch) },
-    Command { id: "remote.pull", title: "Pull", keys: Some("mod+shift+l"), run: |s, _| s.start_op(RemoteOp::Pull) },
-    Command { id: "remote.push", title: "Push", keys: Some("mod+shift+k"), run: |s, _| s.start_op(RemoteOp::Push) },
+    Command { id: "remote.fetch", title: "Fetch", keys: Some("mod+shift+f"), run: |s, _| s.toggle_popover(crate::refs_menu::popover_for(RemoteOp::Fetch)) },
+    Command { id: "remote.pull", title: "Pull", keys: Some("mod+shift+l"), run: |s, _| s.toggle_popover(crate::refs_menu::popover_for(RemoteOp::Pull)) },
+    Command { id: "remote.push", title: "Push", keys: Some("mod+shift+k"), run: |s, _| s.toggle_popover(crate::refs_menu::popover_for(RemoteOp::Push)) },
     Command { id: "branch.new", title: "New branch…", keys: Some("mod+shift+b"), run: |s, _| open_new_branch(s) },
     Command { id: "stash.save", title: "Stash changes…", keys: Some("mod+shift+s"), run: |s, _| open_stash(s) },
     Command { id: "view.changes", title: "Show local changes", keys: Some("mod+1"), run: |s, _| s.set_page(Page::Changes) },
@@ -104,6 +104,7 @@ fn open_new_branch(s: &mut State) {
     let mut e = TextEdit::default();
     e.focused = true;
     s.stash_message = None;
+    s.commit_form = None;
     s.new_branch = Some(e);
 }
 
@@ -111,6 +112,7 @@ fn open_stash(s: &mut State) {
     let mut e = TextEdit::default();
     e.focused = true;
     s.new_branch = None;
+    s.commit_form = None;
     s.stash_message = Some(e);
 }
 
@@ -339,10 +341,13 @@ impl State {
             self.confirm = None;
         } else if self.diff_context_menu {
             self.diff_context_menu = false;
-        } else if self.branch_menu.is_some() || self.stash_menu.is_some() || self.change_menu.is_some() {
+        } else if self.refs_ui.popover.is_some() {
+            self.refs_ui.popover = None;
+        } else if self.refs_ui.renaming.is_some() {
+            self.refs_ui.renaming = None;
+        } else if self.branch_menu.is_some() || self.stash_menu.is_some() {
             self.branch_menu = None;
             self.stash_menu = None;
-            self.change_menu = None;
         } else if self.commit_menu.is_some() || self.in_progress.menu.is_some() {
             self.commit_menu = None;
             self.in_progress.menu = None;
@@ -357,6 +362,9 @@ impl State {
         } else if self.commit_shown() {
             // The commit panel closes before the file view does.
             self.close_commit();
+        } else if self.page == Page::Changes && self.selected_change.is_some() && !self.file_view.is_open() {
+            self.selected_change = None;
+            self.clear_diff();
         } else {
             return false;
         }
