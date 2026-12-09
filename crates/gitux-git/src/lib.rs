@@ -6,10 +6,12 @@
 #![forbid(unsafe_code)]
 
 pub mod graph;
+pub mod operation;
 pub mod partial;
 mod worktree;
 
 pub use worktree::{RemoteOp, Side, Stash, Status};
+pub use operation::{ConflictVersions, Operation, OperationKind, Take};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
