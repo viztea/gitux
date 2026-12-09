@@ -92,15 +92,6 @@ impl Repo {
         self.run(&["switch", "-q", "--detach", id], None)
     }
 
-    /// Creates branch `name` at commit `id`, checking it out when `checkout` is set.
-    pub fn create_branch_at(&self, name: &str, id: &str, checkout: bool) -> Result<(), Error> {
-        if checkout {
-            self.run(&["switch", "-q", "-c", name, id], None)
-        } else {
-            self.run(&["branch", name, id], None)
-        }
-    }
-
     /// Tags commit `id` as `name`: an annotated tag carrying `message` when it has any text,
     /// a lightweight one otherwise.
     pub fn create_tag(&self, name: &str, id: &str, message: &str) -> Result<(), Error> {

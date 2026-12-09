@@ -11,6 +11,7 @@ pub mod partial;
 mod watch_filter;
 pub mod rebase;
 pub mod blame;
+pub mod refs_ops;
 mod worktree;
 mod commit_ops;
 
@@ -18,6 +19,7 @@ pub use watch_filter::ChangeFilter;
 pub use worktree::{RemoteOp, Side, Stash, Status};
 pub use commit_ops::ResetMode;
 pub use operation::{ConflictVersions, Operation, OperationKind, Take};
+pub use refs_ops::{RefsInfo, Remote, RemoteJob, Tracking};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

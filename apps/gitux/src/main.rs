@@ -17,6 +17,7 @@ mod palette;
 mod rebase;
 mod merge_view;
 mod operation;
+mod refs_menu;
 mod repos;
 mod sidebar;
 mod style;
@@ -63,6 +64,7 @@ struct Snapshot {
     commits: Vec<CommitSummary>,
     graph: Vec<GraphRow>,
     operation: Option<gitux_git::Operation>,
+    refs_info: gitux_git::RefsInfo,
 }
 
 impl Snapshot {
@@ -79,6 +81,7 @@ impl Snapshot {
             stashes: repo.stashes()?,
             graph: graph::layout(&commits),
             operation: repo.operation(),
+            refs_info: repo.refs_info()?,
             commits,
             repo,
         })
@@ -176,6 +179,10 @@ struct State {
     file_view: file_view::FileView,
     /// The merge, rebase, cherry-pick, revert or bisect in progress, and its conflicts.
     in_progress: operation::InProgress,
+    /// Upstreams with ahead/behind counts, and the remotes.
+    refs_info: gitux_git::RefsInfo,
+    /// Branch, remote and tag management: menus, dialogs, push/pull/fetch options.
+    refs_ui: refs_menu::RefsUi,
 }
 
 impl State {
@@ -288,7 +295,9 @@ impl State {
         }
     }
 
-    /// Starts `op` on a background thread unless one is already running.
+    /// Starts `op` on a background thread unless one is already running. The toolbar's buttons
+    /// open option popovers that run a `RemoteJob` instead (see `refs_menu`).
+    #[allow(dead_code)]
     fn start_op(&mut self, op: RemoteOp) {
         if self.op.is_some() {
             return;
@@ -296,6 +305,7 @@ impl State {
         let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
         let (send, recv) = mpsc::channel();
         let waker = self.waker.clone();
+        self.refs_ui.job_label = None;
         std::thread::spawn(move || {
             let result = op.run(&root).map_err(|e| e.to_string());
             if send.send(result).is_ok()
@@ -353,6 +363,7 @@ impl State {
         self.head = snap.head;
         self.status = snap.status;
         self.stashes = snap.stashes;
+        self.refs_info = snap.refs_info;
         self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
         self.graph = snap.graph;
         self.commits = snap.commits;
@@ -547,7 +558,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .items_start()
         .child(col().w(sidebar::SIDEBAR_W).child(sidebar::title(s, &k, &t, &mut overlays)));
     if s.repo.is_some() {
-        repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t)));
+        repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
     }
     let top = col().w_full().child(tab_row).child(repo_row);
     let panes = row()
@@ -675,6 +686,42 @@ fn main() {
             }),
             ("blame", |s| file_view::scene(s, file_view::FileTab::Blame)),
             ("file-history", |s| file_view::scene(s, file_view::FileTab::History)),
+            ("push", |s| s.toggle_popover(refs_menu::OpPopover::Push)),
+            ("pull", |s| s.toggle_popover(refs_menu::OpPopover::Pull)),
+            ("fetch", |s| {
+                s.refs_ui.fetch.all = false;
+                s.toggle_popover(refs_menu::OpPopover::Fetch);
+            }),
+            ("branch-menu", |s| {
+                let other = s.branches.iter().find(|b| !b.is_head).map(|b| b.name.clone());
+                if let Some(b) = other {
+                    s.branch_menu = Some((b, PointerPress { x: 120.0, y: 140.0 }));
+                    s.refs_ui.sub = Some("upstream".into());
+                }
+            }),
+            ("rename", |s| {
+                if let Some(b) = s.branches.first().map(|b| b.name.clone()) {
+                    let mut e = TextEdit::new(&b);
+                    e.focused = true;
+                    s.refs_ui.renaming = Some((b, e));
+                }
+            }),
+            ("remote-menu", |s| {
+                if let Some(r) = s.refs_info.remotes.first().map(|r| r.name.clone()) {
+                    s.refs_ui.remote_menu = Some((r, PointerPress { x: 120.0, y: 200.0 }));
+                }
+                if let Some(r) = s.refs_info.remotes.get(1).map(|r| r.name.clone()) {
+                    s.refs_ui.collapsed.insert(r);
+                }
+            }),
+            ("tag-menu", |s| {
+                if let Some(t) = s.tags.first().cloned() {
+                    s.refs_ui.tag_menu = Some((t, PointerPress { x: 120.0, y: 380.0 }));
+                }
+            }),
+            ("add-remote", |s| {
+                s.refs_ui.dialog = Some(refs_menu::RefDialog::AddRemote { name: TextEdit::new("mirror"), url: TextEdit::default() });
+            }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
                 let first = s.status.unstaged.first().map(|f| (Side::Unstaged, f.path.clone()));
@@ -1061,6 +1108,7 @@ mod tests {
         let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
         rt.frame(0.0);
         press(&mut rt, "op:push");
+        press(&mut rt, "push-go");
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while rt.state.op.is_some() {
             assert!(std::time::Instant::now() < deadline, "push never finished");

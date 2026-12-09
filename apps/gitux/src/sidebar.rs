@@ -63,7 +63,7 @@ fn heading(label: &str, n: usize) -> El {
 }
 
 /// The icon column at the start of a ref row, so names line up under the page labels.
-fn slot(content: Option<El>) -> El {
+pub(crate) fn slot(content: Option<El>) -> El {
     let cell = el().w(ICON).h(ROW_H).center();
     match content {
         Some(c) => cell.child(c),
@@ -73,7 +73,7 @@ fn slot(content: Option<El>) -> El {
 
 /// A ref's row: its name, a click jumps to its commit. The checked-out branch is bold, with a
 /// check in its icon column.
-fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
+pub(crate) fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
     let target = name.to_string();
     let mark = strong.then(|| rune::icon(&rune_kit::glyphs::CHECK_SMALL, ICON).color(style::accent()));
     row()
@@ -96,7 +96,13 @@ fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
 }
 
 fn branch_row(s: &State, name: &str, is_head: bool, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    if let Some((_, edit)) = s.refs_ui.renaming.as_ref().filter(|(b, _)| b == name) {
+        return crate::refs_menu::rename_row(edit, t);
+    }
     let mut item = ref_row(format!("branch:{name}"), name, is_head, t);
+    if let Some(counts) = crate::refs_menu::tracking_counts(s, name) {
+        item = item.child(counts);
+    }
     if !is_head {
         let n = name.to_string();
         item = item.on_double_press(move |s: &mut State| {
@@ -110,23 +116,7 @@ fn branch_row(s: &State, name: &str, is_head: bool, k: &Kit, t: &tok::Theme, lay
     if point.is_none() {
         return item;
     }
-    let (n1, n2, n3) = (name.to_string(), name.to_string(), name.to_string());
-    let current = s.head.clone().unwrap_or_else(|| "HEAD".into());
-    context_menu(format!("branch-menu:{name}"), item, point)
-        .item(MenuItem::new(format!("Check Out {name}")).key("menu:checkout").on_select(move |s: &mut State| {
-            s.branch_menu = None;
-            s.run(|r| r.checkout(&n1));
-        }))
-        .item(MenuItem::new(format!("Merge {name} into {current}")).key("menu:merge").on_select(move |s: &mut State| {
-            s.branch_menu = None;
-            s.run(|r| r.merge(&n2));
-        }))
-        .item(MenuItem::new(format!("Delete {name}")).key("menu:delete").danger(true).on_select(move |s: &mut State| {
-            s.branch_menu = None;
-            s.run(|r| r.delete_branch(&n3));
-        }))
-        .on_close(|s: &mut State| s.branch_menu = None)
-        .build(k, layer)
+    crate::refs_menu::branch_menu(s, name, is_head, item, point, k, layer)
 }
 
 fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -205,15 +195,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     for b in &s.branches {
         refs = refs.child(branch_row(s, &b.name, b.is_head, k, t, layer));
     }
-    if !s.remotes.is_empty() {
-        refs = refs.child(heading("Remotes", s.remotes.len()));
-        for r in &s.remotes {
-            let n = r.clone();
-            refs = refs.child(ref_row(format!("remote:{r}"), r, false, t).on_double_press(move |s: &mut State| {
-                s.run(|repo| repo.checkout_remote(&n));
-            }));
-        }
-    }
+    refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
     if !s.stashes.is_empty() {
         refs = refs.child(heading("Stashes", s.stashes.len()));
         for stash in &s.stashes {
@@ -223,10 +205,11 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if !s.tags.is_empty() {
         refs = refs.child(heading("Tags", s.tags.len()));
         for tag in &s.tags {
-            refs = refs.child(ref_row(format!("tag:{tag}"), tag, false, t));
+            refs = refs.child(crate::refs_menu::tag_row(s, tag, k, t, layer));
         }
     }
 
+    crate::refs_menu::dialog(s, k, layer);
     shell
         .child(el().h(4.0))
         .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))

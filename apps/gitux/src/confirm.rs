@@ -20,6 +20,8 @@ pub enum Confirm {
     Commit(crate::commit_menu::Pending),
     /// Abort the merge, rebase, cherry-pick, revert or bisect in progress.
     AbortOperation(gitux_git::OperationKind),
+    /// Delete a branch, tag or remote, or force push.
+    Refs(crate::refs_menu::RefConfirm),
 }
 
 impl Confirm {
@@ -32,6 +34,7 @@ impl Confirm {
             Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
             Confirm::Commit(p) => p.title(s),
             Confirm::AbortOperation(kind) => format!("Abort the {}?", kind.noun().to_lowercase()),
+            Confirm::Refs(c) => c.title(),
         }
     }
 
@@ -51,6 +54,7 @@ impl Confirm {
                 "The branch and working copy go back to how they were before it started. Conflicts resolved so far are lost."
                     .into()
             }
+            Confirm::Refs(c) => c.description(),
         }
     }
 
@@ -62,6 +66,7 @@ impl Confirm {
             Confirm::Commit(p) => p.button(),
             Confirm::AbortOperation(gitux_git::OperationKind::Bisect) => "Stop Bisecting",
             Confirm::AbortOperation(_) => "Abort",
+            Confirm::Refs(c) => c.button(),
         }
     }
 }
@@ -83,6 +88,7 @@ impl State {
             }
             Confirm::Commit(p) => self.commit_confirmed(p),
             Confirm::AbortOperation(_) => self.abort_operation(),
+            Confirm::Refs(c) => self.confirmed_ref(c),
         }
     }
 }
