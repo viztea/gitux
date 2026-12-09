@@ -303,6 +303,75 @@ fn row_key(id: &str) -> String {
     format!("commit:{id}")
 }
 
+/// Commit `i`'s row, the `n`th shown.
+fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&str>, now: &jiff::Zoned, t: &tok::Theme) -> El {
+    let row_h = style::ROW_H;
+    let c = &s.commits[i];
+    let selected = s.selected == Some(i);
+    let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
+    let merge = c.parents.len() > 1;
+    let is_head = Some(c.id.as_str()) == head_id;
+    let sync = Sync::of(s, &c.id);
+    let lane = s.graph.get(i).map_or(style::accent(), |g| lane_color(g.color));
+    let mut desc = row().key(format!("desc:{}", c.id)).w_full().gap(4.0).items_center();
+    for chip in chips(&c.labels) {
+        desc = desc.child(label_chip(&chip, lane));
+    }
+    // Merges read quieter than the commits they bring in; HEAD's is bold.
+    let summary_c = if merge && !selected { dim } else { fg };
+    let summary_f = if is_head { style::STRONG } else { style::BODY };
+    desc = desc.child(
+        col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(summary_f).color(summary_c).truncate()),
+    );
+    let mut desc = Some(desc);
+    let r = table_row(row_h, |col| match col {
+        // The graph only joins up when every row shows.
+        Column::Graph => {
+            s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, sync, row_h))
+        }
+        Column::Description => desc.take(),
+        Column::Author => Some(
+            row()
+                .gap(style::ICON_GAP)
+                .items_center()
+                .child(avatar(&c.author, 16.0))
+                .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
+        ),
+        Column::Date => Some(text(short_time(c.time, now)).font(style::BODY).color(dim).truncate()),
+        Column::Commit => {
+            let id = text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate();
+            // An arrow before the id says which way the commit has yet to travel.
+            let arrow = match sync {
+                Sync::Unpushed => Some((&icons::PUSH, "Not pushed yet", style::text())),
+                Sync::Incoming => Some((&icons::PULL, "On the upstream, not pulled yet", style::dim())),
+                Sync::Pushed => None,
+            };
+            let mut cell = row().gap(4.0).items_center();
+            if let Some((icon, help, ink)) = arrow {
+                cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
+            }
+            Some(cell.child(id))
+        }
+    })
+    .key(row_key(&c.id))
+    .on_press(move |s: &mut State| {
+        // Clicking the selected commit again closes its details, as in a blame.
+        if s.selected == Some(i) && s.detail.is_some() {
+            s.close_commit();
+        } else {
+            s.select(i);
+        }
+    });
+    let r = if selected {
+        style::selected(r)
+    } else if n % 2 == 1 {
+        r.fill(t.hover)
+    } else {
+        r
+    };
+    crate::commit_menu::trigger(&c.id, r)
+}
+
 pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if let Some(err) = &s.error {
         return col().key("history").grow(1.0).w_full().center().padding(24.0)
@@ -327,78 +396,35 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
         .h(style::STRIP_H)
         .fill(style::panel());
     let head_id = s.commits.iter().find(|c| c.labels.iter().any(|l| l.kind == LabelKind::Branch { head: true }));
-    let head_id = head_id.map(|c| c.id.as_str());
+    let head_id = head_id.map(|c| c.id.clone());
 
-    let now = jiff::Zoned::now();
     let mut list = col().key("history-rows").w_full();
     if shown.is_empty() {
         list = list.child(row().h(row_h).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
     }
-    for (n, &i) in shown.iter().enumerate() {
-        let c = &s.commits[i];
-        let selected = s.selected == Some(i);
-        let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
-        let merge = c.parents.len() > 1;
-        let is_head = Some(c.id.as_str()) == head_id;
-        let sync = Sync::of(s, &c.id);
-        let lane = s.graph.get(i).map_or(style::accent(), |g| lane_color(g.color));
-        let mut desc = row().key(format!("desc:{}", c.id)).w_full().gap(4.0).items_center();
-        for chip in chips(&c.labels) {
-            desc = desc.child(label_chip(&chip, lane));
-        }
-        // Merges read quieter than the commits they bring in; HEAD's is bold.
-        let summary_c = if merge && !selected { dim } else { fg };
-        let summary_f = if is_head { style::STRONG } else { style::BODY };
-        desc = desc.child(
-            col().grow(1.0).min_w(0.0).pl(2.0).child(text(c.summary.clone()).font(summary_f).color(summary_c).truncate()),
-        );
-        let mut desc = Some(desc);
-        let r = table_row(row_h, |col| match col {
-            // The graph only joins up when every row shows.
-            Column::Graph => {
-                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, sync, row_h))
-            }
-            Column::Description => desc.take(),
-            Column::Author => Some(
-                row()
-                    .gap(style::ICON_GAP)
-                    .items_center()
-                    .child(avatar(&c.author, 16.0))
-                    .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
+    // Only the rows on screen are built.
+    let shown_count = shown.len();
+    let shown = std::rc::Rc::new(shown);
+    let keyed = shown.clone();
+    let (theme, now) = (*t, jiff::Zoned::now());
+    list = list.child(
+        col()
+            .key("history-list")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                shown.len(),
+                row_h,
+                move |s: &State, n| std::borrow::Cow::Owned(keyed.get(n).and_then(|&i| s.commits.get(i)).map_or_else(|| format!("commit:#{n}"), |c| row_key(&c.id))),
+                move |s: &State, n| match shown.get(n) {
+                    Some(&i) if i < s.commits.len() => commit_row(s, n, i, filtered, head_id.as_deref(), &now, &theme),
+                    _ => el(),
+                },
             ),
-            Column::Date => Some(text(short_time(c.time, &now)).font(style::BODY).color(dim).truncate()),
-            Column::Commit => {
-                let id = text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate();
-                // An arrow before the id says which way the commit has yet to travel.
-                let arrow = match sync {
-                    Sync::Unpushed => Some((&icons::PUSH, "Not pushed yet", style::text())),
-                    Sync::Incoming => Some((&icons::PULL, "On the upstream, not pulled yet", style::dim())),
-                    Sync::Pushed => None,
-                };
-                let mut cell = row().gap(4.0).items_center();
-                if let Some((icon, help, ink)) = arrow {
-                    cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
-                }
-                Some(cell.child(id))
-            }
-        })
-        .key(row_key(&c.id))
-        .on_press(move |s: &mut State| {
-            // Clicking the selected commit again closes its details, as in a blame.
-            if s.selected == Some(i) && s.detail.is_some() {
-                s.close_commit();
-            } else {
-                s.select(i);
-            }
-        });
-        let r = if selected {
-            style::selected(r)
-        } else if n % 2 == 1 {
-            r.fill(t.hover)
-        } else {
-            r
-        };
-        list = list.child(crate::commit_menu::wrap(s, c, r, k, layer));
+    );
+    // The open commit menu, built here since the rows can't reach the layer.
+    if let Some(c) = s.commit_menu.as_ref().and_then(|(id, _)| s.commits.iter().find(|c| c.id == *id)) {
+        list = list.child(crate::commit_menu::menu(s, c, el(), k, layer));
     }
 
     let rows = col()
@@ -427,7 +453,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
         .grow(1.0)
         .min_h(0.0)
         .w_full()
-        .child(search_bar(s, shown.len(), t))
+        .child(search_bar(s, shown_count, t))
         .child(style::hline())
         .child(header)
         .child(style::hline())

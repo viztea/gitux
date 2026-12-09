@@ -153,7 +153,7 @@ impl State {
 }
 
 /// A change's row; in a tree, `depth` places it and its folder isn't repeated.
-fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit, t: &tok::Theme) -> El {
     let (letter, color) = detail::badge(f.kind);
     // The name reads first; its folder follows, dimmed, giving way from the left when space
     // runs out. A rename shows where it came from instead.
@@ -211,11 +211,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
     if selected {
         item = style::selected(item);
     }
-    let key = match side {
-        Side::Staged => format!("staged:{}", f.path),
-        Side::Unstaged => format!("unstaged:{}", f.path),
-    };
-    crate::file_view::with_menu(s, item, &key, &f.path, Some(side), k, layer)
+    crate::file_view::menu_trigger(item, &format!("{side_key}:{}", f.path), &f.path)
 }
 
 /// One list (unstaged or staged) under a header with its count and an all-files button.
@@ -263,13 +259,52 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         };
         list = list.child(row().h(ROW_H).pl(style::INDENT).items_center().child(text(empty).font(style::BODY).color(style::faint())));
     }
-    if s.widths.tree {
-        let rows = crate::filetree::rows(files.iter().map(|f| f.path.as_str()), |p| {
-            s.folded.contains(&crate::filetree::fold_key(key, p))
-        });
-        for r in rows {
-            list = list.child(match r {
-                crate::filetree::Row::Folder { path, name, depth, files } => {
+    // Only the rows on screen are built: an untracked build folder can hold tens of thousands.
+    use crate::filetree::Row;
+    let rows = if s.widths.tree {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        files.iter().for_each(|f| f.path.hash(&mut h));
+        let prefix = crate::filetree::fold_key(key, "");
+        let mut folds: Vec<&String> = s.folded.iter().filter(|f| f.starts_with(&prefix)).collect();
+        folds.sort();
+        folds.hash(&mut h);
+        let print = h.finish();
+        let mut cache = s.change_trees.borrow_mut();
+        match cache.iter().find(|(k, p, _)| *k == key && *p == print) {
+            Some((_, _, rows)) => rows.clone(),
+            None => {
+                let rows = std::rc::Rc::new(crate::filetree::rows(files.iter().map(|f| f.path.as_str()), |p| {
+                    s.folded.contains(&crate::filetree::fold_key(key, p))
+                }));
+                cache.retain(|(k, _, _)| *k != key);
+                cache.push((key, print, rows.clone()));
+                rows
+            }
+        }
+    } else {
+        std::rc::Rc::new((0..files.len()).map(|index| Row::File { index, depth: 0 }).collect())
+    };
+    let (tree, kit, theme) = (s.widths.tree, std::rc::Rc::new(k.clone()), *t);
+    let keyed = rows.clone();
+    let virt = col()
+        .key(format!("{key}-rows"))
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            rows.len(),
+            ROW_H,
+            move |s: &State, i| {
+                std::borrow::Cow::Owned(match &keyed[i] {
+                    Row::Folder { path, .. } => format!("folder-row:{key}:{path}"),
+                    Row::File { index, .. } => match s.status.side(side).get(*index) {
+                        Some(f) => format!("{key}:{}", f.path),
+                        None => format!("{key}:#{i}"),
+                    },
+                })
+            },
+            move |s: &State, i| match &rows[i] {
+                Row::Folder { path, name, depth, files } => {
                     let dir = path.clone();
                     let (help, icon) = match side {
                         Side::Unstaged => ("Stage folder", &icons::STAGE),
@@ -277,17 +312,24 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
                     };
                     let button = style::icon_button(icon, help)
                         .on_press(move |s: &mut State| s.stage_under(side, &dir))
-                        .build(k)
+                        .build(&kit)
                         .key(format!("{key}-folder-action:{path}"));
-                    let row = crate::filetree::folder_row(s, key, &path, &name, depth, files, Some(button));
-                    crate::ignore::with_folder_menu(s, row, &format!("folder-row:{key}:{path}"), &path, side, k, layer)
+                    let row = crate::filetree::folder_row(s, key, path, name, *depth, *files, Some(button));
+                    crate::file_view::menu_trigger(row, &format!("folder-row:{key}:{path}"), path)
                 }
-                crate::filetree::Row::File { index, depth } => file_row(s, side, &files[index], Some(depth), k, t, layer),
-            });
-        }
-    } else {
-        for f in files {
-            list = list.child(file_row(s, side, f, None, k, t, layer));
+                Row::File { index, depth } => match s.status.side(side).get(*index) {
+                    Some(f) => file_row(s, side, f, tree.then_some(*depth), &kit, &theme),
+                    None => el(),
+                },
+            },
+        );
+    list = list.child(virt);
+    // The open menu of one of these rows, built here since the rows can't reach the layer.
+    if let Some((row, path, _)) = &s.file_view.menu {
+        if row.starts_with(&format!("folder-row:{key}:")) {
+            list = list.child(crate::ignore::folder_menu(s, el(), row, path, side, k, layer));
+        } else if row.starts_with(&format!("{key}:")) {
+            list = list.child(crate::file_view::file_menu(s, el(), row, path, Some(side), k, layer));
         }
     }
     col()
@@ -296,7 +338,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .min_h(0.0)
         .child(header)
         .child(style::hline())
-        .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+        .child(col().key(format!("{key}-scroll")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
 /// Ctrl+Enter in either commit field commits.

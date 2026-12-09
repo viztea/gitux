@@ -159,13 +159,17 @@ impl State {
     }
 }
 
-/// Wraps history row `item` for commit `c` with its context menu, open when `s.commit_menu`
-/// names it.
-pub fn wrap(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    let id = c.id.clone();
-    let item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
+/// `item`, made to open commit `id`'s menu on a right click.
+pub fn trigger(id: &str, item: El) -> El {
+    let id = id.to_string();
+    item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
         s.commit_menu = Some((id.clone(), at));
-    });
+    })
+}
+
+/// Commit `c`'s menu when it is open, around `item`: its row, or an empty stand-in for a row a
+/// virtual list builds without the overlay layer.
+pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let point = s.commit_menu.as_ref().filter(|(m, _)| *m == c.id).map(|(_, at)| *at);
     if point.is_none() {
         return item;

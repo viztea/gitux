@@ -213,10 +213,20 @@ pub(crate) fn menu_items(path: &str) -> [MenuItem; 2] {
 /// file row shares: stage, unstage or discard it (for a local change on `side`), file history
 /// and blame, copy its path and open it.
 pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option<gitux_git::Side>, k: &Kit, layer: &mut Vec<El>) -> El {
+    file_menu(s, menu_trigger(item, key, path), key, path, side, k, layer)
+}
+
+/// `item`, made to open the menu of row `key` (for `path`) on a right click.
+pub(crate) fn menu_trigger(item: El, key: &str, path: &str) -> El {
     let (row, file) = (key.to_owned(), path.to_owned());
-    let item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
+    item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
         s.file_view.menu = Some((row.clone(), file.clone(), at));
-    });
+    })
+}
+
+/// The file menu of row `key`, when it is open, around `item`: the row itself, or an empty
+/// stand-in for a row a virtual list builds without the overlay layer.
+pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option<gitux_git::Side>, k: &Kit, layer: &mut Vec<El>) -> El {
     let point = s.file_view.menu.as_ref().filter(|(r, _, _)| r == key).map(|(_, _, at)| *at);
     if point.is_none() {
         return item;

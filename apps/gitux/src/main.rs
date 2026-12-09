@@ -46,6 +46,9 @@ use rune_kit::diff::DiffState;
 /// How many commits the history list loads.
 const LOG_LIMIT: usize = 500;
 
+/// A Local Changes list's tree: the list, a fingerprint of its files and folds, its rows.
+type ChangeTree = (&'static str, u64, std::rc::Rc<Vec<filetree::Row>>);
+
 /// The main area's two pages, as Fork's sidebar switches between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
@@ -215,6 +218,9 @@ struct State {
     widths: layout::Widths,
     /// Folded sidebar sections (`section:Branches`) and branch folders (`folder:feature`).
     folded: std::collections::HashSet<String>,
+    /// The Local Changes trees last laid out, by list, with a fingerprint of what they were
+    /// made from: a big working tree's folders are worked out again only when it changes.
+    change_trees: std::cell::RefCell<Vec<ChangeTree>>,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -1888,5 +1894,44 @@ mod tests {
         rt.update(|s, _| s.open_repo(&not_a_repo));
         assert!(rt.state.notice.is_some(), "a folder outside any repository says so");
         assert_eq!(rt.state.name, first_name, "and the open repository stays");
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    /// `GITUX_PERF_REPO=<path> cargo test --release -p gitux perf -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn frame_times_on_a_big_repository() {
+        let Ok(path) = std::env::var("GITUX_PERF_REPO") else { return };
+        let t = std::time::Instant::now();
+        let state = State::load(path.into());
+        eprintln!("load: {:?} ({} unstaged)", t.elapsed(), state.status.unstaged.len());
+        let env = Env { system_dark: true, scale: 1.0 };
+        let mut rt = Runtime::new(state, view, (1400.0, 900.0), env);
+        rt.on_key = Some(on_key);
+        for page in [Page::History, Page::Changes] {
+            rt.state.set_page(page);
+            let mut times = Vec::new();
+            for i in 0..6 {
+                let t = std::time::Instant::now();
+                rt.invalidate();
+                rt.frame(i as f64 / 60.0);
+                times.push(t.elapsed());
+            }
+            eprintln!("{page:?}: {times:?}");
+        }
+        rt.state.widths.tree = !rt.state.widths.tree;
+        let mut times = Vec::new();
+        for i in 0..6 {
+            let t = std::time::Instant::now();
+            rt.invalidate();
+            rt.frame(1.0 + i as f64 / 60.0);
+            times.push(t.elapsed());
+        }
+        eprintln!("Changes, tree {}: {times:?}", rt.state.widths.tree);
     }
 }

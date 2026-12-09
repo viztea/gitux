@@ -250,13 +250,11 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
 
 /// A Local Changes folder row with its right-click menu: stage or unstage everything in it,
 /// or ignore it.
-pub(crate) fn with_folder_menu(s: &State, item: El, key: &str, path: &str, side: gitux_git::Side, k: &Kit, layer: &mut Vec<El>) -> El {
+/// `item` is the row with its right click already bound (`file_view::menu_trigger`), or an
+/// empty stand-in when a virtual list builds the row.
+pub(crate) fn folder_menu(s: &State, item: El, key: &str, path: &str, side: gitux_git::Side, k: &Kit, layer: &mut Vec<El>) -> El {
     use crate::style::MenuGlyph;
     use rune_kit::MenuItem;
-    let (row_key, dir) = (key.to_owned(), path.to_owned());
-    let item = item.on_secondary_press(move |s: &mut State, at: rune::PointerPress, _: &mut rune::Tx| {
-        s.file_view.menu = Some((row_key.clone(), dir.clone(), at));
-    });
     let point = s.file_view.menu.as_ref().filter(|(r, _, _)| r == key).map(|(_, _, at)| *at);
     if point.is_none() {
         return item;
