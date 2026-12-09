@@ -7,9 +7,11 @@
 
 pub mod graph;
 pub mod partial;
+pub mod refs_ops;
 mod worktree;
 
 pub use worktree::{RemoteOp, Side, Stash, Status};
+pub use refs_ops::{RefsInfo, Remote, RemoteJob, Tracking};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
