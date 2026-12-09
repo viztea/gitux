@@ -11,6 +11,7 @@ mod detail;
 mod history;
 mod icons;
 mod lines;
+mod rebase;
 mod repos;
 mod sidebar;
 mod style;
@@ -21,6 +22,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use gitux_git::graph::{self, GraphRow};
+use gitux_git::rebase::TodoAction;
 use gitux_git::{
     Branch, ChangeKind, CommitDetail, CommitSummary, FileChange, FileVersions, RemoteOp, Repo, Side, Stash, Status,
 };
@@ -145,6 +147,8 @@ struct State {
     repo_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
+    /// The Interactive Rebase dialog, while it is open.
+    rebase: Option<rebase::Rebase>,
 }
 
 impl State {
@@ -483,6 +487,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(main);
     let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
+    rebase::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -546,6 +551,26 @@ fn main() {
             }),
             ("repos", |s| {
                 s.repo_menu = true;
+            }),
+            // Until the history menu offers it: the dialog from the fourth commit down.
+            ("rebase-from", |s| {
+                let base = s.commits.get(3).or(s.commits.last()).map(|c| c.id.clone());
+                if let Some(id) = base {
+                    s.rebase_from(&id);
+                }
+            }),
+            ("rebase-plan", |s| {
+                let base = s.commits.get(4).or(s.commits.last()).map(|c| c.id.clone());
+                if let Some(id) = base {
+                    s.rebase_from(&id);
+                }
+                if let Some(rb) = &mut s.rebase {
+                    let ids: Vec<String> = rb.items.iter().map(|i| i.id.clone()).collect();
+                    let actions = [TodoAction::Reword, TodoAction::Fixup, TodoAction::Drop, TodoAction::Pick];
+                    for (id, a) in ids.iter().zip(actions).rev() {
+                        rb.set_action(id, a);
+                    }
+                }
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);
