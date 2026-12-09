@@ -11,6 +11,7 @@ mod detail;
 mod history;
 mod icons;
 mod lines;
+mod palette;
 mod repos;
 mod sidebar;
 mod style;
@@ -155,6 +156,8 @@ struct State {
     tab_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
+    /// The command palette, quick open or shortcut sheet, when one is open.
+    palette: palette::Palette,
 }
 
 impl State {
@@ -533,6 +536,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(main);
     let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
+    palette::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -545,6 +549,7 @@ fn main() {
     let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
         poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
+        on_key: Some(palette::on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
             ("diff", |s| {
@@ -611,6 +616,13 @@ fn main() {
                     s.select_change(side, &path);
                 }
             }),
+            ("palette", |s| {
+                s.palette.open(palette::Mode::Commands);
+                s.palette.query = TextEdit::new("ch");
+                s.palette.query.focused = true;
+            }),
+            ("quick", |s| s.palette.open(palette::Mode::Quick)),
+            ("shortcuts", |s| s.palette.open(palette::Mode::Shortcuts)),
         ],
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     };
