@@ -231,13 +231,13 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
     // side shows.
     let close = row()
         .key("commit-close")
-        .size(20.0, 20.0)
+        .size(22.0, 22.0)
         .center()
         .radius(4.0)
         .help("Close commit (Esc)")
         .hover(style::raised())
         .paint_contained_self()
-        .child(rune::icon(&icons::CLOSE, 12.0).color(style::faint()))
+        .child(rune::icon(&icons::CLOSE, style::ICON).color(style::dim()))
         .on_press(|s: &mut State| s.close_commit());
     let header = row()
         .w_full()
