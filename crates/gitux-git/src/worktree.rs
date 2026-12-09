@@ -361,52 +361,9 @@ impl Repo {
     /// Whether any of `paths`, reported changed by a file watcher, can change what gitux shows:
     /// a file git doesn't ignore, or the refs, HEAD or index inside the git directory. Object
     /// writes, reflogs and lock files don't count, nor do ignored files such as build output.
+    /// One-off; a watcher keeps a [`crate::ChangeFilter`] so it learns ignored directories.
     pub fn affects_view(&self, paths: &[PathBuf]) -> bool {
-        let git_dir = self.repo.git_dir().canonicalize().unwrap_or_else(|_| self.repo.git_dir().to_path_buf());
-        let mut worktree: Vec<&Path> = Vec::new();
-        for p in paths {
-            if let Ok(inner) = p.strip_prefix(&git_dir).or_else(|_| p.strip_prefix(self.repo.git_dir())) {
-                let lock = inner.extension().is_some_and(|e| e == "lock");
-                let noise = ["objects", "logs", "hooks", "lfs"].iter().any(|d| inner.starts_with(d));
-                if !lock && !noise && !inner.as_os_str().is_empty() {
-                    return true;
-                }
-            } else {
-                worktree.push(p);
-            }
-        }
-        if worktree.is_empty() {
-            return false;
-        }
-        // `git check-ignore` prints the ignored ones; exit status 1 means none were.
-        let mut input = Vec::new();
-        for p in &worktree {
-            input.extend_from_slice(p.as_os_str().as_encoded_bytes());
-            input.push(0);
-        }
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(self.root())
-            .args(["check-ignore", "--stdin", "-z"])
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(mut pipe) = child.stdin.take() {
-                    pipe.write_all(&input)?;
-                }
-                child.wait_with_output()
-            });
-        match out {
-            Ok(o) if o.status.code() == Some(0) => {
-                let ignored = o.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).count();
-                ignored < worktree.len()
-            }
-            // Nothing ignored, or check-ignore failed: refresh to be safe.
-            _ => true,
-        }
+        crate::ChangeFilter::new(self).relevant(paths)
     }
 
     fn head_blob(&self, path: &str) -> Result<Option<Vec<u8>>, Error> {

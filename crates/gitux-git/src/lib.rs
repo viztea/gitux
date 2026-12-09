@@ -7,8 +7,10 @@
 
 pub mod graph;
 pub mod partial;
+mod watch_filter;
 mod worktree;
 
+pub use watch_filter::ChangeFilter;
 pub use worktree::{RemoteOp, Side, Stash, Status};
 
 use std::collections::HashMap;
@@ -714,6 +716,24 @@ mod tests {
         no(git.join("logs/HEAD"));
         assert!(repo.affects_view(&[root.join("target/x"), root.join("README.md")]));
         assert!(!repo.affects_view(&[]));
+    }
+
+    #[test]
+    fn a_build_flood_is_dropped_after_its_directory_is_learnt() {
+        let s = Scratch::new("flood");
+        s.write(".gitignore", "target/\n");
+        let repo = Repo::discover(&s.0).unwrap();
+        let root = repo.root().canonicalize().unwrap();
+        let mut filter = ChangeFilter::new(&repo);
+        let flood = |n: usize| (0..n).map(|i| root.join(format!("target/debug/deps/f{i}.o"))).collect::<Vec<_>>();
+        assert!(!filter.relevant(&flood(10)), "build output doesn't count");
+        let t = std::time::Instant::now();
+        assert!(!filter.relevant(&flood(20_000)));
+        assert!(t.elapsed() < std::time::Duration::from_millis(50), "a learnt directory needs no git: {:?}", t.elapsed());
+        assert!(filter.relevant(&[root.join("target/debug/x.o"), root.join("src/lib.rs")]));
+        s.write(".gitignore", "");
+        assert!(filter.relevant(&[root.join(".gitignore")]), "a .gitignore edit counts");
+        assert!(filter.relevant(&[root.join("target/debug/y.o")]), "and what was ignored is asked again");
     }
 
     #[test]

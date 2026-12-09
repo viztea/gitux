@@ -114,8 +114,10 @@ struct State {
     notice: Option<String>,
     /// Watches the working tree and git directory; dropping it stops the events.
     watcher: Option<notify::RecommendedWatcher>,
-    /// Paths the watcher reported changed, for `poll` to look at.
-    events: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    /// The watcher being set up on a background thread, until `poll` installs it.
+    watch_setup: Option<mpsc::Receiver<Result<notify::RecommendedWatcher, String>>>,
+    /// A message per file event that matters, for `poll` to reread on.
+    events: Option<mpsc::Receiver<()>>,
     /// Background rereads started by the watcher; the newest one wins.
     loader: Latest<Result<Snapshot, String>>,
     /// Wakes the window from other threads (set in `setup`).
@@ -185,24 +187,35 @@ impl State {
 
         self.loader.set_waker(waker.clone());
         self.waker = Some(waker.clone());
-        let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
+        let Some(repo) = self.repo.as_ref() else { return };
+        let root = repo.root().to_path_buf();
+        // Events are sorted on the watcher's thread, which learns the ignored directories, so a
+        // build writing thousands of files under `target/` never reaches the window.
+        let mut filter = gitux_git::ChangeFilter::new(repo);
         let (send, recv) = mpsc::channel();
         let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
             let Ok(ev) = ev else { return };
             if matches!(ev.kind, notify::EventKind::Access(_)) || ev.paths.is_empty() {
                 return;
             }
-            if send.send(ev.paths).is_ok() {
+            if filter.relevant(&ev.paths) && send.send(()).is_ok() {
                 waker();
             }
         });
-        match watcher.and_then(|mut w| w.watch(&root, notify::RecursiveMode::Recursive).map(|()| w)) {
-            Ok(w) => {
-                self.watcher = Some(w);
-                self.events = Some(recv);
+        // Adding a watch per directory takes a while on a big tree (a third of a second for
+        // ten thousand directories), so it happens off the UI thread and `poll` installs it.
+        self.events = Some(recv);
+        let (done, setup) = mpsc::channel();
+        let wake = self.waker.clone();
+        std::thread::spawn(move || {
+            let w = watcher.and_then(|mut w| w.watch(&root, notify::RecursiveMode::Recursive).map(|()| w));
+            if done.send(w.map_err(|e| e.to_string())).is_ok()
+                && let Some(wake) = wake
+            {
+                wake();
             }
-            Err(e) => self.notice = Some(format!("Not watching for changes: {e}")),
-        }
+        });
+        self.watch_setup = Some(setup);
     }
 
     /// Takes the watcher's events and any finished background reread. Returns whether the
@@ -216,15 +229,27 @@ impl State {
             self.refresh();
             return true;
         }
-        let mut paths = Vec::new();
+        let mut changed = false;
+        if let Some(setup) = &self.watch_setup
+            && let Ok(w) = setup.try_recv()
+        {
+            self.watch_setup = None;
+            match w {
+                // Anything that changed while the watch was being set up went unseen: reread.
+                Ok(w) => {
+                    self.watcher = Some(w);
+                    changed = true;
+                }
+                Err(e) => self.notice = Some(format!("Not watching for changes: {e}")),
+            }
+        }
         if let Some(events) = &self.events {
-            while let Ok(batch) = events.try_recv() {
-                paths.extend(batch);
+            while events.try_recv().is_ok() {
+                changed = true;
             }
         }
         if let Some(repo) = &self.repo
-            && !paths.is_empty()
-            && repo.affects_view(&paths)
+            && changed
         {
             let root = repo.root().to_path_buf();
             self.loader.request(root, |root| Snapshot::read(&root).map_err(|e| e.to_string()));

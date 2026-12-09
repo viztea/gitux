@@ -82,6 +82,7 @@ impl State {
         let mut old = std::mem::replace(self, next);
         // A parked tab isn't watched; its watcher and events go with it.
         old.watcher = None;
+        old.watch_setup = None;
         old.events = None;
         old.repo_menu = false;
         old.tab_menu = false;
