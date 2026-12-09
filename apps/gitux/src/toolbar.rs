@@ -65,7 +65,7 @@ fn new_branch_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
         .color(t.text)
         .on_edit(|s: &mut State| s.new_branch.get_or_insert_with(TextEdit::default))
         .on_submit(|s: &mut State, _| s.create_branch())
-        .on_key(|s: &mut State, k, _| {
+        .on_key_preview(|s: &mut State, k, _| {
             if k.key == Key::Escape {
                 s.new_branch = None;
                 return true;
@@ -88,7 +88,7 @@ fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
         .color(t.text)
         .on_edit(|s: &mut State| s.stash_message.get_or_insert_with(TextEdit::default))
         .on_submit(|s: &mut State, _| s.stash())
-        .on_key(|s: &mut State, k, _| {
+        .on_key_preview(|s: &mut State, k, _| {
             if k.key == Key::Escape {
                 s.stash_message = None;
                 return true;

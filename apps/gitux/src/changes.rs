@@ -234,7 +234,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .color(t.text)
         .w_full()
         .on_edit(|s: &mut State| &mut s.commit_message)
-        .on_key(|s: &mut State, k, _| {
+        .on_key_preview(|s: &mut State, k, _| {
             if k.key == Key::Enter && k.mods.cmd {
                 s.commit();
                 return true;
