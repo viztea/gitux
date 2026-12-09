@@ -244,11 +244,6 @@ pub(crate) fn mode_toggle(split: bool, set: fn(&mut State, rune_kit::diff::DiffM
         .child(toggle("diff-split", &icons::SPLIT, "Side by side", split).on_press(move |s: &mut State| set(s, DiffMode::Split)))
 }
 
-/// The × that closes the commit panel, at the end of its diff bar.
-pub(crate) fn close_commit() -> El {
-    toggle("commit-close", &icons::CLOSE, "Close commit (Esc)", false).on_press(|s: &mut State| s.close_commit())
-}
-
 /// A square toggle in the diff bar, filled while `on`.
 pub(crate) fn toggle(key: &str, icon: &'static rune::Icon, help: &str, on: bool) -> El {
     let mut b = row()

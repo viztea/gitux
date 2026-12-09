@@ -227,13 +227,27 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
             list = list.child(file_row(s, d, i, None, t, k, layer));
         }
     }
+    // The panel's ×, quiet at the start of its header, in the same place whatever the right
+    // side shows.
+    let close = row()
+        .key("commit-close")
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .help("Close commit (Esc)")
+        .hover(style::raised())
+        .paint_contained_self()
+        .child(rune::icon(&icons::CLOSE, 12.0).color(style::faint()))
+        .on_press(|s: &mut State| s.close_commit());
     let header = row()
         .w_full()
         .h(style::STRIP_H)
-        .px(style::GUTTER)
-        .gap(style::ICON_GAP)
+        .pl(style::GUTTER - 4.0)
+        .pr(style::GUTTER)
+        .gap(4.0)
         .items_center()
         .fill(style::panel())
+        .child(close)
         .child(style::label(&count))
         .child(el().grow(1.0))
         .child(line_counts(adds, dels))
@@ -311,13 +325,6 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
         .child(crate::diff_tools::controls(s, k, layer))
         .child(el().w(1.0).h(14.0).mx(2.0).fill(style::line()))
         .child(modes);
-    // Under the history or a blame the bar ends in the commit panel's ×, kept in the bar so
-    // it never sits on its controls.
-    let bar = if s.page == crate::Page::History || s.file_view.is_open() {
-        bar.child(el().w(1.0).h(14.0).mx(2.0).fill(style::line())).child(crate::diff_tools::close_commit())
-    } else {
-        bar
-    };
     let view = crate::diff_tools::view(s, k, crate::diff_tools::Which::Commit);
     col()
         .key("detail-diff")
@@ -335,22 +342,13 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
 /// that drags its height, the commit's details, and a × in the corner that closes it. Escape and
 /// clicking the commit again close it too; see [`State::close_commit`].
 pub fn panel(split: El, s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let close = style::icon_button(&icons::CLOSE, "Close commit (Esc)")
-        .control_size(rune_kit::ControlSize::Small)
-        .on_press(|s: &mut State| s.close_commit())
-        .build(&style::kit(cx.system_dark()))
-        .key("commit-close")
-        .pin(None, Some(6.0), Some(6.0), None);
-    // A diff's bar carries its own ×.
-    let close = if s.selected_file.is_some() { el() } else { close };
     split.child(crate::layout::grip(crate::layout::Pane::Detail)).child(
         col()
             .key("commit-panel")
             .w_full()
             .h(s.widths.get(crate::layout::Pane::Detail))
             .shrink()
-            .child(view(s, cx, t, layer).grow(1.0).min_h(0.0))
-            .child(close),
+            .child(view(s, cx, t, layer).grow(1.0).min_h(0.0)),
     )
 }
 
