@@ -1476,6 +1476,22 @@ mod tests {
         drag(&mut rt, "grip:changes", -300.0);
         assert_eq!(rt.state.widths.get(layout::Pane::Changes), 240.0, "no narrower than the least");
 
+        // The split between the unstaged and staged lists drags up and down.
+        let before = rt.state.widths.get(layout::Pane::Staged);
+        let (x, y0) = rt.find("grip:staged").expect("the staged list has a grip");
+        rt.pointer_move(x, y0);
+        rt.frame(600.0);
+        rt.pointer_down(x, y0);
+        rt.frame(616.0);
+        rt.pointer_move(x, y0 - 40.0);
+        rt.frame(632.0);
+        rt.pointer_move(x, y0 - 80.0);
+        rt.frame(648.0);
+        rt.pointer_up(x, y0 - 80.0);
+        rt.frame(664.0);
+        assert_eq!(rt.state.widths.get(layout::Pane::Staged), before + 80.0, "dragging up makes the staged list taller");
+        assert_eq!(rt.find("grip:staged").unwrap().1, y0 - 80.0, "the grip follows");
+
         rt.update(|s, _| {
             s.set_page(Page::History);
             s.select(0);

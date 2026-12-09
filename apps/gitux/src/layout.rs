@@ -17,14 +17,16 @@ pub(crate) enum Pane {
     Files,
     /// The commit details' height under the history.
     Detail,
+    /// The staged list's height under the unstaged one.
+    Staged,
 }
 
 impl Pane {
-    const ALL: [Pane; 4] = [Pane::Sidebar, Pane::Changes, Pane::Files, Pane::Detail];
+    const ALL: [Pane; 5] = [Pane::Sidebar, Pane::Changes, Pane::Files, Pane::Detail, Pane::Staged];
 
     /// Whether the grip drags up and down: it sits above the pane, so up makes it taller.
     fn vertical(self) -> bool {
-        self == Pane::Detail
+        matches!(self, Pane::Detail | Pane::Staged)
     }
 
     fn name(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Pane {
             Pane::Changes => "changes",
             Pane::Files => "files",
             Pane::Detail => "detail",
+            Pane::Staged => "staged",
         }
     }
 
@@ -42,6 +45,7 @@ impl Pane {
             Pane::Changes => 360.0,
             Pane::Files => 320.0,
             Pane::Detail => 380.0,
+            Pane::Staged => 220.0,
         }
     }
 
@@ -51,6 +55,7 @@ impl Pane {
             Pane::Changes => (240.0, 900.0),
             Pane::Files => (200.0, 800.0),
             Pane::Detail => (140.0, 1400.0),
+            Pane::Staged => (60.0, 1400.0),
         }
     }
 }
@@ -61,6 +66,7 @@ pub(crate) struct Widths {
     changes: f32,
     files: f32,
     detail: f32,
+    staged: f32,
     /// File lists show folders as a tree rather than a flat list.
     pub(crate) tree: bool,
     path: Option<PathBuf>,
@@ -73,6 +79,7 @@ impl Default for Widths {
             changes: Pane::Changes.default_width(),
             files: Pane::Files.default_width(),
             detail: Pane::Detail.default_width(),
+            staged: Pane::Staged.default_width(),
             tree: false,
             path: None,
         }
@@ -86,6 +93,7 @@ impl Widths {
             Pane::Changes => self.changes,
             Pane::Files => self.files,
             Pane::Detail => self.detail,
+            Pane::Staged => self.staged,
         }
     }
 
@@ -97,6 +105,7 @@ impl Widths {
             Pane::Changes => self.changes = w,
             Pane::Files => self.files = w,
             Pane::Detail => self.detail = w,
+            Pane::Staged => self.staged = w,
         }
     }
 
@@ -160,7 +169,10 @@ pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
 /// double-click puts the default back.
 pub(crate) fn grip(pane: Pane) -> El {
     let e = el().key(format!("grip:{}", pane.name())).hit();
-    let e = if pane.vertical() {
+    let e = if pane == Pane::Staged {
+        // Inside the Local Changes island: the hairline between the lists, with room to grab.
+        e.h(5.0).w_full().justify_center().cursor(Cursor::ResizeNs).child(style::hline())
+    } else if pane.vertical() {
         e.h(style::GAP).w_full().cursor(Cursor::ResizeNs)
     } else {
         e.w(style::GAP).self_stretch().cursor(Cursor::ResizeEw)

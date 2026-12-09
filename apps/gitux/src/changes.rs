@@ -410,8 +410,16 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
     }
     let left = left
         .child(section(s, Side::Unstaged, &k, t, layer))
-        .child(style::hline())
-        .child(section(s, Side::Staged, &k, t, layer))
+        .child(crate::layout::grip(crate::layout::Pane::Staged))
+        .child(
+            col()
+                .key("staged-pane")
+                .w_full()
+                .h(s.widths.get(crate::layout::Pane::Staged))
+                .shrink()
+                .min_h(0.0)
+                .child(section(s, Side::Staged, &k, t, layer)),
+        )
         .child(style::hline())
         .child(commit_box(s, &k, t).fill(style::panel()));
     let right = if let Some(m) = &s.in_progress.merge {
