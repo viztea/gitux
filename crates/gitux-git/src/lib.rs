@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod graph;
+pub mod operation;
 pub mod partial;
 mod watch_filter;
 pub mod rebase;
@@ -16,6 +17,7 @@ mod commit_ops;
 pub use watch_filter::ChangeFilter;
 pub use worktree::{RemoteOp, Side, Stash, Status};
 pub use commit_ops::ResetMode;
+pub use operation::{ConflictVersions, Operation, OperationKind, Take};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

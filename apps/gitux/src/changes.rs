@@ -22,6 +22,7 @@ impl State {
         let Some(change) = self.status.side(side).iter().find(|f| f.path == path).cloned() else { return };
         let versions = repo.working_versions(side, &change);
         self.selected_change = Some((side, path.to_string()));
+        self.in_progress.merge = None;
         self.show_diff(versions, &change);
     }
 
@@ -70,7 +71,7 @@ impl State {
             return;
         }
         let amend = self.amend;
-        if self.status.staged.is_empty() && !amend {
+        if self.status.staged.is_empty() && !amend && !self.merging() {
             self.notice = Some("Nothing is staged. Stage the changes to commit first.".into());
             return;
         }
@@ -248,11 +249,12 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
     let staged = s.status.staged.len();
     let label = match (s.amend, staged) {
         (true, _) => "Amend Last Commit".to_string(),
+        (false, _) if s.merging() => "Commit Merge".to_string(),
         (false, 0) => "Commit".to_string(),
         (false, 1) => "Commit 1 file".to_string(),
         (false, n) => format!("Commit {n} files"),
     };
-    let ready = staged > 0 || s.amend;
+    let ready = staged > 0 || s.amend || (s.merging() && s.in_progress.files.is_empty());
     col()
         .key("commit-box")
         .w_full()
@@ -287,20 +289,22 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let k = style::kit(cx.system_dark());
-    let left = col()
-        .key("changes-lists")
-        .w(LIST_W)
-        .self_stretch()
-        .min_h(0.0)
+    let mut left = col().key("changes-lists").w(LIST_W).self_stretch().min_h(0.0);
+    if let Some(conflicts) = crate::operation::conflicts_section(s, &k, t, layer) {
+        left = left.child(conflicts).child(style::hline());
+    }
+    let left = left
         .child(section(s, Side::Unstaged, &k, t, layer))
         .child(style::hline())
         .child(section(s, Side::Staged, &k, t, layer))
         .child(style::hline())
         .child(commit_box(s, &k, t).fill(style::panel()));
-    let right = if s.selected_change.is_some() {
+    let right = if let Some(m) = &s.in_progress.merge {
+        crate::merge_view::view(s, m, &k, t)
+    } else if s.selected_change.is_some() {
         detail::diff(s, &k, t)
     } else {
-        let msg = if s.status.is_clean() { "Nothing to commit, working tree clean" } else { "Select a file to see its changes" };
+        let msg = if s.status.is_clean() && s.in_progress.files.is_empty() { "Nothing to commit, working tree clean" } else { "Select a file to see its changes" };
         col().key("changes-empty").grow(1.0).self_stretch().center().child(text(msg).font(style::BODY).color(style::faint()))
     };
     row()
