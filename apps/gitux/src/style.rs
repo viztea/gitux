@@ -63,7 +63,7 @@ pub const GUTTER: f32 = 12.0;
 /// How far a row's trailing button sits in from the right edge.
 pub const EDGE: f32 = 6.0;
 /// Icon size beside text, and the gap after it.
-pub const ICON: f32 = 14.0;
+pub const ICON: f32 = 16.0;
 pub const ICON_GAP: f32 = 6.0;
 /// Where a label that follows an icon starts: rows without an icon indent to the same line.
 pub const INDENT: f32 = GUTTER + ICON + ICON_GAP;

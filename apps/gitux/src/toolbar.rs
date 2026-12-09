@@ -25,7 +25,10 @@ fn tool(key: &str, icon: &'static rune::Icon, label: &str, help: &str, count: Op
         .help(help.to_string())
         .hover(style::raised())
         .press(style::line())
-        .child(rune::icon(icon, 15.0).color(ink))
+        // Buttons follow labels of fractional width; snapping each one whole keeps its icon on
+        // the pixel grid instead of straddling two columns.
+        .paint_contained_self()
+        .child(rune::icon(icon, style::ICON).color(ink))
         .child(text(label.to_string()).font(style::BODY).color(ink));
     if pressed {
         b = b.fill(style::raised());
