@@ -111,7 +111,7 @@ impl State {
         let Some(repo) = &self.repo else { return };
         let Some(r) = self.file_view.revisions.get(i) else { return };
         let versions = repo.file_versions(&r.commit.id, &r.change);
-        let diff = versions.map(|v| lines::file_diff(&r.change, &v));
+        let diff = versions.map(|v| lines::file_diff(&r.change, &v, rune_kit::diff::DiffOptions::new()));
         let fv = &mut self.file_view;
         fv.selected = Some(i);
         match diff {
@@ -387,6 +387,8 @@ fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .code_font(rune::TextStyle { line_height: LINE_H, ..style::MONO })
         .header_height(style::STRIP_H)
         .file_header(diff_header)
+        .look(crate::diff_tools::look(k))
+        .fold_row(crate::diff_tools::FOLD)
         .build(s, k);
     col()
         .key("file-diff")

@@ -337,6 +337,8 @@ impl State {
             self.palette.close();
         } else if self.confirm.is_some() {
             self.confirm = None;
+        } else if self.diff_context_menu {
+            self.diff_context_menu = false;
         } else if self.branch_menu.is_some() || self.stash_menu.is_some() || self.change_menu.is_some() {
             self.branch_menu = None;
             self.stash_menu = None;

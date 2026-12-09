@@ -69,3 +69,9 @@ glyph!(LINK, "link", r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.
 glyph!(BLAME, "blame", r#"<path d="M2.5 4.5h2"/><path d="M6.5 4.5h7"/><path d="M2.5 8.5h2"/><path d="M6.5 8.5h7"/><path d="M2.5 12.5h2"/><path d="M6.5 12.5h5"/>"#);
 glyph!(LIST, "list", r#"<path d="M5.5 4.5h8"/><path d="M5.5 8.5h8"/><path d="M5.5 12.5h8"/><path d="M2.5 4.5h.01"/><path d="M2.5 8.5h.01"/><path d="M2.5 12.5h.01"/>"#);
 glyph!(TREE, "tree", r#"<path d="M2.5 3.5h5"/><path d="M4.5 3.5v9h3"/><path d="M4.5 8.5h3"/><path d="M9.5 8.5h4"/><path d="M9.5 12.5h4"/><path d="M9.5 3.5h4"/>"#);
+glyph!(PREV_CHANGE, "prev-change", r#"<path d="M8.5 13.5v-10"/><path d="M5 7l3.5-3.5L12 7"/>"#);
+glyph!(NEXT_CHANGE, "next-change", r#"<path d="M8.5 3.5v10"/><path d="M5 10l3.5 3.5L12 10"/>"#);
+glyph!(WRAP, "wrap", r#"<path d="M2.5 4.5h11"/><path d="M2.5 8.5h9a2 2 0 0 1 0 4H8.5"/><path d="M10 11l-1.5 1.5L10 14"/><path d="M2.5 12.5h3"/>"#);
+glyph!(WHITESPACE, "whitespace", r#"<path d="M2.5 10.5v3h11v-3"/>"#);
+glyph!(COPY, "copy", r#"<path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/>"#);
+glyph!(OPEN, "open", r#"<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5l-6 6"/><path d="M11.5 9.5v4h-9v-9h4"/>"#);

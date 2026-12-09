@@ -19,6 +19,7 @@ mod merge_view;
 mod operation;
 mod refs_menu;
 mod layout;
+mod diff_tools;
 mod branch_picker;
 mod filetree;
 mod repos;
@@ -120,6 +121,17 @@ struct State {
     /// The selected file's diff, or why it couldn't be read.
     diff: DiffState,
     diff_error: Option<String>,
+    /// The change and file versions the diff was built from, to build it again when its
+    /// options change.
+    diff_source: Option<(FileChange, FileVersions)>,
+    /// An image diff's two sides, decoding or decoded.
+    diff_images: Option<(Option<rune::image::Image>, Option<rune::image::Image>)>,
+    /// Decodes images for image diffs; set once the window has a waker.
+    images: Option<rune::image::ImageCache>,
+    /// Which run of changes the previous/next buttons last went to.
+    diff_nav: Option<usize>,
+    /// The context-lines list under the diff bar's ± button is open.
+    diff_context_menu: bool,
     /// The working copy's changes.
     status: Status,
     /// The change shown on the Local Changes page.
@@ -240,6 +252,9 @@ impl State {
 
         self.loader.set_waker(waker.clone());
         self.waker = Some(waker.clone());
+        self.images = Some(rune::image::ImageCache::new(waker.clone()));
+        // A diff shown before the window was up (a scene) gets its images now.
+        self.load_diff_images();
         let Some(repo) = self.repo.as_ref() else { return };
         let root = repo.root().to_path_buf();
         // Events are sorted on the watcher's thread, which learns the ignored directories, so a
@@ -442,17 +457,22 @@ impl State {
     fn clear_diff(&mut self) {
         self.diff.set_files(Vec::new());
         self.diff_error = None;
+        self.diff_source = None;
+        self.diff_images = None;
+        self.diff_nav = None;
     }
 
     /// Shows the diff between the two sides of `change`, or why they couldn't be read.
     fn show_diff(&mut self, versions: Result<FileVersions, gitux_git::Error>, change: &FileChange) {
         match versions {
             Ok(v) => {
-                self.diff.set_files(vec![lines::file_diff(change, &v)]);
+                self.diff_source = Some((change.clone(), v));
+                self.rebuild_diff();
+                self.load_diff_images();
                 self.diff_error = None;
             }
             Err(e) => {
-                self.diff.set_files(Vec::new());
+                self.clear_diff();
                 self.diff_error = Some(e.to_string());
             }
         }
@@ -620,7 +640,25 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 /// Keys no focused control took: the palette's shortcuts and Escape for whatever is on top,
 /// then Escape closing File History or Blame.
 fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    palette::on_key(s, ev, tx) || file_view::on_key(s, ev, tx)
+    palette::on_key(s, ev, tx) || file_view::on_key(s, ev, tx) || diff_keys(s, ev, tx)
+}
+
+/// F7 and Shift+F7 step through a shown diff's changes; Ctrl+C copies its selected lines.
+fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.diff.files().is_empty() {
+        return false;
+    }
+    match &ev.key {
+        rune::Key::Function(7) => {
+            s.jump_change(if ev.mods.shift { -1 } else { 1 }, tx);
+            true
+        }
+        rune::Key::Text(t) if t.eq_ignore_ascii_case("c") && ev.mods.cmd && s.diff.selection().is_some() => {
+            s.copy_selected_lines(tx);
+            true
+        }
+        _ => false,
+    }
 }
 
 fn main() {
@@ -632,8 +670,13 @@ fn main() {
             ("selected", |s| s.select(0)),
             ("diff", |s| {
                 s.select(0);
+                // GITUX_SCENE_FILE picks the file; otherwise the first one modified.
+                let want = std::env::var("GITUX_SCENE_FILE").ok();
                 let modified = match &s.detail {
-                    Some(Ok(d)) => d.files.iter().position(|f| f.kind == ChangeKind::Modified),
+                    Some(Ok(d)) => d.files.iter().position(|f| match &want {
+                        Some(p) => &f.path == p,
+                        None => f.kind == ChangeKind::Modified,
+                    }),
                     _ => None,
                 };
                 s.toggle_file(modified.unwrap_or(0));
@@ -1303,6 +1346,60 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.search.text, "");
         assert_eq!(rt.state.visible().len(), 4);
+    }
+
+    #[test]
+    fn the_diff_bar_steps_through_changes_and_changes_how_the_diff_reads() {
+        let repo = Scratch::new("diffbar");
+        let body: String = (1..=60).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(repo.0.join("a.txt"), &body).unwrap();
+        repo.git(&["commit", "-q", "-am", "lines"]);
+        let changed = body.replace("line 5\n", "line five\n").replace("line 40\n", "    line 40\n");
+        std::fs::write(repo.0.join("a.txt"), changed).unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        let board = rune::clipboard::memory();
+        rt.use_clipboard(&board);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+        press(&mut rt, "unstaged:a.txt");
+        assert!(rt.find("diff-nav-count").is_some());
+
+        press(&mut rt, "diff-next");
+        assert_eq!(rt.state.diff_nav, Some(0));
+        press(&mut rt, "diff-next");
+        press(&mut rt, "diff-next");
+        assert_eq!(rt.state.diff_nav, Some(0), "wraps round after the last change");
+        press(&mut rt, "diff-prev");
+        assert_eq!(rt.state.diff_nav, Some(1));
+
+        // Ignoring whitespace drops the reindented line, leaving one change.
+        press(&mut rt, "diff-ws");
+        assert!(rt.state.widths.ignore_ws);
+        assert_eq!(diff_tools::change_starts(&rt.state.diff.files()[0]).len(), 1);
+        press(&mut rt, "diff-ws");
+        assert_eq!(diff_tools::change_starts(&rt.state.diff.files()[0]).len(), 2);
+
+        press(&mut rt, "diff-wrap");
+        assert!(rt.state.widths.wrap && rt.state.diff.wrap());
+
+        press(&mut rt, "diff-context");
+        press(&mut rt, "diff-context:10");
+        assert_eq!(rt.state.widths.context, 10);
+        assert!(!rt.state.diff_context_menu);
+        let first = &rt.state.diff.files()[0].hunks[0];
+        assert_eq!(first.lines.first().and_then(|l| l.new), Some(1), "ten lines of context reach the top");
+
+        // Copy takes the selected lines' code alone; the header stages the whole file.
+        rt.update(|s, _| {
+            use rune_kit::diff::{LineRange, LineRef, Side as DiffSide};
+            s.diff.set_selection(Some(LineRange { file: 0, start: LineRef::new(DiffSide::New, 5), end: LineRef::new(DiffSide::New, 6) }));
+        });
+        rt.frame(2.0);
+        press(&mut rt, "copy-lines");
+        assert_eq!(board.text().as_deref().map(String::as_str), Some("line five\nline 6"));
+        press(&mut rt, "header-stage");
+        assert!(rt.state.status.staged.iter().any(|f| f.path == "a.txt"));
     }
 
     #[test]

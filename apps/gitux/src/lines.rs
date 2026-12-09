@@ -4,7 +4,7 @@
 
 use gitux_git::partial::{self, PatchHunk, PatchKind, PatchLine};
 use gitux_git::{ChangeKind, FileChange, FileVersions, Side};
-use rune_kit::diff::{FileDiff, LineKind, LineRange, Side as DiffSide};
+use rune_kit::diff::{DiffOptions, FileDiff, LineKind, LineRange, Side as DiffSide};
 
 use crate::State;
 use crate::confirm::Confirm;
@@ -20,14 +20,26 @@ fn text(b: &Option<Vec<u8>>) -> String {
     b.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
 }
 
-/// The diff gitux shows for `change`, built from `v`.
-pub(crate) fn file_diff(change: &FileChange, v: &FileVersions) -> FileDiff {
+/// Whether `b` holds binary data: a NUL in its first 8000 bytes, as git decides.
+pub(crate) fn is_binary(b: &Option<Vec<u8>>) -> bool {
+    b.as_deref().is_some_and(|b| b.iter().take(8000).any(|&c| c == 0))
+}
+
+/// The diff gitux shows for `change`, built from `v` with `opts`. A binary file gets no lines,
+/// so the diff shows a note for it instead of its bytes as text.
+pub(crate) fn file_diff(change: &FileChange, v: &FileVersions, opts: DiffOptions) -> FileDiff {
     let (old_path, new_path) = match change.kind {
         ChangeKind::Added => (None, Some(change.path.clone())),
         ChangeKind::Deleted => (Some(change.path.clone()), None),
         _ => (Some(change.from.clone().unwrap_or_else(|| change.path.clone())), Some(change.path.clone())),
     };
-    FileDiff::between(old_path, new_path, &text(&v.old), &text(&v.new))
+    if is_binary(&v.old) || is_binary(&v.new) {
+        let mut d = FileDiff::between(old_path, new_path, "", "");
+        d.binary = true;
+        d.hunks.clear();
+        return d;
+    }
+    FileDiff::between_with(old_path, new_path, &text(&v.old), &text(&v.new), opts)
 }
 
 /// The positions, counted through every hunk's lines in order, that `sel` runs between.
@@ -108,7 +120,8 @@ impl State {
                 return;
             }
         };
-        let d = file_diff(&change, &versions);
+        // Patches are cut from the exact diff, whitespace and all, whatever the view shows.
+        let d = file_diff(&change, &versions, DiffOptions::new());
         let Some(span) = selected_span(&d, sel) else {
             self.notice = Some("The file changed; select the lines again.".into());
             return;

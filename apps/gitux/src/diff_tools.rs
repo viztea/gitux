@@ -1,0 +1,362 @@
+//! What the diff view offers around the code: its colours, the bar's controls (stepping from
+//! change to change, wrapping, ignoring whitespace, how much context to keep), the actions on a
+//! file's header, and the cards that stand in for a binary file or an image.
+
+use rune::{El, Tx, col, el, oklch, row, text};
+use rune_kit::diff::{DiffLabel, DiffLook, DiffOptions, FileDiff, FoldRow, LineKind, LineRef, Side as DiffSide};
+use rune_kit::{Kit, Popover};
+
+use crate::State;
+use crate::icons;
+use crate::style;
+
+/// The choices for how many unchanged lines to keep around each change.
+pub(crate) const CONTEXTS: [u32; 4] = [3, 5, 10, 25];
+
+/// Extensions shown as pictures side by side rather than as a binary note.
+const IMAGES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"];
+
+pub(crate) fn is_image(path: &str) -> bool {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    ext.is_some_and(|e| IMAGES.contains(&e.as_str()))
+}
+
+/// The diff's colours: the kit's, with the changed words inside a changed line in a clearly
+/// stronger tint of the line's own, so a small edit in a long line stands out.
+pub(crate) fn look(k: &Kit) -> DiffLook {
+    DiffLook::from_kit(k)
+        .added(oklch(0.22, 0.045, 150.0), oklch(0.26, 0.06, 150.0), oklch(0.36, 0.10, 150.0))
+        .removed(oklch(0.215, 0.045, 25.0), oklch(0.255, 0.06, 25.0), oklch(0.35, 0.11, 25.0))
+}
+
+/// Folded unchanged lines draw as a quiet separator with buttons that open twenty lines toward
+/// either hunk, rather than a row repeating the hunk's raw `@@` header.
+pub(crate) const FOLD: FoldRow = FoldRow::LineInfo;
+
+/// Sizes as people read them: `812 B`, `14.2 KB`, `3.1 MB`.
+pub(crate) fn human_size(n: usize) -> String {
+    match n {
+        0..1024 => format!("{n} B"),
+        1024..1_048_576 => format!("{:.1} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
+    }
+}
+
+/// The diff's own wording: "unchanged" lines, and a binary file's sizes before and after.
+pub(crate) fn labels(s: &State) -> impl Fn(DiffLabel<'_>) -> Option<String> + 'static {
+    let sizes = s.diff_source.as_ref().map(|(_, v)| (v.old.as_ref().map(Vec::len), v.new.as_ref().map(Vec::len)));
+    let binary = match sizes {
+        Some((Some(a), Some(b))) => format!("Binary file · {} → {}", human_size(a), human_size(b)),
+        Some((None, Some(b))) => format!("Binary file added · {}", human_size(b)),
+        Some((Some(a), None)) => format!("Binary file deleted · {}", human_size(a)),
+        _ => "Binary file".to_string(),
+    };
+    move |l| match l {
+        DiffLabel::BinaryFile => Some(binary.clone()),
+        DiffLabel::UnmodifiedLines(1) => Some("1 unchanged line".into()),
+        DiffLabel::UnmodifiedLines(n) => Some(format!("{n} unchanged lines")),
+        _ => None,
+    }
+}
+
+/// Where each run of changed lines in `d` starts: its first added line, or its first removed
+/// line when it only removes.
+pub(crate) fn change_starts(d: &FileDiff) -> Vec<LineRef> {
+    let mut out = Vec::new();
+    for h in &d.hunks {
+        let mut run: Option<LineRef> = None;
+        let mut first_add = None;
+        for l in &h.lines {
+            if l.kind == LineKind::Context {
+                if let Some(start) = first_add.or(run) {
+                    out.push(start);
+                }
+                run = None;
+                first_add = None;
+                continue;
+            }
+            if run.is_none() {
+                run = l.old.map(|n| LineRef::new(DiffSide::Old, n)).or(l.new.map(|n| LineRef::new(DiffSide::New, n)));
+            }
+            if first_add.is_none() && l.kind == LineKind::Added {
+                first_add = l.new.map(|n| LineRef::new(DiffSide::New, n));
+            }
+        }
+        if let Some(start) = first_add.or(run) {
+            out.push(start);
+        }
+    }
+    out
+}
+
+impl State {
+    pub(crate) fn diff_options(&self) -> DiffOptions {
+        DiffOptions::new().context(self.widths.context).ignore_edge_whitespace(self.widths.ignore_ws)
+    }
+
+    /// Builds the diff again from the file versions it was read from, with the current options.
+    pub(crate) fn rebuild_diff(&mut self) {
+        let files = self.diff_source.as_ref().map(|(c, v)| crate::lines::file_diff(c, v, self.diff_options()));
+        self.diff.set_files(files.into_iter().collect());
+        self.diff.set_wrap(self.widths.wrap);
+        self.diff_nav = None;
+    }
+
+    /// Starts decoding the two sides of an image file, when the diff is of one.
+    pub(crate) fn load_diff_images(&mut self) {
+        self.diff_images = None;
+        let (Some(cache), Some((c, v))) = (&self.images, &self.diff_source) else { return };
+        if !is_image(&c.path) {
+            return;
+        }
+        let load = |b: &Option<Vec<u8>>| b.as_ref().filter(|b| !b.is_empty()).map(|b| cache.load(b.clone()));
+        self.diff_images = Some((load(&v.old), load(&v.new)));
+    }
+
+    pub(crate) fn toggle_wrap(&mut self) {
+        self.widths.wrap = !self.widths.wrap;
+        self.widths.save();
+        self.diff.set_wrap(self.widths.wrap);
+        self.file_view.diff.set_wrap(self.widths.wrap);
+    }
+
+    pub(crate) fn toggle_ignore_ws(&mut self) {
+        self.widths.ignore_ws = !self.widths.ignore_ws;
+        self.widths.save();
+        self.diff.set_selection(None);
+        self.rebuild_diff();
+    }
+
+    pub(crate) fn set_context(&mut self, n: u32) {
+        self.diff_context_menu = false;
+        self.widths.context = n;
+        self.widths.save();
+        self.rebuild_diff();
+    }
+
+    /// Scrolls to the next (`step` 1) or previous (-1) run of changes, wrapping round.
+    pub(crate) fn jump_change(&mut self, step: i32, tx: &mut Tx) {
+        let Some(d) = self.diff.files().first() else { return };
+        let starts = change_starts(d);
+        if starts.is_empty() {
+            return;
+        }
+        let n = starts.len() as i32;
+        let at = match self.diff_nav {
+            Some(i) => (i as i32 + step).rem_euclid(n),
+            None if step > 0 => 0,
+            None => n - 1,
+        } as usize;
+        self.diff_nav = Some(at);
+        self.diff.scroll_to_line(0, starts[at], tx);
+    }
+
+    /// Copies the selected lines' code, without numbers or +/- markers.
+    pub(crate) fn copy_selected_lines(&mut self, tx: &mut Tx) {
+        if let Some(t) = self.diff.selected_text() {
+            tx.copy(t);
+        }
+    }
+
+    /// Opens `path` (relative to the repository) in the desktop's app for it.
+    pub(crate) fn open_in_app(&mut self, path: &str) {
+        let Some(repo) = &self.repo else { return };
+        let full = repo.root().join(path);
+        if !full.exists() {
+            self.notice = Some(format!("{path} isn't in the working tree"));
+            return;
+        }
+        if let Err(e) = std::process::Command::new("xdg-open").arg(&full).spawn() {
+            self.notice = Some(format!("Couldn't open {path}: {e}"));
+        }
+    }
+}
+
+/// A square toggle in the diff bar, filled while `on`.
+fn toggle(key: &str, icon: &'static rune::Icon, help: &str, on: bool) -> El {
+    let mut b = row()
+        .key(key.to_string())
+        .size(24.0, 24.0)
+        .center()
+        .radius(4.0)
+        .help(help.to_string())
+        .hover(style::raised())
+        .press(style::line())
+        .paint_contained_self()
+        .child(rune::icon(icon, style::ICON).color(if on { style::text() } else { style::dim() }));
+    if on {
+        b = b.fill(style::raised());
+    }
+    b
+}
+
+fn divider() -> El {
+    el().w(1.0).h(14.0).mx(2.0).fill(style::line())
+}
+
+/// The bar's view controls: previous and next change, wrap, whitespace and context.
+pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let changes = s.diff.files().first().map_or(0, |d| change_starts(d).len());
+    let mut r = row().key("diff-controls").gap(2.0).items_center();
+    if changes > 0 {
+        let at = match s.diff_nav {
+            Some(i) => format!("{}/{changes}", i + 1),
+            None if changes == 1 => "1 change".to_string(),
+            None => format!("{changes} changes"),
+        };
+        r = r
+            .child(text(at).key("diff-nav-count").font(style::MONO_SMALL).color(style::faint()).mr(4.0))
+            .child(toggle("diff-prev", &icons::PREV_CHANGE, "Previous change (Shift+F7)", false).on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(-1, tx)))
+            .child(toggle("diff-next", &icons::NEXT_CHANGE, "Next change (F7)", false).on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(1, tx)))
+            .child(divider());
+    }
+    let wrap = toggle("diff-wrap", &icons::WRAP, "Wrap long lines", s.widths.wrap).on_press(|s: &mut State| s.toggle_wrap());
+    let ws = toggle("diff-ws", &icons::WHITESPACE, "Ignore whitespace at the start and end of lines", s.widths.ignore_ws)
+        .on_press(|s: &mut State| s.toggle_ignore_ws());
+    let ctx_button = row()
+        .key("diff-context")
+        .h(24.0)
+        .px(6.0)
+        .gap(4.0)
+        .center()
+        .radius(4.0)
+        .help("Unchanged lines around each change")
+        .hover(style::raised())
+        .paint_contained_self()
+        .child(text(format!("±{}", s.widths.context)).font(style::MONO_SMALL).color(style::dim()))
+        .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 10.0).color(style::faint()))
+        .on_press(|s: &mut State| s.diff_context_menu = !s.diff_context_menu);
+    let ctx_button = if s.diff_context_menu { ctx_button.fill(style::raised()) } else { ctx_button };
+    let mut pop = Popover::new("diff-context-popover")
+        .trigger(ctx_button)
+        .open(s.diff_context_menu)
+        .width(200.0)
+        .padding(0.0)
+        .arrow(false)
+        .surface_fill(style::panel())
+        .on_close(|s: &mut State| s.diff_context_menu = false);
+    if s.diff_context_menu {
+        let mut list = col().w_full().padding(4.0);
+        list = list.child(row().h(style::ROW_H).px(8.0).items_center().child(style::label("Context lines")));
+        for n in CONTEXTS {
+            let on = s.widths.context == n;
+            let mark = if on {
+                rune::icon(&rune_kit::glyphs::CHECK_SMALL, style::ICON).color(style::text())
+            } else {
+                el().w(style::ICON)
+            };
+            list = list.child(
+                row()
+                    .key(format!("diff-context:{n}"))
+                    .w_full()
+                    .h(style::ROW_H + 2.0)
+                    .px(8.0)
+                    .gap(style::ICON_GAP)
+                    .radius(4.0)
+                    .items_center()
+                    .hover(style::raised())
+                    .child(mark)
+                    .child(text(format!("{n} lines")).font(style::BODY).color(if on { style::text() } else { style::dim() }))
+                    .on_press(move |s: &mut State| s.set_context(n)),
+            );
+        }
+        pop = pop.child(list);
+    }
+    r.child(wrap).child(ws).child(pop.build(k, layer))
+}
+
+/// The actions on the diffed file's header: stage, unstage or discard it from Local Changes;
+/// blame or history; copy its path; open it.
+pub(crate) fn header_actions(s: &State, path: &str) -> El {
+    let mut r = row().key("file-header-actions").gap(2.0).items_center();
+    if s.page == crate::Page::Changes
+        && let Some((side, _)) = &s.selected_change
+    {
+        let side = *side;
+        let (p1, p2) = (path.to_string(), path.to_string());
+        r = match side {
+            gitux_git::Side::Unstaged => r
+                .child(toggle("header-stage", &icons::STAGE, "Stage file", false).on_press(move |s: &mut State| s.toggle_stage(side, &p1)))
+                .child(toggle("header-discard", &icons::DISCARD, "Discard changes…", false).on_press(move |s: &mut State| s.ask_discard(Some(&p2)))),
+            gitux_git::Side::Staged => {
+                r.child(toggle("header-unstage", &icons::UNSTAGE, "Unstage file", false).on_press(move |s: &mut State| s.toggle_stage(side, &p1)))
+            }
+        };
+        r = r.child(divider());
+    }
+    let (b, h, c, o) = (path.to_string(), path.to_string(), path.to_string(), path.to_string());
+    r.child(toggle("header-blame", &icons::BLAME, "Blame", false).on_press(move |s: &mut State| s.open_file_view(&b, crate::file_view::FileTab::Blame)))
+        .child(toggle("header-history", &icons::HISTORY, "File history", false).on_press(move |s: &mut State| s.open_file_view(&h, crate::file_view::FileTab::History)))
+        .child(toggle("header-copy-path", &icons::COPY, "Copy path", false).on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(c.clone())))
+        .child(toggle("header-open", &icons::OPEN, "Open in default app", false).on_press(move |s: &mut State| s.open_in_app(&o)))
+}
+
+/// The two sides of an image, side by side, each with its pixel size and file size; `None`
+/// until the diff is of an image whose sides have started decoding.
+pub(crate) fn image_card(s: &State) -> Option<El> {
+    let (old, new) = s.diff_images.as_ref()?;
+    let (_, v) = s.diff_source.as_ref()?;
+    let side = |label: &str, img: &Option<rune::image::Image>, bytes: &Option<Vec<u8>>| -> El {
+        let mut info = label.to_string();
+        let body = match img {
+            Some(img) => {
+                if let Some([w, h]) = img.size() {
+                    info.push_str(&format!(" · {w}×{h}"));
+                }
+                if let Some(b) = bytes {
+                    info.push_str(&format!(" · {}", human_size(b.len())));
+                }
+                if img.error().is_some() {
+                    col().grow(1.0).w_full().center().child(text("Can't read this image").font(style::BODY).color(style::faint()))
+                } else {
+                    el().grow(1.0).w_full().min_h(0.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fit)
+                }
+            }
+            None => col().grow(1.0).w_full().center().child(text("None").font(style::BODY).color(style::faint())),
+        };
+        col()
+            .key(format!("image-side:{label}"))
+            .grow(1.0)
+            .w(0.0)
+            .min_w(0.0)
+            .self_stretch()
+            .gap(8.0)
+            .child(text(info).font(style::SMALL).color(style::dim()))
+            .child(col().w_full().grow(1.0).min_h(120.0).padding(8.0).radius(4.0).fill(style::panel()).border(1.0, style::line()).child(body))
+    };
+    Some(
+        row()
+            .key("image-diff")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .padding(16.0)
+            .gap(16.0)
+            .child(side("Before", old, &v.old))
+            .child(side("After", new, &v.new)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_starts_pick_each_run_and_prefer_its_added_line() {
+        let old = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n";
+        let new = "a\nB\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+        let d = FileDiff::from_texts("x", old, new);
+        let starts = change_starts(&d);
+        assert_eq!(starts, [LineRef::new(DiffSide::New, 2), LineRef::new(DiffSide::New, 11)]);
+        let only_removed = FileDiff::from_texts("x", "a\nb\nc\n", "a\nc\n");
+        assert_eq!(change_starts(&only_removed), [LineRef::new(DiffSide::Old, 2)]);
+    }
+
+    #[test]
+    fn sizes_read_as_people_say_them() {
+        assert_eq!(human_size(812), "812 B");
+        assert_eq!(human_size(14_540), "14.2 KB");
+        assert_eq!(human_size(3_250_000), "3.1 MB");
+        assert!(is_image("assets/Logo.PNG") && !is_image("logo.svg") && !is_image("Makefile"));
+    }
+}

@@ -241,7 +241,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
 
 /// The selected file's diff under a bar with the unified/split switch. The diff draws its own
 /// header with the path and line counts.
-pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
+pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if let Some(e) = &s.diff_error {
         return col().key("detail-diff").grow(1.0).self_stretch().center().padding(24.0)
             .child(text(e.clone()).font(style::BODY).color(t.text_secondary));
@@ -266,7 +266,9 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
     // discarded on their own.
     let picked = if s.page == crate::Page::Changes { s.selected_changes() } else { 0 };
     let side = s.selected_change.as_ref().map(|(side, _)| *side);
-    if picked > 0 {
+    if picked > 0 && s.widths.ignore_ws {
+        bar = bar.child(text("Turn off Ignore whitespace to stage lines").font(style::SMALL).color(style::faint()).truncate().min_w(0.0).shrink());
+    } else if picked > 0 {
         let lines = if picked == 1 { "1 line".to_string() } else { format!("{picked} lines") };
         bar = bar.child(text(lines).font(style::MONO_SMALL).color(style::dim()));
         let action = |label: &str, icon: &'static rune::Icon, act: LineAction, key: &str, variant: ButtonVariant| {
@@ -289,14 +291,33 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
             None => {}
         }
     } else if s.page == crate::Page::Changes {
-        bar = bar.child(text("Select lines on the numbers to stage just those").font(style::SMALL).color(style::faint()));
+        bar = bar.child(text("Click line numbers to stage lines").font(style::SMALL).color(style::faint()).truncate().min_w(0.0).shrink());
     }
-    let bar = bar.child(el().grow(1.0)).child(modes.build(k));
-    let view = DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
-        .code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
-        .header_height(style::STRIP_H)
-        .file_header(file_header)
-        .build(s, k);
+    if s.diff.selection().is_some() {
+        bar = bar.child(
+            Button::new("Copy")
+                .icon(&icons::COPY)
+                .variant(ButtonVariant::Ghost)
+                .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_selected_lines(tx))
+                .build(k)
+                .key("copy-lines"),
+        );
+    }
+    let bar = bar
+        .child(el().grow(1.0))
+        .child(crate::diff_tools::controls(s, k, layer))
+        .child(modes.build(k));
+    let view = match crate::diff_tools::image_card(s) {
+        Some(card) => card,
+        None => DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
+            .code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
+            .header_height(style::STRIP_H)
+            .file_header(file_header)
+            .look(crate::diff_tools::look(k))
+            .fold_row(crate::diff_tools::FOLD)
+            .labels(crate::diff_tools::labels(s))
+            .build(s, k),
+    };
     col()
         .key("detail-diff")
         .grow(1.0)
@@ -312,6 +333,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
 fn file_header(s: &State, i: usize, collapsed: bool) -> El {
     let Some(f) = s.diff.files().get(i) else { return el() };
     let path = f.new_path.as_deref().or(f.old_path.as_deref()).unwrap_or_default();
+    let actions = crate::diff_tools::header_actions(s, path);
     let path = match (&f.old_path, &f.new_path) {
         (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
         _ => path.to_owned(),
@@ -338,8 +360,9 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
         .child(rune::icon(chevron, 12.0).color(style::faint()).w(style::ICON))
         .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
         .child(el().grow(1.0))
-        .child(text(format!("+{adds}")).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)))
-        .child(text(format!("−{dels}")).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)))
+        .child(actions)
+        .child(text(if f.binary { String::new() } else { format!("+{adds}") }).font(style::MONO_SMALL).color(oklch(0.72, 0.16, 150.0)))
+        .child(text(if f.binary { String::new() } else { format!("−{dels}") }).font(style::MONO_SMALL).color(oklch(0.66, 0.19, 25.0)))
         .on_press(move |s: &mut State| s.diff.set_collapsed(i, !collapsed))
 }
 
@@ -352,7 +375,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
     };
     let k = style::kit(cx.system_dark());
     let right = match s.selected_file {
-        Some(_) => diff(s, &k, t),
+        Some(_) => diff(s, &k, t, layer),
         None => info(s, d, t),
     };
     pane.child(style::island(files(s, d, t, &k, layer))).child(crate::layout::grip(crate::layout::Pane::Files)).child(style::island(right.self_stretch()))

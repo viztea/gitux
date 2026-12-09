@@ -445,7 +445,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
     let right = if let Some(m) = &s.in_progress.merge {
         crate::merge_view::view(s, m, &k, t)
     } else if s.selected_change.is_some() {
-        detail::diff(s, &k, t)
+        detail::diff(s, &k, t, layer)
     } else {
         let msg = if s.status.is_clean() && s.in_progress.files.is_empty() { "Nothing to commit, working tree clean" } else { "Select a file to see its changes" };
         col().key("changes-empty").grow(1.0).self_stretch().center().child(text(msg).font(style::BODY).color(style::faint()))
