@@ -374,9 +374,9 @@ mod tests {
         assert_eq!(s.read("a.txt"), "one\nTwo from main\nthree\n");
         repo.continue_operation(None).unwrap();
         assert_eq!(repo.operation(), None);
-        let log = repo.log(1).unwrap();
-        assert_eq!(log[0].parents.len(), 2, "a merge commit");
-        assert!(log[0].summary.starts_with("Merge branch 'feature'"));
+        let parents = run_git(&s.0, &["rev-list", "--parents", "-1", "HEAD"], None).unwrap();
+        assert_eq!(String::from_utf8_lossy(&parents).split_whitespace().count(), 3, "a merge commit");
+        assert!(repo.head_message().unwrap().starts_with("Merge branch 'feature'"));
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
         repo.resolve_with("a.txt", b"one\nboth\nthree\n").unwrap();
         assert!(conflicted(&repo).is_empty());
         repo.continue_operation(Some("Merge it my way")).unwrap();
-        assert_eq!(repo.log(1).unwrap()[0].summary, "Merge it my way");
+        assert_eq!(repo.head_message().as_deref(), Some("Merge it my way"));
     }
 
     #[test]
@@ -428,7 +428,7 @@ mod tests {
         let repo2 = s2.repo();
         repo2.skip_operation().unwrap();
         assert_eq!(repo2.operation(), None);
-        assert_eq!(repo2.log(1).unwrap()[0].summary, "main edit");
+        assert_eq!(repo2.head_message().as_deref(), Some("main edit"));
     }
 
     #[test]
