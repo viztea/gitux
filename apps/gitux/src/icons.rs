@@ -44,3 +44,4 @@ glyph!(MINIMIZE, "minimize", r#"<path d="M4 8.5h8"/>"#);
 glyph!(MAXIMIZE, "maximize", r#"<path d="M4.5 4.5h7v7h-7z"/>"#);
 glyph!(RESTORE, "restore", r#"<path d="M4.5 6.5h5v5h-5z"/><path d="M6.5 6.5v-2h5v5h-2"/>"#);
 glyph!(CLOSE, "close", r#"<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>"#);
+glyph!(RESET, "reset", r#"<path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2"/><path d="M4.5 2v3h3"/><circle cx="8" cy="8" r="1"/>"#);
