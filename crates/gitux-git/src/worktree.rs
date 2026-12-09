@@ -117,6 +117,30 @@ fn parse_status(out: &[u8]) -> Status {
     st
 }
 
+/// The git commands that may talk to a remote over SSH.
+const NETWORK: [&str; 7] = ["fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule"];
+
+/// The SSH command for a network command in `root`: the one git would use anyway (from
+/// `core.sshCommand`, which per-repository and `includeIf` config use to pick an identity, else
+/// plain `ssh`) with `BatchMode` on, so a prompt fails fast instead of waiting on a terminal
+/// nobody sees. `None` leaves git alone, when `GIT_SSH_COMMAND` or `GIT_SSH` is already set.
+pub(crate) fn batch_ssh(root: &Path) -> Option<String> {
+    if std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some() {
+        return None;
+    }
+    let configured = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "--get", "core.sshCommand"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|c| !c.is_empty());
+    Some(format!("{} -o BatchMode=yes", configured.as_deref().unwrap_or("ssh")))
+}
+
 /// Runs `git` in `root` with `args`, feeding it `stdin`; returns its stdout, or its stderr as
 /// [`Error::Git`] when it fails. Never prompts: credentials come from helpers or an SSH agent.
 pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
@@ -126,10 +150,14 @@ pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Resul
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()))
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if args.first().is_some_and(|a| NETWORK.contains(a))
+        && let Some(ssh) = batch_ssh(root)
+    {
+        cmd.env("GIT_SSH_COMMAND", ssh);
+    }
     let mut child = cmd.spawn().map_err(|e| Error::Git(format!("running git: {e}")))?;
     if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
         pipe.write_all(input).map_err(|e| Error::Git(format!("writing to git: {e}")))?;
@@ -395,6 +423,22 @@ fn read_file(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+
+    #[test]
+    fn network_commands_keep_the_configured_ssh_identity() {
+        let dir = std::env::temp_dir().join(format!("gitux-ssh-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
+        git(&["init", "-q"]);
+        if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
+            assert_eq!(batch_ssh(&dir).as_deref(), Some("ssh -o BatchMode=yes"));
+            git(&["config", "core.sshCommand", "ssh -i ~/.ssh/work -o IdentitiesOnly=yes"]);
+            assert_eq!(batch_ssh(&dir).as_deref(), Some("ssh -i ~/.ssh/work -o IdentitiesOnly=yes -o BatchMode=yes"));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]
