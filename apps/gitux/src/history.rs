@@ -74,7 +74,7 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, r
     let g = g.clone();
     canvas_with(move |[_, h], _| {
         let x = |col: usize| col as f32 * LANE_W + LANE_W / 2.0;
-        let mid = h / 2.0;
+        let mid = (h / 2.0).round();
         // An edge between two rows' centres is one cubic S-curve with its control points on the
         // row boundary; each row draws its half of it, split at the curve's midpoint.
         let mut s = Shape::new();
@@ -106,14 +106,16 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, r
         let disc = |s: Shape, r: f32, c: rune::Color| s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c);
         // Merges are smaller, so the commits that did the work stand out.
         let r = if merge { MERGE_R } else { DOT_R };
+        // Whole-point radii on a whole-point centre, so every ring lands on the pixel grid
+        // the 2pt line does and stays centred on it at any scale.
         if head {
             // HEAD's commit wears a halo.
             s = disc(s, r + 3.0, c.alpha(0.35));
-            s = disc(s, r + 1.5, style::bg());
+            s = disc(s, r + 2.0, style::bg());
         }
         match sync {
             // Not pushed yet: hollow, so a run of them reads at a glance.
-            Sync::Unpushed => disc(disc(s, r + 0.5, c), r - 1.25, style::bg()),
+            Sync::Unpushed => disc(disc(s, r + 1.0, c), r - 1.0, style::bg()),
             // On the upstream but not here yet: faded.
             Sync::Incoming => disc(disc(s, r, style::bg()), r, c.alpha(0.45)),
             Sync::Pushed => disc(s, r, c),

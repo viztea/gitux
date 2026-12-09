@@ -164,8 +164,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .key("toolbar")
         .w_full()
         .h(style::BAR_H)
-        // The first button's icon sits on the sidebar's icon column.
-        .pl(crate::sidebar::INSET - 8.0)
+        // The first button's box starts on the tab's and the sidebar island's left edge.
+        .pl(0.0)
         .pr(style::GUTTER)
         .gap(2.0)
         .items_center()
