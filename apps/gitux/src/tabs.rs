@@ -215,6 +215,24 @@ impl State {
     }
 }
 
+/// Tab commands for the palette and their shortcuts.
+pub const COMMANDS: &[crate::palette::Command] = &[
+    crate::palette::Command { id: "tab.new", title: "Open repository in a new tab…", keys: Some("mod+t"), run: |s, _| s.tab_menu = true },
+    crate::palette::Command { id: "tab.close", title: "Close tab", keys: Some("mod+w"), run: |s, _| s.close_tab(s.active_tab) },
+    crate::palette::Command { id: "tab.next", title: "Next tab", keys: Some("ctrl+tab"), run: |s, _| s.cycle_tab(1) },
+    crate::palette::Command { id: "tab.previous", title: "Previous tab", keys: Some("ctrl+shift+tab"), run: |s, _| s.cycle_tab(-1) },
+];
+
+impl State {
+    /// Switches `delta` tabs along, wrapping around.
+    pub(crate) fn cycle_tab(&mut self, delta: isize) {
+        let n = self.tabs.len() as isize;
+        if n > 1 {
+            self.switch_tab((self.active_tab as isize + delta).rem_euclid(n) as usize);
+        }
+    }
+}
+
 /// A small dot in a colour picked from the repository's name, so tabs are told apart at a glance.
 fn dot(name: &str) -> El {
     let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;

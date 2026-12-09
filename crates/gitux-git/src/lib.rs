@@ -9,9 +9,11 @@ pub mod graph;
 pub mod partial;
 mod watch_filter;
 mod worktree;
+mod commit_ops;
 
 pub use watch_filter::ChangeFilter;
 pub use worktree::{RemoteOp, Side, Stash, Status};
+pub use commit_ops::ResetMode;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

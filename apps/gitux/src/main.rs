@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod changes;
+mod commit_menu;
 mod confirm;
 mod detail;
 mod history;
@@ -158,6 +159,10 @@ struct State {
     confirm: Option<confirm::Confirm>,
     /// The command palette, quick open or shortcut sheet, when one is open.
     palette: palette::Palette,
+    /// The commit whose context menu is open in the history, and where it was opened.
+    commit_menu: Option<commit_menu::Open>,
+    /// The bar over the history for branching, tagging or resetting at a commit.
+    commit_form: Option<commit_menu::Form>,
 }
 
 impl State {
@@ -491,7 +496,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(GAP);
     match s.page {
         Page::History => {
-            main = main.child(island(history::view(s, &t).grow(1.0)));
+            if let Some(bar) = commit_menu::bar(s, &k, &t) {
+                main = main.child(island(bar));
+            }
+            main = main.child(island(history::view(s, &k, &t, &mut overlays).grow(1.0)));
             if s.detail.is_some() {
                 main = main.child(detail::view(s, cx, &t));
             }
@@ -607,6 +615,18 @@ fn main() {
             }),
             ("repos", |s| {
                 s.repo_menu = true;
+            }),
+            ("commit-menu", |s| {
+                if let Some(i) = commit_menu::scene_commit(s) {
+                    s.select(i);
+                    s.commit_menu = Some((s.commits[i].id.clone(), PointerPress { x: 420.0, y: 150.0 }));
+                }
+            }),
+            ("commit-reset", |s| {
+                if let Some(i) = commit_menu::scene_commit(s) {
+                    let id = s.commits[i].id.clone();
+                    s.open_form(&id, commit_menu::FormKind::Reset);
+                }
             }),
             ("changes", |s| {
                 s.set_page(Page::Changes);

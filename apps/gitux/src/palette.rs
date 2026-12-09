@@ -61,7 +61,7 @@ pub const BUILTIN: &[Command] = &[
 ];
 
 /// Every command table, in palette order. Append a feature's table here.
-pub const TABLES: &[&[Command]] = &[BUILTIN];
+pub const TABLES: &[&[Command]] = &[BUILTIN, crate::tabs::COMMANDS];
 
 /// Commands read from the repository, after the tables. Append a feature's source here.
 pub const SOURCES: &[fn(&State) -> Vec<Dynamic>] = &[checkouts];
@@ -341,8 +341,13 @@ impl State {
             self.branch_menu = None;
             self.stash_menu = None;
             self.change_menu = None;
-        } else if self.repo_menu {
+        } else if self.commit_menu.is_some() {
+            self.commit_menu = None;
+        } else if self.repo_menu || self.tab_menu {
             self.repo_menu = false;
+            self.tab_menu = false;
+        } else if self.commit_form.is_some() {
+            self.commit_form = None;
         } else if self.new_branch.is_some() || self.stash_message.is_some() {
             self.new_branch = None;
             self.stash_message = None;

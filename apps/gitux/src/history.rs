@@ -269,7 +269,7 @@ fn row_key(id: &str) -> String {
     format!("commit:{id}")
 }
 
-pub fn view(s: &State, t: &tok::Theme) -> El {
+pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if let Some(err) = &s.error {
         return col().key("history").grow(1.0).w_full().center().padding(24.0)
             .child(text(err.clone()).font(style::BODY).color(t.text_secondary));
@@ -345,7 +345,7 @@ pub fn view(s: &State, t: &tok::Theme) -> El {
         } else {
             r
         };
-        list = list.child(r);
+        list = list.child(crate::commit_menu::wrap(s, c, r, k, layer));
     }
 
     let rows = col()

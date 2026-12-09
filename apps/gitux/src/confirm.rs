@@ -16,16 +16,19 @@ pub enum Confirm {
     DropStash(Stash),
     /// Discard the lines selected in the diff; how many changed lines that is.
     DiscardLines(usize),
+    /// A commit-menu action in the history.
+    Commit(crate::commit_menu::Pending),
 }
 
 impl Confirm {
-    fn title(&self) -> String {
+    fn title(&self, s: &State) -> String {
         match self {
             Confirm::Discard(files) if files.len() == 1 => format!("Discard changes to {}?", files[0].path),
             Confirm::Discard(files) => format!("Discard changes to {} files?", files.len()),
             Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
             Confirm::DiscardLines(1) => "Discard 1 changed line?".into(),
             Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
+            Confirm::Commit(p) => p.title(s),
         }
     }
 
@@ -37,6 +40,7 @@ impl Confirm {
             }
             Confirm::DropStash(stash) => format!("“{}” is deleted. This cannot be undone.", stash.message),
             Confirm::DiscardLines(_) => "The working file goes back to its staged text on these lines. This cannot be undone.".into(),
+            Confirm::Commit(p) => p.description(),
         }
     }
 
@@ -45,6 +49,7 @@ impl Confirm {
             Confirm::Discard(_) => "Discard",
             Confirm::DropStash(_) => "Drop Stash",
             Confirm::DiscardLines(_) => "Discard Lines",
+            Confirm::Commit(p) => p.button(),
         }
     }
 }
@@ -64,6 +69,7 @@ impl State {
             Confirm::DropStash(stash) => {
                 self.run(|r| r.stash_drop(stash.index));
             }
+            Confirm::Commit(p) => self.commit_confirmed(p),
         }
     }
 }
@@ -89,7 +95,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .build(k)
                 .key("confirm-ok"),
         );
-    Dialog::new("confirm", action.title())
+    Dialog::new("confirm", action.title(s))
         .description(action.description())
         .width(420.0)
         .fit()
