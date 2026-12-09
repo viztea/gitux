@@ -1,5 +1,5 @@
-//! Pane widths the user drags: the sidebar, the Local Changes file lists and a commit's file
-//! list. Each sits beside a grip in the gap after it; the widths are the window's, shared by
+//! Pane sizes the user drags: the widths of the sidebar, the Local Changes file lists and a
+//! commit's file list, and the height of a commit's details under the history. Each sits beside a grip in the gap after it; the widths are the window's, shared by
 //! every tab, and saved in the config directory between sessions.
 
 use std::path::{Path, PathBuf};
@@ -15,16 +15,24 @@ pub(crate) enum Pane {
     Sidebar,
     Changes,
     Files,
+    /// The commit details' height under the history.
+    Detail,
 }
 
 impl Pane {
-    const ALL: [Pane; 3] = [Pane::Sidebar, Pane::Changes, Pane::Files];
+    const ALL: [Pane; 4] = [Pane::Sidebar, Pane::Changes, Pane::Files, Pane::Detail];
+
+    /// Whether the grip drags up and down: it sits above the pane, so up makes it taller.
+    fn vertical(self) -> bool {
+        self == Pane::Detail
+    }
 
     fn name(self) -> &'static str {
         match self {
             Pane::Sidebar => "sidebar",
             Pane::Changes => "changes",
             Pane::Files => "files",
+            Pane::Detail => "detail",
         }
     }
 
@@ -33,6 +41,7 @@ impl Pane {
             Pane::Sidebar => 220.0,
             Pane::Changes => 360.0,
             Pane::Files => 320.0,
+            Pane::Detail => 380.0,
         }
     }
 
@@ -41,6 +50,7 @@ impl Pane {
             Pane::Sidebar => (160.0, 480.0),
             Pane::Changes => (240.0, 900.0),
             Pane::Files => (200.0, 800.0),
+            Pane::Detail => (140.0, 1400.0),
         }
     }
 }
@@ -50,6 +60,7 @@ pub(crate) struct Widths {
     sidebar: f32,
     changes: f32,
     files: f32,
+    detail: f32,
     /// File lists show folders as a tree rather than a flat list.
     pub(crate) tree: bool,
     path: Option<PathBuf>,
@@ -61,6 +72,7 @@ impl Default for Widths {
             sidebar: Pane::Sidebar.default_width(),
             changes: Pane::Changes.default_width(),
             files: Pane::Files.default_width(),
+            detail: Pane::Detail.default_width(),
             tree: false,
             path: None,
         }
@@ -73,6 +85,7 @@ impl Widths {
             Pane::Sidebar => self.sidebar,
             Pane::Changes => self.changes,
             Pane::Files => self.files,
+            Pane::Detail => self.detail,
         }
     }
 
@@ -83,6 +96,7 @@ impl Widths {
             Pane::Sidebar => self.sidebar = w,
             Pane::Changes => self.changes = w,
             Pane::Files => self.files = w,
+            Pane::Detail => self.detail = w,
         }
     }
 
@@ -142,16 +156,18 @@ pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
     style::icon_button(icon, help).on_press(|s: &mut State| s.toggle_tree()).build(k).key(key.to_string())
 }
 
-/// The gap after `pane`, which drags its width; a double-click puts the default back.
+/// The gap beside `pane` (after it, or above the details), which drags its size; a
+/// double-click puts the default back.
 pub(crate) fn grip(pane: Pane) -> El {
-    el().key(format!("grip:{}", pane.name()))
-        .w(style::GAP)
-        .self_stretch()
-        .hit()
-        .cursor(Cursor::ResizeEw)
-        .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
+    let e = el().key(format!("grip:{}", pane.name())).hit();
+    let e = if pane.vertical() {
+        e.h(style::GAP).w_full().cursor(Cursor::ResizeNs)
+    } else {
+        e.w(style::GAP).self_stretch().cursor(Cursor::ResizeEw)
+    };
+    e.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => d.data = s.widths.get(pane),
-            Phase::Move => s.widths.set(pane, d.data + d.dx),
+            Phase::Move => s.widths.set(pane, if pane.vertical() { d.data - d.dy } else { d.data + d.dx }),
             Phase::Up => s.widths.save(),
         })
         .on_double_press(move |s: &mut State| {

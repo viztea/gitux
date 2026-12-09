@@ -537,10 +537,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             if let Some(bar) = commit_menu::bar(s, &k, &t) {
                 main = main.child(island(bar));
             }
-            main = main.child(island(history::view(s, &k, &t, &mut overlays).grow(1.0)));
+            // The history takes what the details, at their dragged height, leave.
+            let mut split = col().key("history-split").w_full().grow(1.0).min_h(0.0)
+                .child(island(history::view(s, &k, &t, &mut overlays).grow(1.0).min_h(80.0)));
             if s.detail.is_some() {
-                main = main.child(detail::view(s, cx, &t, &mut overlays));
+                split = split
+                    .child(layout::grip(layout::Pane::Detail))
+                    .child(detail::view(s, cx, &t, &mut overlays).h(s.widths.get(layout::Pane::Detail)).shrink());
             }
+            main = main.child(split);
         }
         Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
     }
@@ -1386,6 +1391,26 @@ mod tests {
         rt.frame(500.0);
         drag(&mut rt, "grip:changes", -300.0);
         assert_eq!(rt.state.widths.get(layout::Pane::Changes), 240.0, "no narrower than the least");
+
+        rt.update(|s, _| {
+            s.set_page(Page::History);
+            s.select(0);
+        });
+        rt.frame(1000.0);
+        let before = rt.state.widths.get(layout::Pane::Detail);
+        let (x, y0) = rt.find("grip:detail").expect("the details have a grip");
+        rt.pointer_move(x, y0);
+        rt.frame(1016.0);
+        rt.pointer_down(x, y0);
+        rt.frame(1032.0);
+        rt.pointer_move(x, y0 - 50.0);
+        rt.frame(1048.0);
+        rt.pointer_move(x, y0 - 100.0);
+        rt.frame(1064.0);
+        rt.pointer_up(x, y0 - 100.0);
+        rt.frame(1080.0);
+        assert_eq!(rt.state.widths.get(layout::Pane::Detail), before + 100.0, "dragging up makes the details taller");
+        assert_eq!(rt.find("grip:detail").unwrap().1, y0 - 100.0, "the grip follows");
     }
 
     #[test]

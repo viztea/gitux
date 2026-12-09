@@ -344,7 +344,7 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let pane = row().key("detail").w_full().grow(1.3).min_h(0.0);
+    let pane = row().key("detail").w_full().min_h(0.0);
     let d = match &s.detail {
         Some(Ok(d)) => d,
         Some(Err(e)) => return style::island(pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary))),
