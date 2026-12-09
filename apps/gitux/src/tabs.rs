@@ -94,6 +94,7 @@ impl State {
         old.new_branch = None;
         old.stash_message = None;
         old.diff_context_menu = false;
+        old.actions_menu = false;
         old.file_view.menu = None;
         if let Some(t) = park.and_then(|i| self.tabs.get_mut(i)) {
             t.parked = Some(Box::new(old));

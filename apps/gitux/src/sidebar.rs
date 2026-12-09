@@ -181,12 +181,16 @@ fn branch_row(s: &State, b: &gitux_git::Branch, display: &str, depth: usize, k: 
 
 fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = stash.index;
-    let item = line(format!("stash:{i}"), 0, None, Some(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint())))
+    let mut item = line(format!("stash:{i}"), 0, None, Some(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint())))
+        .on_press(move |s: &mut State| s.toggle_stash(i))
         .on_double_press(move |s: &mut State| {
             s.run(|r| r.stash_pop(i));
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.stash_menu = Some((i, at)))
-        .child(name(stash.message.clone(), false));
+        .child(name(stash.message.clone(), s.shown_stash == Some(i)));
+    if s.shown_stash == Some(i) {
+        item = style::selected(item);
+    }
     let point = s.stash_menu.filter(|(n, _)| *n == i).map(|(_, at)| at);
     if point.is_none() {
         return item;
@@ -274,4 +278,23 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(el().h(4.0))
         .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs))
+}
+
+impl State {
+    /// Shows stash `i`'s changes in the commit panel under the history, as a commit's; a
+    /// second click closes them.
+    pub(crate) fn toggle_stash(&mut self, i: usize) {
+        if self.shown_stash == Some(i) {
+            self.close_commit();
+            return;
+        }
+        let Some(repo) = &self.repo else { return };
+        let detail = repo.resolve(&format!("stash@{{{i}}}")).and_then(|id| repo.commit(&id)).map_err(|e| e.to_string());
+        self.set_page(crate::Page::History);
+        self.selected = None;
+        self.selected_file = None;
+        self.clear_diff();
+        self.detail = Some(detail);
+        self.shown_stash = Some(i);
+    }
 }

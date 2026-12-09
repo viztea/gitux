@@ -371,6 +371,7 @@ impl State {
             return;
         }
         self.selected = None;
+        self.shown_stash = None;
         self.detail = None;
         self.selected_file = None;
         self.clear_diff();

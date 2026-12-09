@@ -341,6 +341,8 @@ impl State {
             self.confirm = None;
         } else if self.diff_context_menu {
             self.diff_context_menu = false;
+        } else if self.actions_menu {
+            self.actions_menu = false;
         } else if self.refs_ui.popover.is_some() {
             self.refs_ui.popover = None;
         } else if self.refs_ui.renaming.is_some() {

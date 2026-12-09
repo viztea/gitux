@@ -28,8 +28,13 @@ fn tool(key: &str, icon: &'static rune::Icon, label: &str, help: &str, count: Op
         // Buttons follow labels of fractional width; snapping each one whole keeps its icon on
         // the pixel grid instead of straddling two columns.
         .paint_contained_self()
-        .child(rune::icon(icon, style::ICON).color(ink))
-        .child(text(label.to_string()).font(style::BODY).color(ink));
+        .child(rune::icon(icon, style::ICON).color(ink));
+    // An icon-only tool stays square.
+    if !label.is_empty() {
+        b = b.child(text(label.to_string()).font(style::BODY).color(ink));
+    } else {
+        b = b.px(5.0);
+    }
     if pressed {
         b = b.fill(style::raised());
     }
@@ -154,32 +159,30 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 10.0).color(style::faint()))
         .on_press(|s: &mut State| s.toggle_branch_picker());
     let new_branch = crate::branch_picker::view(s, branch, k, layer);
-    let stash = tool("stash", &icons::STASH, "Stash", "Stash every change", None, s.stash_message.is_some(), false)
-        .on_press(|s: &mut State| {
-            if s.stash_message.take().is_none() {
-                let mut e = TextEdit::default();
-                e.focused = true;
-                s.new_branch = None;
-                s.stash_message = Some(e);
-            }
-        });
-    let bar = row()
+    let mut bar = row()
         .key("toolbar")
         .w_full()
         .h(style::BAR_H)
-        // The first button's box starts on the tab's and the sidebar island's left edge.
+        // The first button's box starts on the sidebar island's left edge.
         .pl(0.0)
-        .pr(style::GUTTER)
+        .pr(2.0)
         .gap(2.0)
-        .items_center()
-        .child(op_button(s, RemoteOp::Fetch, k, layer))
-        .child(op_button(s, RemoteOp::Pull, k, layer))
-        .child(op_button(s, RemoteOp::Push, k, layer))
-        .child(divider())
-        .child(new_branch)
-        .child(stash)
-        .child(el().grow(1.0))
-        .child(progress);
+        .items_center();
+    if s.repo.is_some() {
+        bar = bar
+            .child(op_button(s, RemoteOp::Fetch, k, layer))
+            .child(op_button(s, RemoteOp::Pull, k, layer))
+            .child(op_button(s, RemoteOp::Push, k, layer))
+            .child(divider())
+            .child(new_branch)
+            .child(actions(s, k, layer))
+            .child(el().grow(1.0).min_w(8.0))
+            .child(progress);
+    } else {
+        bar = bar.child(el().grow(1.0));
+    }
+    // The open repositories, at the toolbar's end.
+    let bar = bar.child(crate::tabs::strip(s, k, layer));
     if let Some(edit) = &s.new_branch {
         return col().w_full().gap(style::GAP).child(bar).child(style::island(new_branch_bar(edit, k, t)));
     }
@@ -187,4 +190,75 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         return col().w_full().gap(style::GAP).child(bar).child(style::island(stash_bar(edit, k, t)));
     }
     bar
+}
+
+/// The repository's other actions, under a "…" button: stash, new branch, the folder.
+fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let button = tool("repo-actions", &icons::MORE, "", "More repository actions", None, s.actions_menu, false)
+        .on_press(|s: &mut State| s.actions_menu = !s.actions_menu);
+    let mut pop = rune_kit::Popover::new("repo-actions-popover")
+        .trigger(button)
+        .open(s.actions_menu)
+        .width(240.0)
+        .padding(0.0)
+        .arrow(false)
+        .surface_fill(style::panel())
+        .on_close(|s: &mut State| s.actions_menu = false);
+    if s.actions_menu {
+        let item = |key: &str, icon: &'static rune::Icon, label: &str, enabled: bool| {
+            let r = row()
+                .key(key.to_string())
+                .w_full()
+                .h(style::ROW_H + 2.0)
+                .px(8.0)
+                .gap(style::ICON_GAP)
+                .radius(4.0)
+                .items_center()
+                .child(rune::icon(icon, style::ICON).color(if enabled { style::dim() } else { style::faint() }))
+                .child(text(label.to_string()).font(style::BODY).color(if enabled { style::text() } else { style::faint() }));
+            if enabled { r.hover(style::raised()) } else { r }
+        };
+        let dirty = !s.status.is_clean();
+        let has_stash = !s.stashes.is_empty();
+        let mut list = col().w_full().padding(4.0);
+        list = list
+            .child(item("action:stash", &icons::STASH, "Stash Changes…", dirty).on_press(move |s: &mut State| {
+                if dirty {
+                    s.actions_menu = false;
+                    let mut e = TextEdit::default();
+                    e.focused = true;
+                    s.new_branch = None;
+                    s.commit_form = None;
+                    s.stash_message = Some(e);
+                }
+            }))
+            .child(item("action:stash-pop", &icons::UNSTAGE, "Pop Latest Stash", has_stash).on_press(move |s: &mut State| {
+                if has_stash {
+                    s.actions_menu = false;
+                    s.run(|r| r.stash_pop(0));
+                }
+            }))
+            .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
+            .child(item("action:new-branch", &icons::BRANCH, "New Branch…", true).on_press(|s: &mut State| {
+                s.actions_menu = false;
+                let mut e = TextEdit::default();
+                e.focused = true;
+                s.stash_message = None;
+                s.commit_form = None;
+                s.new_branch = Some(e);
+            }))
+            .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
+            .child(item("action:open-folder", &icons::OPEN, "Open in File Manager", true).on_press(|s: &mut State| {
+                s.actions_menu = false;
+                s.open_in_app(".");
+            }))
+            .child(item("action:copy-path", &icons::COPY, "Copy Repository Path", true).on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
+                s.actions_menu = false;
+                if let Some(r) = &s.repo {
+                    tx.copy(r.root().display().to_string());
+                }
+            }));
+        pop = pop.child(list);
+    }
+    pop.build(k, layer)
 }

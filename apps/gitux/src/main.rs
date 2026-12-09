@@ -132,6 +132,10 @@ struct State {
     diff_nav: Option<usize>,
     /// The context-lines list under the diff bar's ± button is open.
     diff_context_menu: bool,
+    /// The stash whose changes show in the commit panel.
+    shown_stash: Option<usize>,
+    /// The toolbar's repository actions menu is open.
+    actions_menu: bool,
     /// The working copy's changes.
     status: Status,
     /// The change shown on the Local Changes page.
@@ -488,6 +492,7 @@ impl State {
             return;
         }
         self.selected = Some(i);
+        self.shown_stash = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.selected_file = None;
         self.clear_diff();
@@ -596,26 +601,30 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Two rows on the well above the islands: the tab row is the window's title bar (it moves
     // the window and ends in the window buttons); the repository row under it holds the
     // repository switcher, lined up with the sidebar, and the toolbar.
-    let tab_row = row()
-        .key("tab-row")
-        .w_full()
-        .h(tabs::TAB_H)
-        .items_center()
-        .window_drag()
-        .child(tabs::strip(s, &k, &mut overlays))
-        .child(rune::el().grow(1.0).h(tabs::TAB_H))
-        .child(window_controls(cx.is_maximized()));
-    let mut repo_row = row()
+    let repo_row = row()
         .key("repo-row")
         .w_full()
         .px(GAP)
+        .pt(if cfg!(target_os = "linux") { 4.0 } else { 0.0 })
         .gap(GAP)
         .items_start()
-        .min_h(style::BAR_H);
-    if s.repo.is_some() {
-        repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
+        .min_h(style::BAR_H)
+        .child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
+    let mut top = col().w_full();
+    // Off Linux, a drawn title band that moves the window and ends in its buttons.
+    if cfg!(not(target_os = "linux")) {
+        top = top.child(
+            row()
+                .key("tab-row")
+                .w_full()
+                .h(tabs::TAB_H)
+                .items_center()
+                .window_drag()
+                .child(rune::el().grow(1.0).h(tabs::TAB_H))
+                .child(window_controls(cx.is_maximized())),
+        );
     }
-    let top = col().w_full().child(tab_row).child(repo_row);
+    let top = top.child(repo_row);
     let panes = row()
         .key("panes")
         .w_full()
@@ -840,12 +849,12 @@ fn main() {
         families: (style::sans_family(), "ui-monospace"),
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     };
-    // gitux draws its own title bar: the top band moves the window and holds square window
-    // buttons, on every desktop (`own_frame` replaces KDE's or X11's native frame too).
-    rune::App::new(spec)
-        .titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true))
-        .font_smoothing(style::font_smoothing())
-        .run();
+    // On Linux the desktop draws the window's frame and title bar; elsewhere gitux draws its own
+    // band that moves the window and holds square window buttons.
+    let app = rune::App::new(spec);
+    #[cfg(not(target_os = "linux"))]
+    let app = app.titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true));
+    app.font_smoothing(style::font_smoothing()).run();
 }
 
 /// Minimise, maximise or restore, and close, square at the title bar's height.
@@ -901,6 +910,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "linux"))]
     fn the_title_bar_has_window_buttons() {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut rt = Runtime::new(here(), view, (1100.0, 700.0), env);
@@ -1239,7 +1249,9 @@ mod tests {
         let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
         rt.frame(0.0);
 
-        press(&mut rt, "stash");
+        press(&mut rt, "repo-actions");
+        press(&mut rt, "action:stash");
+        assert!(!rt.state.actions_menu, "the menu closes");
         assert!(rt.find("stash-bar").is_some());
         rt.key(KeyEvent::from(Key::Text("halfway".into())));
         for _ in 0..5 {
@@ -1251,6 +1263,15 @@ mod tests {
         assert!(rt.state.stash_message.is_none(), "the bar closes");
         assert_eq!(rt.state.stashes.len(), 1);
         assert!(rt.state.stashes[0].message.ends_with("halfway"));
+
+        // Clicking the stash shows its changes in the commit panel; clicking again closes them.
+        press(&mut rt, "stash:0");
+        assert_eq!(rt.state.shown_stash, Some(0));
+        let Some(Ok(d)) = &rt.state.detail else { panic!("the stash's changes read") };
+        assert!(d.files.iter().any(|f| f.path == "a.txt"), "the stashed edit shows");
+        assert!(rt.find("detail").is_some());
+        press(&mut rt, "stash:0");
+        assert!(rt.state.shown_stash.is_none() && rt.state.detail.is_none());
 
         right_click(&mut rt, "stash:0");
         press(&mut rt, "menu:stash-pop");

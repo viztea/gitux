@@ -344,6 +344,12 @@ impl Repo {
         Ok(children_first(commits))
     }
 
+    /// The full id of the commit `spec` names: a ref, `stash@{1}`, a short hash.
+    pub fn resolve(&self, spec: &str) -> Result<String, Error> {
+        let id = self.repo.rev_parse_single(spec).map_err(read_err)?;
+        Ok(id.detach().to_string())
+    }
+
     fn find_commit(&self, id: &str) -> Result<gix::Commit<'_>, Error> {
         let oid = gix::ObjectId::from_hex(id.as_bytes()).map_err(read_err)?;
         self.repo.find_commit(oid).map_err(read_err)
