@@ -175,6 +175,7 @@ pub fn wrap(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
     let is_head = c.labels.iter().any(|l| l.kind == gitux_git::LabelKind::Branch { head: true });
     let (a, b, d, e) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let (f, g, h, i, j) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
+    let rebase_base = c.id.clone();
     context_menu(format!("commit-menu:{}", c.id), item, point)
         .item(
             MenuItem::new(format!("Check out {sid} (detached)"))
@@ -202,6 +203,15 @@ pub fn wrap(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
             s.commit_menu = None;
             s.run(|r| r.revert(&f));
         }))
+        .item(
+            MenuItem::new(format!("Interactive rebase {head} onto {sid}…"))
+                .key("menu:commit-rebase")
+                .disabled(is_head)
+                .on_select(move |s: &mut State| {
+                    s.commit_menu = None;
+                    s.rebase_from(&rebase_base);
+                }),
+        )
         .item(
             MenuItem::new(format!("Reset {head} to here…"))
                 .key("menu:commit-reset")
@@ -436,6 +446,7 @@ mod tests {
             "menu:commit-tag",
             "menu:commit-cherry-pick",
             "menu:commit-revert",
+            "menu:commit-rebase",
             "menu:commit-reset",
             "menu:commit-copy-sha",
             "menu:commit-copy-message",

@@ -8,6 +8,7 @@
 pub mod graph;
 pub mod partial;
 mod watch_filter;
+pub mod rebase;
 mod worktree;
 mod commit_ops;
 
