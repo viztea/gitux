@@ -115,6 +115,24 @@ impl ChangeFilter {
     }
 }
 
+/// The directories directly in `dir` (under working tree `root`) worth watching: every one git
+/// doesn't ignore, and the git directory. Symlinks aren't followed.
+pub fn watchable_dirs(root: &Path, dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let dirs: Vec<PathBuf> = entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+    let mut input = Vec::new();
+    for d in &dirs {
+        if d.file_name().is_some_and(|n| n != ".git")
+            && let Ok(rel) = d.strip_prefix(root)
+        {
+            input.extend_from_slice(rel.as_os_str().as_encoded_bytes());
+            input.push(0);
+        }
+    }
+    let ignored = if input.is_empty() { Vec::new() } else { check_ignore(root, &input).unwrap_or_default() };
+    dirs.into_iter().filter(|d| d.strip_prefix(root).is_ok_and(|rel| !ignored.iter().any(|i| i == rel))).collect()
+}
+
 /// `git check-ignore --stdin -z`: the paths git ignores, or `None` if git failed.
 fn check_ignore(root: &Path, input: &[u8]) -> Option<Vec<PathBuf>> {
     let out = Command::new("git")

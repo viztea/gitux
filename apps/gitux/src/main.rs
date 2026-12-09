@@ -194,6 +194,23 @@ struct State {
     folded: std::collections::HashSet<String>,
 }
 
+/// Watches `dir` and everything under it. When some folder inside can't be read (a container's
+/// data directory, say), the one recursive watch fails as a whole, so `dir` is watched on its
+/// own and each folder in it git doesn't ignore is tried the same way; one nobody can read is
+/// left out.
+fn watch_tree(w: &mut impl notify::Watcher, root: &std::path::Path, dir: &std::path::Path) {
+    if w.watch(dir, notify::RecursiveMode::Recursive).is_ok() {
+        return;
+    }
+    w.unwatch(dir).ok();
+    if w.watch(dir, notify::RecursiveMode::NonRecursive).is_err() {
+        return;
+    }
+    for child in gitux_git::watchable_dirs(root, dir) {
+        watch_tree(w, root, &child);
+    }
+}
+
 impl State {
     fn load(path: PathBuf) -> Self {
         match Self::try_load(&path) {
@@ -220,7 +237,6 @@ impl State {
     /// Starts watching the repository: file events wake the window, and `poll` rereads it in
     /// the background when they matter.
     fn watch(&mut self, waker: Waker) {
-        use notify::Watcher;
 
         self.loader.set_waker(waker.clone());
         self.waker = Some(waker.clone());
@@ -245,7 +261,10 @@ impl State {
         let (done, setup) = mpsc::channel();
         let wake = self.waker.clone();
         std::thread::spawn(move || {
-            let w = watcher.and_then(|mut w| w.watch(&root, notify::RecursiveMode::Recursive).map(|()| w));
+            let w = watcher.map(|mut w| {
+                watch_tree(&mut w, &root, &root);
+                w
+            });
             if done.send(w.map_err(|e| e.to_string())).is_ok()
                 && let Some(wake) = wake
             {
@@ -1329,6 +1348,47 @@ mod tests {
         assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
         press(&mut rt, "confirm-ok");
         assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
+    }
+
+    #[test]
+    fn an_unreadable_folder_does_not_stop_watching() {
+        use notify::Watcher;
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Scratch::new("unreadable");
+        let locked = repo.0.join("data/db");
+        std::fs::create_dir_all(locked.join("inner")).unwrap();
+        std::fs::write(repo.0.join(".gitignore"), "/data/\n").unwrap();
+        let dirs = ["a", "m", "z", "src/deep"];
+        for d in dirs {
+            std::fs::create_dir_all(repo.0.join(d)).unwrap();
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unlock = || std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (tx, rx) = mpsc::channel();
+        let mut w = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+            if let Ok(ev) = ev {
+                tx.send(ev.paths).ok();
+            }
+        })
+        .unwrap();
+        // A whole-tree watch fails on the locked folder, as it did on a container's data directory.
+        let mut probe = notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap();
+        if probe.watch(&repo.0, notify::RecursiveMode::Recursive).is_ok() {
+            // Running with the right to read anything (as root): nothing to show here.
+            unlock();
+            return;
+        }
+        drop(probe);
+        watch_tree(&mut w, &repo.0, &repo.0);
+        for d in dirs {
+            std::fs::write(repo.0.join(d).join("f.txt"), "x").unwrap();
+        }
+        let seen: Vec<_> = std::iter::from_fn(|| rx.recv_timeout(std::time::Duration::from_millis(500)).ok()).flatten().collect();
+        unlock();
+        for d in dirs {
+            assert!(seen.iter().any(|p| p.ends_with(format!("{d}/f.txt"))), "{d}/f.txt unseen: {seen:?}");
+        }
     }
 
     #[test]

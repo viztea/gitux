@@ -15,7 +15,7 @@ pub mod refs_ops;
 mod worktree;
 mod commit_ops;
 
-pub use watch_filter::ChangeFilter;
+pub use watch_filter::{ChangeFilter, watchable_dirs};
 pub use worktree::{RemoteOp, Side, Stash, Status};
 pub use commit_ops::ResetMode;
 pub use operation::{ConflictVersions, Operation, OperationKind, Take};
