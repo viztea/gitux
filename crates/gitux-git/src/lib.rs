@@ -7,6 +7,7 @@
 
 pub mod graph;
 pub mod partial;
+pub mod rebase;
 mod worktree;
 
 pub use worktree::{RemoteOp, Side, Stash, Status};
