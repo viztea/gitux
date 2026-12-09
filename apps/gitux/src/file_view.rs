@@ -373,11 +373,7 @@ fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
     let Some(i) = s.file_view.selected else { return message("file-diff", "Select a commit to see its changes") };
     let summary = s.file_view.revisions.get(i).map(|r| r.commit.summary.clone()).unwrap_or_default();
     let split = s.file_view.diff.mode() == DiffMode::Split;
-    let modes = SegmentedControl::new(&["Unified", "Split"], Some(split as usize))
-        .width(Some(140.0))
-        .on_pick(|s: &mut State, i, _: &mut Tx| {
-            s.file_view.diff.set_mode(if i == 1 { DiffMode::Split } else { DiffMode::Unified });
-        });
+    let modes = crate::diff_tools::mode_toggle(split, |s, m| s.file_view.diff.set_mode(m));
     let bar = row()
         .w_full()
         .h(style::STRIP_H)
@@ -387,7 +383,7 @@ fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .items_center()
         .fill(style::panel())
         .child(col().grow(1.0).min_w(0.0).child(text(summary).font(style::BODY).color(t.text_secondary).truncate()))
-        .child(modes.build(k));
+        .child(modes);
     let view = DiffView::new(|s: &State| &s.file_view.diff, |s: &mut State| &mut s.file_view.diff)
         .code_font(rune::TextStyle { line_height: LINE_H, ..style::MONO })
         .header_height(style::STRIP_H)

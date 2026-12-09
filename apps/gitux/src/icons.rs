@@ -35,7 +35,7 @@ glyph!(STAGE_ALL, "stage-all", r#"<path d="M3.5 3.5h10v10h-10z"/><path d="M8.5 6
 glyph!(UNSTAGE_ALL, "unstage-all", r#"<path d="M3.5 3.5h10v10h-10z"/><path d="M6 8.5h5"/>"#);
 glyph!(SEARCH, "search", r#"<circle cx="7.5" cy="7.5" r="4.5"/><path d="M13.5 13.5l-2.8-2.8"/>"#);
 glyph!(CHANGES, "changes", r#"<path d="M3.5 1.5h6l4 4v9h-10z"/><path d="M8.5 7v5"/><path d="M6 9.5h5"/>"#);
-glyph!(HISTORY, "history", r#"<circle cx="8.5" cy="8.5" r="5.5"/><path d="M8.5 5.5v3.5l2 1.5"/>"#);
+glyph!(HISTORY, "history", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M8.5 5.5v3h3"/>"#);
 glyph!(TAG, "tag", r#"<path d="M2.5 2.5h5l6 6-5 5-6-6z"/><circle cx="5.5" cy="5.5" r="1"/>"#);
 glyph!(
     REMOTE,
@@ -75,3 +75,6 @@ glyph!(WRAP, "wrap", r#"<path d="M2.5 4.5h11"/><path d="M2.5 8.5h9a2 2 0 0 1 0 4
 glyph!(WHITESPACE, "whitespace", r#"<path d="M2.5 10.5v3h11v-3"/>"#);
 glyph!(COPY, "copy", r#"<path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/>"#);
 glyph!(OPEN, "open", r#"<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5l-6 6"/><path d="M11.5 9.5v4h-9v-9h4"/>"#);
+glyph!(UNFOLD, "unfold", r#"<path d="M2.5 8.5h12"/><path d="M8.5 1.5v4"/><path d="M6.5 3.5l2-2 2 2"/><path d="M8.5 11.5v4"/><path d="M6.5 13.5l2 2 2-2"/>"#);
+glyph!(UNIFIED, "unified", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M4.5 5.5h8"/><path d="M4.5 8.5h8"/><path d="M4.5 11.5h6"/>"#);
+glyph!(SPLIT, "split", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M8.5 2.5v12"/><path d="M4.5 5.5h2"/><path d="M4.5 8.5h2"/><path d="M10.5 5.5h2"/><path d="M10.5 8.5h2"/><path d="M10.5 11.5h2"/>"#);

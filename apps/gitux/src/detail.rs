@@ -5,7 +5,7 @@ use gitux_git::{ChangeKind, CommitDetail, Side, Signature};
 use rune::tok;
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, oklch, row, text};
 use rune_kit::diff::{DiffMode, DiffView, LineKind};
-use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::lines::LineAction;
 use crate::{icons, style};
@@ -247,12 +247,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
             .child(text(e.clone()).font(style::BODY).color(t.text_secondary));
     }
     let split = s.diff.mode() == DiffMode::Split;
-    let modes = SegmentedControl::new(&["Unified", "Split"], Some(split as usize))
-        .width(Some(140.0))
-        .on_pick(|s: &mut State, i, tx: &mut Tx| {
-            tx.motion(tok::motion::SNAPPY);
-            s.diff.set_mode(if i == 1 { DiffMode::Split } else { DiffMode::Unified });
-        });
+    let modes = crate::diff_tools::mode_toggle(split, |s, m| s.diff.set_mode(m));
     let mut bar = row()
         .key("diff-bar")
         .w_full()
@@ -306,7 +301,15 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
     let bar = bar
         .child(el().grow(1.0))
         .child(crate::diff_tools::controls(s, k, layer))
-        .child(modes.build(k));
+        .child(el().w(1.0).h(14.0).mx(2.0).fill(style::line()))
+        .child(modes);
+    // Under the history or a blame the bar ends in the commit panel's ×, kept in the bar so
+    // it never sits on its controls.
+    let bar = if s.page == crate::Page::History || s.file_view.is_open() {
+        bar.child(el().w(1.0).h(14.0).mx(2.0).fill(style::line())).child(crate::diff_tools::close_commit())
+    } else {
+        bar
+    };
     let view = match crate::diff_tools::image_card(s) {
         Some(card) => card,
         None => DiffView::new(|s: &State| &s.diff, |s: &mut State| &mut s.diff)
@@ -376,6 +379,8 @@ pub fn panel(split: El, s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &m
         .build(&style::kit(cx.system_dark()))
         .key("commit-close")
         .pin(None, Some(6.0), Some(6.0), None);
+    // A diff's bar carries its own ×.
+    let close = if s.selected_file.is_some() { el() } else { close };
     split.child(crate::layout::grip(crate::layout::Pane::Detail)).child(
         col()
             .key("commit-panel")

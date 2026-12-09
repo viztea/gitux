@@ -172,8 +172,24 @@ impl State {
     }
 }
 
+/// Unified or split, as two icon toggles side by side; `set` applies the pick.
+pub(crate) fn mode_toggle(split: bool, set: fn(&mut State, rune_kit::diff::DiffMode)) -> El {
+    use rune_kit::diff::DiffMode;
+    row()
+        .key("diff-modes")
+        .gap(2.0)
+        .items_center()
+        .child(toggle("diff-unified", &icons::UNIFIED, "Unified", !split).on_press(move |s: &mut State| set(s, DiffMode::Unified)))
+        .child(toggle("diff-split", &icons::SPLIT, "Side by side", split).on_press(move |s: &mut State| set(s, DiffMode::Split)))
+}
+
+/// The × that closes the commit panel, at the end of its diff bar.
+pub(crate) fn close_commit() -> El {
+    toggle("commit-close", &icons::CLOSE, "Close commit (Esc)", false).on_press(|s: &mut State| s.close_commit())
+}
+
 /// A square toggle in the diff bar, filled while `on`.
-fn toggle(key: &str, icon: &'static rune::Icon, help: &str, on: bool) -> El {
+pub(crate) fn toggle(key: &str, icon: &'static rune::Icon, help: &str, on: bool) -> El {
     let mut b = row()
         .key(key.to_string())
         .size(24.0, 24.0)
@@ -205,7 +221,7 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             None => format!("{changes} changes"),
         };
         r = r
-            .child(text(at).key("diff-nav-count").font(style::MONO_SMALL).color(style::faint()).mr(4.0))
+            .child(text(at).key("diff-nav-count").font(style::SMALL).color(style::faint()).mr(4.0))
             .child(toggle("diff-prev", &icons::PREV_CHANGE, "Previous change (Shift+F7)", false).on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(-1, tx)))
             .child(toggle("diff-next", &icons::NEXT_CHANGE, "Next change (F7)", false).on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(1, tx)))
             .child(divider());
@@ -223,8 +239,8 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .help("Unchanged lines around each change")
         .hover(style::raised())
         .paint_contained_self()
-        .child(text(format!("±{}", s.widths.context)).font(style::MONO_SMALL).color(style::dim()))
-        .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 10.0).color(style::faint()))
+        .child(rune::icon(&icons::UNFOLD, style::ICON).color(style::dim()))
+        .child(text(s.widths.context.to_string()).font(style::MONO_SMALL).color(style::dim()))
         .on_press(|s: &mut State| s.diff_context_menu = !s.diff_context_menu);
     let ctx_button = if s.diff_context_menu { ctx_button.fill(style::raised()) } else { ctx_button };
     let mut pop = Popover::new("diff-context-popover")
