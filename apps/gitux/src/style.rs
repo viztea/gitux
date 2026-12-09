@@ -143,6 +143,8 @@ pub fn kit(dark: bool) -> Kit {
         large: m(26.0, 12.0, 16.0),
         extra_large: m(32.0, 14.0, 16.0),
     });
+    // Menu rows on the same 22pt grid as every other row.
+    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics { height: ROW_H, radius: 2.0 });
     k.metrics.segmented = Some(SegmentedMetrics { height: 22.0, padding_x: 10.0, radius: 2.0, inset: 2.0, gap: 0.0 });
     let m = |size, icon| IconButtonMetrics { size, radius: 2.0, icon };
     k.metrics.icon_button = Some(BySize {
