@@ -435,7 +435,7 @@ pub fn tracking_counts(s: &State, branch: &str) -> Option<El> {
 }
 
 /// The inline field that replaces a branch's row while it is renamed.
-pub fn rename_row(edit: &TextEdit, t: &tok::Theme) -> El {
+pub fn rename_row(edit: &TextEdit, depth: usize, t: &tok::Theme) -> El {
     let input = text_input(edit, style::BODY)
         .key("rename-field")
         .label("New branch name")
@@ -450,14 +450,7 @@ pub fn rename_row(edit: &TextEdit, t: &tok::Theme) -> El {
             }
             false
         });
-    row()
-        .key("rename-row")
-        .w_full()
-        .h(ROW_H)
-        .px(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
-        .child(sidebar::slot(Some(style::glyph(&icons::BRANCH, style::accent()))))
+    sidebar::line("rename-row".into(), depth, None, Some(style::glyph(&icons::BRANCH, style::accent())))
         .child(row().grow(1.0).min_w(0.0).h(ROW_H - 2.0).px(4.0).items_center().fill(style::bg()).border(1.0, style::accent()).child(input))
 }
 
@@ -566,15 +559,8 @@ fn remotes_heading(s: &State, n: usize, k: &Kit) -> El {
 /// The remote's row: a disclosure chevron and its name; a click folds its branches.
 fn remote_row(s: &State, name: &str, url: &str, k: &Kit, layer: &mut Vec<El>) -> El {
     let open = !s.refs_ui.collapsed.contains(name);
-    let chevron = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_RIGHT };
     let (n1, n2) = (name.to_string(), name.to_string());
-    let item = row()
-        .key(format!("remote-group:{name}"))
-        .w_full()
-        .h(ROW_H)
-        .px(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
+    let item = sidebar::line(format!("remote-group:{name}"), 0, Some(open), Some(style::glyph(&icons::REMOTE, style::faint())))
         .help(url.to_string())
         .on_press(move |s: &mut State| {
             if !s.refs_ui.collapsed.remove(&n1) {
@@ -582,9 +568,7 @@ fn remote_row(s: &State, name: &str, url: &str, k: &Kit, layer: &mut Vec<El>) ->
             }
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.refs_ui.remote_menu = Some((n2.clone(), at)))
-        .child(sidebar::slot(Some(rune::icon(chevron, 12.0).color(style::faint()))))
-        .child(style::glyph(&icons::REMOTE, style::faint()))
-        .child(col().grow(1.0).min_w(0.0).child(text(name.to_string()).font(style::BODY).color(style::dim()).truncate()));
+        .child(sidebar::name(name.to_string(), false));
     let point = s.refs_ui.remote_menu.as_ref().filter(|(r, _)| r == name).map(|(_, at)| *at);
     if point.is_none() {
         return item;
@@ -618,21 +602,12 @@ fn remote_row(s: &State, name: &str, url: &str, k: &Kit, layer: &mut Vec<El>) ->
 /// as a local branch.
 fn remote_branch_row(full: &str, short: &str) -> El {
     let (jump, checkout) = (full.to_string(), full.to_string());
-    row()
-        .key(format!("remote:{full}"))
-        .w_full()
-        .h(ROW_H)
-        .pl(style::INDENT)
-        .pr(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
+    sidebar::line(format!("remote:{full}"), 1, None, Some(style::glyph(&icons::BRANCH, style::faint())))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump_to(&jump, tx))
         .on_double_press(move |s: &mut State| {
             s.run(|repo| repo.checkout_remote(&checkout));
         })
-        .hover(style::raised())
-        .child(sidebar::slot(Some(style::glyph(&icons::BRANCH, style::faint()))))
-        .child(col().grow(1.0).min_w(0.0).child(text(short.to_string()).font(style::BODY).color(style::dim()).truncate()))
+        .child(sidebar::name(short.to_string(), false))
 }
 
 /// The Remotes section: the heading with its add button, then each remote and, unless folded,
@@ -671,7 +646,7 @@ type Handler = Box<dyn Fn(&mut State)>;
 /// A tag's row with its context menu.
 pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let n = tag.to_string();
-    let item = sidebar::ref_row_as(format!("tag:{tag}"), tag, tag, Some(&icons::TAG), 0.0, false, t)
+    let item = sidebar::ref_row_as(format!("tag:{tag}"), tag, tag, Some(&icons::TAG), 0, false, t)
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.refs_ui.tag_menu = Some((n.clone(), at)));
     let point = s.refs_ui.tag_menu.as_ref().filter(|(x, _)| x == tag).map(|(_, at)| *at);
     if point.is_none() {

@@ -58,10 +58,43 @@ impl State {
     }
 }
 
-/// A chevron in the icon column: down when open.
-fn chevron(open: bool) -> El {
-    let c = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_RIGHT };
-    slot(Some(rune::icon(c, 12.0).color(style::faint())))
+/// The chevron column every tree row starts with, empty on a leaf.
+const TWISTIE: f32 = 12.0;
+/// How far each level of the tree steps in: past the chevron column.
+const STEP: f32 = TWISTIE + 4.0;
+
+fn twistie(open: Option<bool>) -> El {
+    let cell = el().w(TWISTIE).h(ROW_H).center();
+    match open {
+        Some(open) => {
+            let c = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_RIGHT };
+            cell.child(rune::icon(c, 10.0).color(style::faint()))
+        }
+        None => cell,
+    }
+}
+
+/// A sidebar tree row at `depth` (0 for a section's own rows): the chevron column (a chevron
+/// when `open` says it folds), then `icon` in the icon column. Add the name with [`name`].
+pub(crate) fn line(key: String, depth: usize, open: Option<bool>, icon: Option<El>) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .h(ROW_H)
+        .pl(8.0 + depth as f32 * STEP)
+        .pr(GUTTER)
+        .gap(4.0)
+        .items_center()
+        .hover(style::raised())
+        .child(twistie(open))
+        .child(slot(icon))
+}
+
+/// A tree row's name, filling the row and cut short at its end.
+pub(crate) fn name(label: String, strong: bool) -> El {
+    col().grow(1.0).min_w(0.0).ml(2.0).child(
+        text(label).font(if strong { style::STRONG } else { style::BODY }).color(if strong { style::text() } else { style::dim() }).truncate(),
+    )
 }
 
 /// A section's heading: a click folds it. `trailing` (an add button, say) ends the row.
@@ -79,11 +112,13 @@ pub(crate) fn heading(s: &State, label: &str, n: usize, trailing: Option<El>) ->
         .pr(if trailing.is_some() { style::EDGE } else { GUTTER })
         .gap(ICON_GAP)
         .items_center()
+        .hover_group()
         .on_press(move |s: &mut State| s.toggle_fold(&k2))
-        .child(chevron(open))
         .child(style::label(label))
-        .child(el().grow(1.0))
-        .child(style::count(n));
+        .child(style::count(n))
+        // The chevron shows on hover, or while the section is folded.
+        .child(if open { twistie(Some(true)).group_opacity(0.0, 1.0) } else { twistie(Some(false)) })
+        .child(el().grow(1.0));
     if let Some(t) = trailing {
         r = r.child(t);
     }
@@ -99,50 +134,26 @@ pub(crate) fn slot(content: Option<El>) -> El {
     }
 }
 
-/// A ref's row showing `display` (a folder's branch shows its last part), with `icon` in the
-/// icon column unless it is checked out, and moved in by `indent`.
-pub(crate) fn ref_row_as(
-    key: String,
-    target: &str,
-    display: &str,
-    icon: Option<&'static rune::Icon>,
-    indent: f32,
-    strong: bool,
-    t: &tok::Theme,
-) -> El {
+/// A ref's row showing `display` (a folder's branch shows its last part) at `depth`, with
+/// `icon` in the icon column, or a check when it is checked out; a click jumps to its commit.
+pub(crate) fn ref_row_as(key: String, target: &str, display: &str, icon: Option<&'static rune::Icon>, depth: usize, strong: bool, t: &tok::Theme) -> El {
     let target = target.to_string();
     let mark = if strong {
         Some(rune::icon(&rune_kit::glyphs::CHECK_SMALL, ICON).color(t.text))
     } else {
         icon.map(|i| style::glyph(i, style::faint()))
     };
-    row()
-        .key(key)
-        .w_full()
-        .h(ROW_H)
-        .pl(GUTTER + indent)
-        .pr(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
-        .hover(style::raised())
+    line(key, depth, None, mark)
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump_to(&target, tx))
-        .child(slot(mark))
-        .child(
-            col().grow(1.0).min_w(0.0).child(
-                text(display.to_string())
-                    .font(if strong { style::STRONG } else { style::BODY })
-                    .color(if strong { t.text } else { style::dim() })
-                    .truncate(),
-            ),
-        )
+        .child(name(display.to_string(), strong))
 }
 
-fn branch_row(s: &State, b: &gitux_git::Branch, display: &str, indent: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+fn branch_row(s: &State, b: &gitux_git::Branch, display: &str, depth: usize, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let (name, is_head) = (b.name.as_str(), b.is_head);
     if let Some((_, edit)) = s.refs_ui.renaming.as_ref().filter(|(b, _)| b == name) {
-        return crate::refs_menu::rename_row(edit, t);
+        return crate::refs_menu::rename_row(edit, depth, t);
     }
-    let mut item = ref_row_as(format!("branch:{name}"), name, display, Some(&icons::BRANCH), indent, is_head, t);
+    let mut item = ref_row_as(format!("branch:{name}"), name, display, Some(&icons::BRANCH), depth, is_head, t);
     if let Some(counts) = crate::refs_menu::tracking_counts(s, name) {
         item = item.child(counts);
     }
@@ -164,19 +175,12 @@ fn branch_row(s: &State, b: &gitux_git::Branch, display: &str, indent: f32, k: &
 
 fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
     let i = stash.index;
-    let item = row()
-        .key(format!("stash:{i}"))
-        .w_full()
-        .h(ROW_H)
-        .px(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
+    let item = line(format!("stash:{i}"), 0, None, Some(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint())))
         .on_double_press(move |s: &mut State| {
             s.run(|r| r.stash_pop(i));
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.stash_menu = Some((i, at)))
-        .child(slot(Some(text(format!("{i}")).font(style::MONO_SMALL).color(style::faint()))))
-        .child(col().grow(1.0).min_w(0.0).child(text(stash.message.clone()).font(style::BODY).color(style::dim()).truncate()));
+        .child(name(stash.message.clone(), false));
     let point = s.stash_menu.filter(|(n, _)| *n == i).map(|(_, at)| at);
     if point.is_none() {
         return item;
@@ -230,34 +234,24 @@ fn branches(s: &State, mut out: El, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>
     let mut folders: Vec<&str> = s.branches.iter().filter_map(|b| b.name.split_once('/').map(|(f, _)| f)).collect();
     folders.sort_unstable();
     folders.dedup();
-    let step = ICON + ICON_GAP;
     for folder in folders {
         let key = format!("folder:{folder}");
         let open = !s.folded.contains(&key);
         let inside: Vec<_> = s.branches.iter().filter(|b| b.name.split_once('/').is_some_and(|(f, _)| f == folder)).collect();
         let k2 = key.clone();
         out = out.child(
-            row()
-                .key(key)
-                .w_full()
-                .h(ROW_H)
-                .px(GUTTER)
-                .gap(ICON_GAP)
-                .items_center()
-                .hover(style::raised())
+            line(key, 0, Some(open), Some(style::glyph(&icons::FOLDER, style::faint())))
                 .on_press(move |s: &mut State| s.toggle_fold(&k2))
-                .child(chevron(open))
-                .child(style::glyph(&icons::FOLDER, style::faint()))
-                .child(col().grow(1.0).min_w(0.0).child(text(folder.to_string()).font(style::BODY).color(style::dim()).truncate()))
+                .child(name(folder.to_string(), false))
                 .child(style::count(inside.len())),
         );
         for b in inside.into_iter().filter(|_| open) {
             let leaf = b.name.split_once('/').map_or(b.name.as_str(), |(_, l)| l);
-            out = out.child(branch_row(s, b, leaf, step, k, t, layer));
+            out = out.child(branch_row(s, b, leaf, 1, k, t, layer));
         }
     }
     for b in s.branches.iter().filter(|b| !b.name.contains('/')) {
-        out = out.child(branch_row(s, b, &b.name, 0.0, k, t, layer));
+        out = out.child(branch_row(s, b, &b.name, 0, k, t, layer));
     }
     out
 }
