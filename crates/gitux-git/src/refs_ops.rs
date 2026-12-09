@@ -5,7 +5,7 @@
 //! Everything that writes shells out to `git`. Commands that talk to a remote are a
 //! [`RemoteJob`], which takes the repository's root so it can run on a worker thread.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::worktree::run_git;
@@ -39,6 +39,11 @@ pub struct RefsInfo {
     pub tracking: HashMap<String, Tracking>,
     /// Remotes, sorted by name.
     pub remotes: Vec<Remote>,
+    /// Commits on a local branch that no remote-tracking branch has: not pushed anywhere yet.
+    /// Empty when there are no remotes, where nothing could have been pushed.
+    pub unpushed: HashSet<String>,
+    /// Commits on the current branch's upstream that the branch doesn't have yet.
+    pub incoming: HashSet<String>,
 }
 
 impl RefsInfo {
@@ -126,7 +131,16 @@ impl Repo {
         let tracking = parse_tracking(&String::from_utf8_lossy(&out));
         let out = run_git(self.root(), &["remote", "-v"], None)?;
         let remotes = parse_remotes(&String::from_utf8_lossy(&out));
-        Ok(RefsInfo { tracking, remotes })
+        let ids = |args: &[&str]| -> HashSet<String> {
+            run_git(self.root(), args, None)
+                .map(|out| String::from_utf8_lossy(&out).lines().map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        // Capped, so a repository with nothing pushed yet doesn't list its whole history.
+        let unpushed = if remotes.is_empty() { HashSet::new() } else { ids(&["rev-list", "--max-count=5000", "--branches", "--not", "--remotes"]) };
+        // Fails, leaving it empty, when HEAD has no upstream.
+        let incoming = ids(&["rev-list", "--max-count=5000", "HEAD..@{upstream}"]);
+        Ok(RefsInfo { tracking, remotes, unpushed, incoming })
     }
 
     /// Renames local branch `old` to `new`; git refuses if `new` exists.
@@ -373,10 +387,45 @@ mod tests {
     }
 
     #[test]
+    fn unpushed_and_incoming_commits_are_told_apart() {
+        let s = Scratch::new("unpushed");
+        let repo = s.repo();
+        assert!(repo.refs_info().unwrap().unpushed.contains(&s.rev("HEAD")), "nothing is pushed yet");
+
+        s.git(&["push", "-q", "-u", "origin", "main"]);
+        assert!(repo.refs_info().unwrap().unpushed.is_empty(), "all pushed");
+
+        s.commit("local one");
+        s.commit("local two");
+        s.git(&["branch", "side"]);
+        let info = repo.refs_info().unwrap();
+        assert_eq!(info.unpushed.len(), 2);
+        assert!(info.unpushed.contains(&s.rev("HEAD")) && info.unpushed.contains(&s.rev("HEAD~1")));
+        assert!(info.incoming.is_empty());
+
+        // Someone else's commit lands on origin/main; after a fetch it is incoming.
+        s.git(&["push", "-q", "origin", "HEAD:main"]);
+        s.git(&["reset", "-q", "--hard", "HEAD~2"]);
+        s.commit("theirs");
+        s.git(&["push", "-q", "-f", "origin", "HEAD:main"]);
+        let theirs = s.rev("HEAD");
+        s.git(&["reset", "-q", "--hard", "HEAD~1"]);
+        s.git(&["fetch", "-q"]);
+        let info = repo.refs_info().unwrap();
+        assert_eq!(info.incoming.iter().collect::<Vec<_>>(), [&theirs]);
+        assert_eq!(info.unpushed.len(), 2, "side still holds the two local commits");
+
+        let lone = Scratch::new("no-remote");
+        lone.git(&["remote", "remove", "origin"]);
+        assert!(lone.repo().refs_info().unwrap().unpushed.is_empty(), "no remotes, nothing to mark");
+    }
+
+    #[test]
     fn splits_remote_branches_by_the_longest_known_remote() {
         let info = RefsInfo {
             tracking: HashMap::new(),
             remotes: vec![Remote { name: "a".into(), url: String::new() }, Remote { name: "a/b".into(), url: String::new() }],
+            ..RefsInfo::default()
         };
         assert_eq!(info.split_remote_branch("a/b/main"), ("a/b", "main"));
         assert_eq!(info.split_remote_branch("a/feature/x"), ("a", "feature/x"));

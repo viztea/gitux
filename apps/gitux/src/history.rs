@@ -47,7 +47,30 @@ pub(crate) fn lane_color(i: usize) -> Color {
 }
 
 /// One row's slice of the graph: the halves of the edges through it and the commit's dot.
-fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, row_h: f32) -> El {
+/// Where a commit is relative to the remotes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sync {
+    /// On a remote already, or there are no remotes.
+    Pushed,
+    /// On a local branch but on no remote yet.
+    Unpushed,
+    /// On the current branch's upstream but not on the branch yet.
+    Incoming,
+}
+
+impl Sync {
+    pub(crate) fn of(s: &State, id: &str) -> Sync {
+        if s.refs_info.unpushed.contains(id) {
+            Sync::Unpushed
+        } else if s.refs_info.incoming.contains(id) {
+            Sync::Incoming
+        } else {
+            Sync::Pushed
+        }
+    }
+}
+
+fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, row_h: f32) -> El {
     let g = g.clone();
     canvas_with(move |[_, h], _| {
         let x = |col: usize| col as f32 * LANE_W + LANE_W / 2.0;
@@ -80,16 +103,20 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, row_h: f32) -
             };
         }
         let (cx, c) = (x(g.node), lane_color(g.color));
+        let disc = |s: Shape, r: f32, c: rune::Color| s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c);
+        // Merges are smaller, so the commits that did the work stand out.
+        let r = if merge { MERGE_R } else { DOT_R };
         if head {
-            // HEAD's commit is a ring, as Fork marks the checked-out commit.
-            let r = DOT_R + 1.0;
-            s = s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c);
-            let r = DOT_R - 0.5;
-            s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, style::bg())
-        } else {
-            // Merges are smaller, so the commits that did the work stand out.
-            let r = if merge { MERGE_R } else { DOT_R };
-            s.rounded_rect([cx - r, mid - r, 2.0 * r, 2.0 * r], r, c)
+            // HEAD's commit wears a halo.
+            s = disc(s, r + 3.0, c.alpha(0.35));
+            s = disc(s, r + 1.5, style::bg());
+        }
+        match sync {
+            // Not pushed yet: hollow, so a run of them reads at a glance.
+            Sync::Unpushed => disc(disc(s, r + 0.5, c), r - 1.25, style::bg()),
+            // On the upstream but not here yet: faded.
+            Sync::Incoming => disc(disc(s, r, style::bg()), r, c.alpha(0.45)),
+            Sync::Pushed => disc(s, r, c),
         }
     })
     .w(width.max(1) as f32 * LANE_W)
@@ -189,7 +216,8 @@ pub(crate) fn short_time(seconds: i64, now: &jiff::Zoned) -> String {
 /// Column widths; the description column takes the rest.
 const AUTHOR_W: f32 = 150.0;
 const DATE_W: f32 = 104.0;
-const ID_W: f32 = 64.0;
+// Room for a seven-character id and the push or pull arrow before it.
+const ID_W: f32 = 82.0;
 
 /// One table row: every column in order, each made by `cell`.
 fn table_row(h: f32, mut cell: impl FnMut(Column) -> Option<El>) -> El {
@@ -306,6 +334,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
         let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
         let merge = c.parents.len() > 1;
         let is_head = Some(c.id.as_str()) == head_id;
+        let sync = Sync::of(s, &c.id);
         let lane = s.graph.get(i).map_or(style::accent(), |g| lane_color(g.color));
         let mut desc = row().key(format!("desc:{}", c.id)).w_full().gap(4.0).items_center();
         for chip in chips(&c.labels) {
@@ -321,7 +350,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
         let r = table_row(row_h, |col| match col {
             // The graph only joins up when every row shows.
             Column::Graph => {
-                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, row_h))
+                s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, sync, row_h))
             }
             Column::Description => desc.take(),
             Column::Author => Some(
@@ -332,9 +361,20 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
                     .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
             ),
             Column::Date => Some(text(short_time(c.time, &now)).font(style::BODY).color(dim).truncate()),
-            Column::Commit => Some(
-                text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
-            ),
+            Column::Commit => {
+                let id = text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate();
+                // An arrow before the id says which way the commit has yet to travel.
+                let arrow = match sync {
+                    Sync::Unpushed => Some((&icons::PUSH, "Not pushed yet", style::text())),
+                    Sync::Incoming => Some((&icons::PULL, "On the upstream, not pulled yet", style::dim())),
+                    Sync::Pushed => None,
+                };
+                let mut cell = row().gap(4.0).items_center();
+                if let Some((icon, help, ink)) = arrow {
+                    cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
+                }
+                Some(cell.child(id))
+            }
         })
         .key(row_key(&c.id))
         .on_press(move |s: &mut State| s.select(i));
