@@ -412,7 +412,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(el().h(4.0))
         .child(style::hline())
         .child(filter_field(s))
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs))
+        .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs)))
 }
 
 impl State {

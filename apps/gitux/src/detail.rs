@@ -151,7 +151,7 @@ fn info(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit) -> El {
         .min_w(0.0)
         .self_stretch()
         .min_h(0.0)
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(c))
+        .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(c)))
 }
 
 /// `+adds −dels` in the diff's colours; either side is left out at zero.
@@ -245,7 +245,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
         .min_h(0.0)
         .child(header)
         .child(style::hline())
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
+        .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list)))
 }
 
 /// The selected file's diff under a bar with the unified/split switch. The diff draws its own

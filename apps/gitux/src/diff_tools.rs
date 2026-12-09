@@ -445,6 +445,7 @@ fn diff_view(s: &State, k: &Kit, w: Which) -> El {
         .look(look(k))
         .fold_row(FOLD)
         .labels(labels(s, w))
+        .scroll_bar_styled(style::scroll_bar_style())
         .build(s, k)
 }
 

@@ -420,7 +420,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
         list = list.child(crate::commit_menu::menu(s, c, el(), k, layer));
     }
 
-    let rows = col()
+    let rows = style::scrolls(col()
         .key("history-scroll")
         .grow(1.0)
         .min_h(0.0)
@@ -439,7 +439,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
             }
             true
         })
-        .child(list);
+        .child(list));
 
     col()
         .key("history")

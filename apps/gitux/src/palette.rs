@@ -468,7 +468,7 @@ fn list_view(s: &State) -> El {
         .w_full()
         .child(search(s))
         .child(style::hline())
-        .child(col().w_full().max_h(ROW_H * 14.0 + 2.0 * style::GAP).scroll(rune::ScrollSpec { stick_bottom: false }).child(list))
+        .child(style::scrolls(col().w_full().max_h(ROW_H * 14.0 + 2.0 * style::GAP).scroll(rune::ScrollSpec { stick_bottom: false }).child(list)))
 }
 
 /// Every shortcut, from the tables and `OTHER_KEYS`.

@@ -215,7 +215,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .gap(6.0)
         .child(style::label(&summary))
         .child(
-            col()
+            style::scrolls(col()
                 .key("ignore-preview")
                 .w_full()
                 .h(132.0)
@@ -223,7 +223,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .fill(style::bg())
                 .border(1.0, style::line())
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(list),
+                .child(list)),
         );
     let note = (!tracked.is_empty()).then(|| {
         text("Tracked files stay tracked until they're removed from the index.").font(style::SMALL).color(style::faint())

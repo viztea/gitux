@@ -407,7 +407,7 @@ fn revision_list(s: &State, revisions: &[FileRevision], t: &tok::Theme) -> El {
         .min_h(0.0)
         .child(header)
         .child(style::hline())
-        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
+        .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list)))
 }
 
 
@@ -620,7 +620,7 @@ fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>)
                 .min_h(0.0)
                 .child(strip)
                 .child(style::hline())
-                .child(col().key("blame-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
+                .child(style::scrolls(col().key("blame-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows)))
         }
     };
     let mut c = col().key("blame-split").grow(1.0).w_full().min_h(0.0).child(island(pane).grow(1.0).w_full().min_h(80.0));

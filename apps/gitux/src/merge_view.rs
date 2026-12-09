@@ -394,7 +394,7 @@ pub fn view(s: &State, m: &Merge, k: &Kit, t: &tok::Theme) -> El {
             }
         }
     }
-    pane.child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body))
+    pane.child(style::scrolls(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body)))
 }
 
 #[cfg(test)]

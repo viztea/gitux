@@ -132,7 +132,7 @@ fn list(s: &State, filter: &str) -> El {
     let label = if filter.trim().is_empty() { "New branch…".to_string() } else { format!("New branch “{}”…", filter.trim()) };
     col()
         .w_full()
-        .child(col().w_full().max_h(360.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(out))
+        .child(style::scrolls(col().w_full().max_h(360.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(out)))
         .child(style::hline())
         .child(
             col().w_full().padding(4.0).child(

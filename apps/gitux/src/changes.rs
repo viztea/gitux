@@ -338,7 +338,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .min_h(0.0)
         .child(header)
         .child(style::hline())
-        .child(col().key(format!("{key}-scroll")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
+        .child(style::scrolls(col().key(format!("{key}-scroll")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list)))
 }
 
 /// Ctrl+Enter in either commit field commits.
@@ -410,13 +410,13 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         // and scrolls past that.
         .child(
             well(
-                col()
+                style::scrolls(col()
                     .key("scroll")
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(ScrollSpec { stick_bottom: false })
-                    .child(body.animate_edit_layout()),
+                    .child(body.animate_edit_layout())),
             )
             .key("commit-body-well")
             .grow(1.0)

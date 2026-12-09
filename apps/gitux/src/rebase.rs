@@ -330,7 +330,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(text(base.to_string()).font(style::MONO).color(style::faint()))
         .child(col().grow(1.0).min_w(0.0).child(text(rb.base_summary.clone()).font(style::BODY).color(style::dim()).truncate()))
         .child(style::label("Base"));
-    let rows = col()
+    let rows = style::scrolls(col()
         .key("rebase-rows")
         .w_full()
         .grow(1.0)
@@ -353,7 +353,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             true
         })
         .child(list)
-        .child(onto);
+        .child(onto));
     let problem = rb.error.clone().or_else(|| rb.problem());
     let status = match &problem {
         Some(p) => text(p.clone()).font(style::SMALL).color(style::danger()).truncate(),

@@ -151,7 +151,7 @@ pub(crate) fn view(s: &State, id: &str, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
         .child(header)
         .child(style::hline())
-        .child(col().key("tree-scroll").grow(1.0).min_h(0.0).w_full().py(2.0).scroll(ScrollSpec { stick_bottom: false }).child(list));
+        .child(style::scrolls(col().key("tree-scroll").grow(1.0).min_h(0.0).w_full().py(2.0).scroll(ScrollSpec { stick_bottom: false }).child(list)));
     row()
         .key("commit-tree")
         .w_full()
@@ -188,7 +188,7 @@ fn file(s: &State, id: &str) -> El {
             let gutter = digits * 7.5 + 16.0;
             let lines = Rc::new(lines.clone());
             let n = lines.len();
-            col().key("tree-file-scroll").grow(1.0).min_h(0.0).w_full().py(4.0).scroll(ScrollSpec { stick_bottom: false }).child(
+            style::scrolls(col().key("tree-file-scroll").grow(1.0).min_h(0.0).w_full().py(4.0).scroll(ScrollSpec { stick_bottom: false }).child(
                 col().key("tree-lines").w_full().growth(rune::GrowthSpec::default()).virtual_rows(
                     n,
                     18.0,
@@ -202,7 +202,7 @@ fn file(s: &State, id: &str) -> El {
                             .child(text(lines[i].clone()).font(style::MONO).color(style::text()).truncate().min_w(0.0))
                     },
                 ),
-            )
+            ))
         }
     };
     pane.child(header).child(style::hline()).child(body)

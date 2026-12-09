@@ -284,3 +284,20 @@ impl MenuGlyph for rune_kit::MenuItem {
         self.danger(true).lead(rune::icon(icon, ICON).key("icon").color(danger()))
     }
 }
+
+/// The thumb every scrolling area shows: a thin pill over the area's right edge while its
+/// content overflows, brighter and wider under the pointer, draggable, with the track paging.
+pub fn scroll_bar_style() -> rune_kit::ScrollBarStyle {
+    rune_kit::ScrollBarStyle::native(oklch(0.40, 0.0, 0.0), oklch(0.58, 0.0, 0.0))
+        .inside()
+        .always_visible()
+        .width(6.0)
+        .hover_width(8.0)
+}
+
+/// `viewport`, a finished vertical scroll area (children and all), with gitux's scroll bar.
+#[track_caller]
+pub fn scrolls(viewport: El) -> El {
+    use rune_kit::ScrollBar;
+    viewport.scroll_bar_styled(scroll_bar_style())
+}
