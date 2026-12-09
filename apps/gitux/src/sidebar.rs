@@ -30,7 +30,8 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         .key(key)
         .w_full()
         .h(ROW_H)
-        .px(GUTTER)
+        .pl(INSET)
+        .pr(GUTTER)
         .gap(ICON_GAP)
         .items_center()
         .on_press(move |s: &mut State| s.set_page(page))
@@ -58,10 +59,14 @@ impl State {
     }
 }
 
+/// Where every icon and label in the sidebar starts, under the branch switcher's icon; a tree
+/// row's fold chevron hangs to its left.
+pub(crate) const INSET: f32 = 20.0;
+
 /// The chevron column every tree row starts with, empty on a leaf.
 const TWISTIE: f32 = 12.0;
-/// How far each level of the tree steps in: past the chevron column.
-const STEP: f32 = TWISTIE + 4.0;
+/// How far each level of the tree steps in: a child's icon sits under its parent's name.
+const STEP: f32 = style::ICON + 6.0;
 
 fn twistie(open: Option<bool>) -> El {
     let cell = el().w(TWISTIE).h(ROW_H).center();
@@ -81,7 +86,7 @@ pub(crate) fn line(key: String, depth: usize, open: Option<bool>, icon: Option<E
         .key(key)
         .w_full()
         .h(ROW_H)
-        .pl(8.0 + depth as f32 * STEP)
+        .pl(INSET - TWISTIE - 4.0 + depth as f32 * STEP)
         .pr(GUTTER)
         .gap(4.0)
         .items_center()
@@ -108,7 +113,7 @@ pub(crate) fn heading(s: &State, label: &str, n: usize, trailing: Option<El>) ->
         .w_full()
         .h(ROW_H)
         .mt(6.0)
-        .pl(GUTTER)
+        .pl(INSET)
         .pr(if trailing.is_some() { style::EDGE } else { GUTTER })
         .gap(ICON_GAP)
         .items_center()

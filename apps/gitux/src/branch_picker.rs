@@ -162,7 +162,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("branch-switcher")
         .w_full()
         .h(28.0)
-        .pl(GUTTER - 2.0)
+        .pl(crate::sidebar::INSET)
         .pr(8.0)
         .gap(ICON_GAP)
         .radius(style::ISLAND_R)
