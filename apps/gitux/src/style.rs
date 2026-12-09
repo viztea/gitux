@@ -8,36 +8,41 @@ use rune_kit::{BySize, ButtonMetrics, IconButton, SegmentedMetrics, IconButtonMe
 
 /// The main area behind the history and diffs.
 pub fn bg() -> Color {
-    oklch(0.165, 0.004, 260.0)
+    oklch(0.165, 0.0, 0.0)
 }
 /// The sidebar and file lists.
 /// The window behind the islands.
 pub fn well() -> Color {
-    oklch(0.125, 0.004, 260.0)
+    oklch(0.125, 0.0, 0.0)
 }
 
 pub fn panel() -> Color {
-    oklch(0.185, 0.004, 260.0)
+    oklch(0.185, 0.0, 0.0)
 }
 /// Fields and header strips.
 pub fn raised() -> Color {
-    oklch(0.215, 0.005, 260.0)
+    oklch(0.215, 0.0, 0.0)
 }
 /// One-pixel rules between panes and under headers.
 pub fn line() -> Color {
-    oklch(0.27, 0.005, 260.0)
+    oklch(0.27, 0.0, 0.0)
 }
 pub fn text() -> Color {
     oklch(0.93, 0.0, 0.0)
 }
 pub fn dim() -> Color {
-    oklch(0.68, 0.005, 260.0)
+    oklch(0.68, 0.0, 0.0)
 }
 pub fn faint() -> Color {
-    oklch(0.50, 0.005, 260.0)
+    oklch(0.50, 0.0, 0.0)
 }
 pub fn accent() -> Color {
-    oklch(0.66, 0.16, 252.0)
+    oklch(0.86, 0.0, 0.0)
+}
+/// A hue for `seed` from outside the blue band (170°–290°), for avatars, tab dots and such.
+pub fn hue(seed: &str) -> f32 {
+    let h = seed.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 240;
+    (if h >= 170 { h + 120 } else { h }) as f32
 }
 pub fn danger() -> Color {
     oklch(0.66, 0.19, 25.0)
@@ -119,6 +124,11 @@ pub fn kit(dark: bool) -> Kit {
     k.c.text_base = text();
     k.c.text_muted = dim();
     k.c.text_faint = faint();
+    k.c.text_accent = accent();
+    k.c.icon_accent = accent();
+    k.c.border_active = accent();
+    // Kit's info role is blue; diff selections and gaps tint with it.
+    k.c.info = rune_kit::StateColors { bg: raised(), fg: text(), border: line(), icon: accent() };
     // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
     k.c.surface_raised = panel();
     k.c.std_border = oklch(0.40, 0.0, 0.0);
@@ -184,7 +194,7 @@ pub fn hline() -> El {
 
 /// Marks `row` as selected: a tint, and an accent bar down its left edge.
 pub fn selected(row: El) -> El {
-    row.fill(accent().alpha(0.16)).border_sides([0.0, 0.0, 0.0, 2.0], accent())
+    row.fill(accent().alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], accent())
 }
 
 /// A section or field label: sentence case, small, dimmed.

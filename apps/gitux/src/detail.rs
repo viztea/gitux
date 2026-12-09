@@ -19,8 +19,8 @@ pub(crate) fn badge(kind: ChangeKind) -> (&'static str, Color) {
         ChangeKind::Added => ("A", oklch(0.72, 0.16, 150.0)),
         ChangeKind::Modified => ("M", oklch(0.78, 0.15, 75.0)),
         ChangeKind::Deleted => ("D", oklch(0.66, 0.19, 25.0)),
-        ChangeKind::Renamed => ("R", oklch(0.68, 0.15, 256.0)),
-        ChangeKind::Copied => ("C", oklch(0.68, 0.15, 300.0)),
+        ChangeKind::Renamed => ("R", oklch(0.70, 0.14, 300.0)),
+        ChangeKind::Copied => ("C", oklch(0.70, 0.14, 340.0)),
         ChangeKind::Conflicted => ("!", oklch(0.66, 0.22, 15.0)),
     }
 }

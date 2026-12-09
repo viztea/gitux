@@ -235,8 +235,8 @@ impl State {
 
 /// A small dot in a colour picked from the repository's name, so tabs are told apart at a glance.
 fn dot(name: &str) -> El {
-    let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;
-    el().size(6.0, 6.0).radius(3.0).fill(oklch(0.70, 0.14, hue as f32))
+    let hue = crate::style::hue(name);
+    el().size(6.0, 6.0).radius(3.0).fill(oklch(0.70, 0.14, hue))
 }
 
 fn tab(s: &State, i: usize, t: &Tab) -> El {

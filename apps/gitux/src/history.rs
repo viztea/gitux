@@ -42,7 +42,7 @@ const LINE_W: f32 = 2.0;
 
 /// Lane colours, cycled by the graph's palette index.
 pub(crate) fn lane_color(i: usize) -> Color {
-    const HUES: [f32; 8] = [256.0, 150.0, 30.0, 300.0, 75.0, 200.0, 345.0, 110.0];
+    const HUES: [f32; 8] = [150.0, 30.0, 300.0, 75.0, 345.0, 110.0, 325.0, 55.0];
     oklch(0.72, 0.15, HUES[i % HUES.len()])
 }
 
@@ -128,7 +128,7 @@ pub(crate) fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
 /// remotes outlined, tags amber, each led by its kind's icon.
 pub(crate) fn label_chip(c: &Chip, lane: Color) -> El {
     let tag = oklch(0.80, 0.13, 80.0);
-    let ink = oklch(0.16, 0.01, 260.0);
+    let ink = oklch(0.16, 0.0, 0.0);
     let (fill, edge, fg, icon, icon_c) = match c.kind {
         LabelKind::Branch { head: true } => (lane, lane, ink, &icons::BRANCH, ink),
         LabelKind::Branch { head: false } => (lane.alpha(0.16), lane.alpha(0.55), style::text(), &icons::BRANCH, lane),
@@ -160,11 +160,11 @@ pub(crate) fn avatar(name: &str, size: f32) -> El {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect();
-    let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;
+    let hue = crate::style::hue(name);
     el()
         .size(size, size)
         .radius(size / 2.0)
-        .fill(oklch(0.52, 0.11, hue as f32))
+        .fill(oklch(0.52, 0.11, hue))
         .center()
         .child(text(initials).font(rune::TextStyle::new(size / 2.0, 700.0)).color(oklch(0.97, 0.0, 0.0)))
 }
