@@ -21,23 +21,23 @@ pub fn panel() -> Color {
 }
 /// Fields, hovers and pressed buttons, on the frame or in an island.
 pub fn raised() -> Color {
-    oklch(0.235, 0.0, 0.0)
+    oklch(0.26, 0.0, 0.0)
 }
 /// One-pixel rules between panes and under headers.
 pub fn line() -> Color {
-    oklch(0.27, 0.0, 0.0)
+    oklch(0.31, 0.0, 0.0)
 }
 pub fn text() -> Color {
-    oklch(0.93, 0.0, 0.0)
+    oklch(0.96, 0.0, 0.0)
 }
 pub fn dim() -> Color {
-    oklch(0.68, 0.0, 0.0)
+    oklch(0.77, 0.0, 0.0)
 }
 pub fn faint() -> Color {
-    oklch(0.50, 0.0, 0.0)
+    oklch(0.61, 0.0, 0.0)
 }
 pub fn accent() -> Color {
-    oklch(0.86, 0.0, 0.0)
+    oklch(0.90, 0.0, 0.0)
 }
 /// A hue for `seed` from outside the blue band (170°–290°), for avatars, tab dots and such.
 pub fn hue(seed: &str) -> f32 {
@@ -132,7 +132,7 @@ pub fn kit(dark: bool) -> Kit {
     k.c.info = rune_kit::StateColors { bg: raised(), fg: text(), border: line(), icon: accent() };
     // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
     k.c.surface_raised = panel();
-    k.c.std_border = oklch(0.40, 0.0, 0.0);
+    k.c.std_border = oklch(0.44, 0.0, 0.0);
     k.elevation.md = vec![rune::Shadow { y: 2.0, blur: 6.0, color: oklch(0.0, 0.0, 0.0).alpha(0.35), ..rune::Shadow::default() }];
     // Menus float on a hairline ring and a soft shadow.
     let ring = rune::Shadow { spread: 1.0, color: oklch(0.32, 0.0, 0.0), ..rune::Shadow::default() };
