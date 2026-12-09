@@ -1,36 +1,65 @@
-//! The bar across the top of the main area: icon buttons for Fetch, Pull and Push (each opens
-//! its options, see `refs_menu`), then New
-//! Branch and Stash, and what's running. New Branch opens a name field under it, Stash a
+//! The bar across the top of the main area: labelled buttons for Fetch, Pull and Push (each
+//! opens its options, see `refs_menu`; Pull and Push show how many commits they would move),
+//! then Branch and Stash, and what's running. New Branch opens a name field under it, Stash a
 //! message field. It is `BAR_H` tall, as the sidebar's title is, so their rules meet.
 
 use gitux_git::RemoteOp;
 use rune::tok;
 use rune::{El, Key, TextEdit, col, el, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::State;
 use crate::{icons, style};
 
+/// A toolbar button: icon and label, with `count` in a pill after them. Pressed while its
+/// popover or field is open; faded while a remote command runs.
+fn tool(key: &str, icon: &'static rune::Icon, label: &str, help: &str, count: Option<(usize, &str)>, pressed: bool, faded: bool) -> El {
+    let ink = if pressed { style::text() } else { style::dim() };
+    let mut b = row()
+        .key(key.to_string())
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(4.0)
+        .help(help.to_string())
+        .hover(style::raised())
+        .press(style::line())
+        .child(rune::icon(icon, 15.0).color(ink))
+        .child(text(label.to_string()).font(style::BODY).color(ink));
+    if pressed {
+        b = b.fill(style::raised());
+    }
+    if let Some((n, key)) = count {
+        b = b.child(
+            row()
+                .key(key.to_string())
+                .h(16.0)
+                .px(5.0)
+                .radius(8.0)
+                .items_center()
+                .fill(style::accent())
+                .child(text(n.to_string()).font(style::MONO_SMALL).color(style::well())),
+        );
+    }
+    b.opacity(if faded { 0.45 } else { 1.0 })
+}
+
 fn op_button(s: &State, op: RemoteOp, k: &Kit, layer: &mut Vec<El>) -> El {
-    let busy = s.op.is_some();
-    let (icon, help, key) = match op {
-        RemoteOp::Fetch => (&icons::FETCH, "Fetch…", "op:fetch"),
-        RemoteOp::Pull => (&icons::PULL, "Pull…", "op:pull"),
-        RemoteOp::Push => (&icons::PUSH, "Push…", "op:push"),
+    let (icon, label, help, key, badge) = match op {
+        RemoteOp::Fetch => (&icons::FETCH, "Fetch", "Fetch from remotes…", "op:fetch", ""),
+        RemoteOp::Pull => (&icons::PULL, "Pull", "Pull into the current branch…", "op:pull", "badge:pull"),
+        RemoteOp::Push => (&icons::PUSH, "Push", "Push the current branch…", "op:push", "badge:push"),
     };
     let which = crate::refs_menu::popover_for(op);
-    let button = style::icon_button(icon, help)
-        .control_size(ControlSize::Large)
-        .pressed(s.refs_ui.popover == Some(which))
-        .on_press(move |s: &mut State| s.toggle_popover(which))
-        .build(k)
-        .key(key)
-        .opacity(if busy { 0.4 } else { 1.0 });
+    let count = crate::refs_menu::op_count(s, op).map(|n| (n, badge));
+    let button = tool(key, icon, label, help, count, s.refs_ui.popover == Some(which), s.op.is_some())
+        .on_press(move |s: &mut State| s.toggle_popover(which));
     crate::refs_menu::op_trigger(s, op, button, k, layer)
 }
 
 fn divider() -> El {
-    el().w(1.0).h(16.0).mx(4.0).fill(style::line())
+    el().w(1.0).h(16.0).mx(6.0).fill(style::line())
 }
 
 /// A field bar under the toolbar, laid out like the search strip: the action's icon on the
@@ -109,12 +138,15 @@ fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
 
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let progress = match crate::refs_menu::progress(s) {
-        Some(label) => text(label).font(style::SMALL).color(style::dim()),
+        Some(label) => row()
+            .key("op-progress")
+            .gap(6.0)
+            .items_center()
+            .child(el().size(6.0, 6.0).radius(3.0).fill(style::accent()))
+            .child(text(label).font(style::SMALL).color(style::dim())),
         None => el(),
     };
-    let new_branch = style::icon_button(&icons::BRANCH, "New branch from HEAD")
-        .control_size(ControlSize::Large)
-        .pressed(s.new_branch.is_some())
+    let new_branch = tool("new-branch", &icons::BRANCH, "Branch", "New branch from HEAD", None, s.new_branch.is_some(), false)
         .on_press(|s: &mut State| {
             if s.new_branch.take().is_none() {
                 let mut e = TextEdit::default();
@@ -122,12 +154,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
                 s.stash_message = None;
                 s.new_branch = Some(e);
             }
-        })
-        .build(k)
-        .key("new-branch");
-    let stash = style::icon_button(&icons::STASH, "Stash every change")
-        .control_size(ControlSize::Large)
-        .pressed(s.stash_message.is_some())
+        });
+    let stash = tool("stash", &icons::STASH, "Stash", "Stash every change", None, s.stash_message.is_some(), false)
         .on_press(|s: &mut State| {
             if s.stash_message.take().is_none() {
                 let mut e = TextEdit::default();
@@ -135,14 +163,12 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
                 s.new_branch = None;
                 s.stash_message = Some(e);
             }
-        })
-        .build(k)
-        .key("stash");
+        });
     let bar = row()
         .key("toolbar")
         .w_full()
         .h(style::BAR_H)
-        .pl(style::GUTTER - 6.0)
+        .pl(style::GUTTER - 8.0)
         .pr(style::GUTTER)
         .gap(2.0)
         .items_center()

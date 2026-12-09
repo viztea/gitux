@@ -16,7 +16,7 @@ use std::collections::HashSet;
 
 use gitux_git::{RemoteJob, RemoteOp};
 use rune::tok;
-use rune::{El, Key, PointerPress, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{El, Key, PointerPress, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, MenuEntry, MenuItem, Popover, SegmentedControl, context_menu};
 
 use crate::State;
@@ -890,24 +890,11 @@ pub fn popover_for(op: RemoteOp) -> OpPopover {
 }
 
 /// A count beside a toolbar button, as Fork shows commits to pull or push.
-fn badge(n: usize, key: &str) -> El {
-    text(n.to_string()).key(key.to_string()).font(style::MONO_SMALL).color(style::accent()).absolute(19.0, 1.0)
-}
-
 /// A toolbar fetch, pull or push button: a click opens its options popover. Pull and push
 /// carry the current branch's behind and ahead counts.
 pub fn op_trigger(s: &State, op: RemoteOp, button: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let which = popover_for(op);
-    let (ahead, behind) = s.head_tracking();
-    let count = match op {
-        RemoteOp::Pull if behind > 0 => Some(badge(behind, "badge:pull")),
-        RemoteOp::Push if ahead > 0 => Some(badge(ahead, "badge:push")),
-        _ => None,
-    };
-    let mut trigger = el().child(button);
-    if let Some(c) = count {
-        trigger = trigger.child(c);
-    }
+    let trigger = button;
     let open = s.refs_ui.popover == Some(which);
     let mut pop = Popover::new(format!("op-popover:{which:?}"))
         .trigger(trigger)
@@ -925,6 +912,16 @@ pub fn op_trigger(s: &State, op: RemoteOp, button: El, k: &Kit, layer: &mut Vec<
         });
     }
     pop.build(k, layer)
+}
+
+/// The commits `op` would move for the current branch: behind for Pull, ahead for Push.
+pub fn op_count(s: &State, op: RemoteOp) -> Option<usize> {
+    let (ahead, behind) = s.head_tracking();
+    match op {
+        RemoteOp::Pull if behind > 0 => Some(behind),
+        RemoteOp::Push if ahead > 0 => Some(ahead),
+        _ => None,
+    }
 }
 
 /// What the toolbar says while a remote command runs.
