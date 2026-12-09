@@ -56,6 +56,8 @@ pub struct FileView {
     pub blame: Option<Result<Vec<BlameLine>, String>>,
     /// Runs of consecutive lines from one commit, as ranges into the blame's lines.
     pub groups: Vec<Range<usize>>,
+    /// Each blamed commit's age as heat, 0 for the oldest to 1 for the newest.
+    pub heat: std::collections::HashMap<String, f32>,
     /// The commit whose lines the pointer is over.
     pub hover: Option<String>,
     /// The commit clicked in Blame; its details show under the file.
@@ -100,6 +102,7 @@ impl State {
         let blame = repo.blame(path, None).or_else(|e| repo.blame(path, Some("HEAD")).map_err(|_| e));
         let blame = blame.map_err(|e| e.to_string());
         self.file_view.groups = blame.as_ref().map(|l| blame_groups(l)).unwrap_or_default();
+        self.file_view.heat = blame.as_ref().map(|l| heat(l)).unwrap_or_default();
         self.file_view.blame = Some(blame);
     }
 
@@ -411,6 +414,37 @@ fn history_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .child(island(revision_diff(s, k, t)).grow(1.3).w_full().min_h(0.0))
 }
 
+/// Each commit's heat by the rank of its time among the file's commits, so the scale spreads
+/// evenly however the ages bunch up: 0 for the oldest, 1 for the newest.
+fn heat(lines: &[BlameLine]) -> std::collections::HashMap<String, f32> {
+    let mut commits: Vec<(i64, &str)> = lines.iter().filter(|l| !l.uncommitted()).map(|l| (l.time, l.id.as_str())).collect();
+    commits.sort_unstable();
+    commits.dedup_by(|a, b| a.1 == b.1);
+    let last = commits.len().saturating_sub(1).max(1) as f32;
+    commits.iter().enumerate().map(|(i, (_, id))| (id.to_string(), if commits.len() == 1 { 1.0 } else { i as f32 / last })).collect()
+}
+
+/// The heatmap's colour at `h`: a dark, dull orange for old code up to a bright one for new.
+pub(crate) fn heat_color(h: f32) -> rune::Color {
+    let h = h.clamp(0.0, 1.0);
+    rune::oklch(0.40 + 0.42 * h, 0.07 + 0.11 * h, 42.0 + 30.0 * h)
+}
+
+/// Older → newer, as a strip of the heatmap's colours.
+fn heat_legend() -> El {
+    let mut swatches = row().h(8.0).radius(2.0).clip_rounded(2.0);
+    for i in 0..8 {
+        swatches = swatches.child(el().w(10.0).h(8.0).fill(heat_color(i as f32 / 7.0)));
+    }
+    row()
+        .key("blame-legend")
+        .gap(6.0)
+        .items_center()
+        .child(text("Older").font(style::SMALL).color(style::faint()))
+        .child(swatches)
+        .child(text("Newer").font(style::SMALL).color(style::faint()))
+}
+
 /// Run `g` of the blame: the commit beside its lines.
 fn blame_group(s: &State, g: usize) -> El {
     let fv = &s.file_view;
@@ -422,11 +456,13 @@ fn blame_group(s: &State, g: usize) -> El {
     let code_font = rune::TextStyle { line_height: LINE_H, ..style::MONO };
     let now = jiff::Timestamp::now().as_second();
 
+    // Uncommitted lines are the newest of all: the hottest colour.
+    let heat = heat_color(if first.uncommitted() { 1.0 } else { fv.heat.get(&first.id).copied().unwrap_or(0.0) });
     let gutter = if first.uncommitted() {
-        row().child(text("Not committed yet").font(style::SMALL).color(style::faint()).truncate())
+        row().child(text("Not committed yet").font(style::SMALL).color(heat).truncate())
     } else {
         row()
-            .child(text(first.id[..7.min(first.id.len())].to_owned()).font(style::MONO_SMALL).color(style::accent()))
+            .child(text(first.id[..7.min(first.id.len())].to_owned()).font(style::MONO_SMALL).color(heat))
             .child(col().grow(1.0).min_w(0.0).child(text(first.author.clone()).font(style::SMALL).color(style::dim()).truncate()))
             .child(text(relative_time(first.time, now)).font(style::SMALL).color(style::faint()))
     };
@@ -444,7 +480,9 @@ fn blame_group(s: &State, g: usize) -> El {
         .w_full()
         .h(range.len() as f32 * LINE_H)
         .items_start()
-        .child(gutter)
+        .child(el().w(3.0).self_stretch().fill(heat))
+        // The tint runs the group's full height; the commit sits on its first line.
+        .child(col().self_stretch().fill(heat.alpha(0.12)).child(gutter))
         .child(el().w(1.0).self_stretch().fill(style::line()))
         .child(text(numbers.join("\n")).font(code_font).color(style::faint()).nowrap().pl(GUTTER).pr(GUTTER))
         .child(col().grow(1.0).min_w(0.0).child(text(code.join("\n")).font(code_font).color(style::text()).nowrap()).clip_rounded(0.0));
@@ -499,7 +537,7 @@ fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>)
                 .fill(style::panel())
                 .child(style::label(&count))
                 .child(el().grow(1.0))
-                .child(text("Click a commit for its details").font(style::SMALL).color(style::faint()));
+                .child(heat_legend());
             let rows = col()
                 .key("blame-rows")
                 .w_full()
@@ -563,7 +601,8 @@ pub(crate) fn scene(s: &mut State, tab: FileTab) {
         Some(Ok(d)) => d.files.iter().find(|f| f.kind == gitux_git::ChangeKind::Modified).or(d.files.first()).map(|f| f.path.clone()),
         _ => None,
     };
-    let Some(path) = path else { return };
+    // GITUX_SCENE_FILE picks the file, for looking at one with a long history.
+    let Some(path) = std::env::var("GITUX_SCENE_FILE").ok().or(path) else { return };
     s.open_file_view(&path, tab);
     if tab != FileTab::Blame {
         return;
@@ -756,5 +795,26 @@ mod tests {
         assert_eq!(relative_time(now - 100 * 86_400, now), "3 months ago");
         assert_eq!(relative_time(now - 800 * 86_400, now), "2 years ago");
         assert_eq!(relative_time(now + 50, now), "just now", "clock skew reads as now");
+    }
+
+    #[test]
+    fn heat_ranks_commits_from_oldest_to_newest() {
+        let line = |id: &str, time: i64| BlameLine {
+            id: id.into(),
+            author: String::new(),
+            time,
+            summary: String::new(),
+            line_no: 1,
+            text: String::new(),
+        };
+        // Ranked, not scaled: the ancient commit doesn't squash the three recent ones together.
+        let lines = [line("c", 3_000), line("a", 10), line("b", 2_999), line("c", 3_000), line("d", 3_001)];
+        let h = heat(&lines);
+        assert_eq!(h.len(), 4);
+        assert_eq!(h["a"], 0.0);
+        assert!((h["b"] - 1.0 / 3.0).abs() < 1e-6);
+        assert!((h["c"] - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!(h["d"], 1.0);
+        assert_eq!(heat(&[line("x", 5)])["x"], 1.0, "a lone commit is the newest");
     }
 }
