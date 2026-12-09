@@ -19,6 +19,8 @@ mod merge_view;
 mod operation;
 mod refs_menu;
 mod layout;
+mod modal;
+mod ignore;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
@@ -140,6 +142,8 @@ struct State {
     shown_stash: Option<usize>,
     /// The toolbar's repository actions menu is open.
     actions_menu: bool,
+    /// Manage Git Ignore, while it is open.
+    ignore: Option<ignore::IgnoreDialog>,
     /// The working copy's changes.
     status: Status,
     /// The change shown on the Local Changes page.
@@ -650,6 +654,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(main);
     let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
+    ignore::view(s, &k, &mut overlays);
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
@@ -858,6 +863,11 @@ fn main() {
                 }
             }),
             ("abort", |s| s.ask_abort()),
+            ("ignore", |s| {
+                s.set_page(Page::Changes);
+                let path = s.status.unstaged.first().map(|f| f.path.clone()).unwrap_or_else(|| "build/out/app.log".into());
+                s.open_ignore(Some((&path, false)));
+            }),
         ],
         families: (style::sans_family(), "ui-monospace"),
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
@@ -1483,6 +1493,41 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(at_once, first_row(&rt), "the new diff draws in place on its first frame, with no jump");
+    }
+
+    #[test]
+    fn ignoring_a_file_offers_patterns_previews_and_adds_one() {
+        let repo = Scratch::new("ignoreui");
+        std::fs::create_dir_all(repo.0.join("logs")).unwrap();
+        std::fs::write(repo.0.join("logs/run.log"), "x").unwrap();
+        std::fs::write(repo.0.join("logs/old.log"), "x").unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+        right_click(&mut rt, "unstaged:new.txt");
+        press(&mut rt, "menu:ignore");
+        let d = rt.state.ignore.as_ref().expect("the dialog opens");
+        assert_eq!(d.pattern.text, "/new.txt", "the narrowest pattern first");
+
+        // Picking "every .txt file" previews the untracked .txt files.
+        press(&mut rt, "ignore-option:1");
+        let d = rt.state.ignore.as_ref().unwrap();
+        assert_eq!(d.pattern.text, "*.txt");
+        assert!(d.preview.borrow().1.0.iter().any(|p| p == "new.txt"));
+        assert!(d.preview.borrow().1.1.iter().any(|p| p == "a.txt"), "the tracked a.txt is listed apart");
+
+        // Escape closes it; reopened, adding writes .gitignore and the file leaves the list.
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.ignore.is_none());
+        right_click(&mut rt, "unstaged:new.txt");
+        press(&mut rt, "menu:ignore");
+        press(&mut rt, "ignore-add");
+        assert!(rt.state.ignore.is_none());
+        assert_eq!(std::fs::read_to_string(repo.0.join(".gitignore")).unwrap(), "/new.txt\n");
+        assert!(rt.state.status.unstaged.iter().all(|f| f.path != "new.txt"));
     }
 
     #[test]

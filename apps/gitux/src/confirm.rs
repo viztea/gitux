@@ -2,8 +2,8 @@
 //! The action waits in `State::confirm` until the dialog's button runs it.
 
 use gitux_git::{FileChange, Stash};
-use rune::{El, row};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune::El;
+use rune_kit::Kit;
 
 use crate::State;
 
@@ -94,28 +94,12 @@ impl State {
 }
 
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    use crate::modal::{Modal, Tone, button};
     let Some(action) = &s.confirm else { return };
-    let cancel = Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .on_press(|s: &mut State| s.confirm = None)
-        .build(k)
-        .key("confirm-cancel");
-    let ok = Button::new(action.button())
-        .variant(ButtonVariant::Danger)
-        .on_press(|s: &mut State| s.confirmed())
-        .build(k)
-        .key("confirm-ok");
-    let title = action.title(s);
-    Dialog::new("confirm", title.clone())
-        .header(false)
-        .body_padded(false)
-        .width(420.0)
-        .fit()
-        .modal(true)
-        .open(true)
-        .on_close(|s: &mut State| s.confirm = None)
-        .child(crate::style::dialog_head(&crate::icons::WARNING, crate::style::danger(), title, Some(action.description())))
-        .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(ok))
-        .footer_fill(crate::style::panel())
+    Modal::new("confirm", action.title(s), &crate::icons::WARNING, |s| s.confirm = None)
+        .tint(crate::style::danger())
+        .description(action.description())
+        .action(button("confirm-cancel", "Cancel", Tone::Plain).on_press(|s: &mut State| s.confirm = None))
+        .action(button("confirm-ok", action.button(), Tone::Danger).on_press(|s: &mut State| s.confirmed()))
         .build(k, layer);
 }

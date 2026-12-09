@@ -247,6 +247,53 @@ impl Repo {
         run_git(self.root(), args, stdin)
     }
 
+    /// The files `pattern` would ignore, as `.gitignore` reads it from the repository's root:
+    /// untracked files it would hide, and tracked ones it matches (which stay tracked until
+    /// they leave the index). At most `limit` of each.
+    pub fn ignore_preview(&self, pattern: &str, limit: usize) -> Result<(Vec<String>, Vec<String>), Error> {
+        let pattern = pattern.trim();
+        if pattern.is_empty() || pattern.starts_with('#') {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let exclude = format!("--exclude={pattern}");
+        let list = |args: &[&str]| -> Result<Vec<String>, Error> {
+            let out = self.git(args, None)?;
+            Ok(String::from_utf8_lossy(&out).lines().take(limit).map(str::to_string).collect())
+        };
+        let untracked = list(&["ls-files", "--others", "--ignored", "--directory", &exclude])?;
+        let tracked = list(&["ls-files", "--cached", "--ignored", &exclude])?;
+        Ok((untracked, tracked))
+    }
+
+    /// Adds `pattern` as a line of the repository's `.gitignore`, or of `.git/info/exclude`
+    /// (ignored for this clone only) when `local`; a pattern already there isn't repeated.
+    pub fn add_ignore(&self, pattern: &str, local: bool) -> Result<(), Error> {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return Err(Error::Git("The pattern is empty.".into()));
+        }
+        let file = if local {
+            let out = self.git(&["rev-parse", "--git-path", "info/exclude"], None)?;
+            let p = std::path::PathBuf::from(String::from_utf8_lossy(&out).trim());
+            if p.is_absolute() { p } else { self.root().join(p) }
+        } else {
+            self.root().join(".gitignore")
+        };
+        let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+        if text.lines().any(|l| l.trim() == pattern) {
+            return Ok(());
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(pattern);
+        text.push('\n');
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Git(e.to_string()))?;
+        }
+        std::fs::write(&file, text).map_err(|e| Error::Git(e.to_string()))
+    }
+
     /// Creates branch `name` at HEAD, checking it out when `checkout` is set.
     pub fn create_branch(&self, name: &str, checkout: bool) -> Result<(), Error> {
         if checkout {

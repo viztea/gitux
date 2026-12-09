@@ -78,3 +78,4 @@ glyph!(UNFOLD, "unfold", r#"<path d="M2.5 8.5h12"/><path d="M8.5 1.5v4"/><path d
 glyph!(UNIFIED, "unified", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M4.5 5.5h8"/><path d="M4.5 8.5h8"/><path d="M4.5 11.5h6"/>"#);
 glyph!(SPLIT, "split", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M8.5 2.5v12"/><path d="M4.5 5.5h2"/><path d="M4.5 8.5h2"/><path d="M10.5 5.5h2"/><path d="M10.5 8.5h2"/><path d="M10.5 11.5h2"/>"#);
 glyph!(MORE, "more", r#"<circle cx="4.5" cy="8.5" r=".5"/><circle cx="8.5" cy="8.5" r=".5"/><circle cx="12.5" cy="8.5" r=".5"/>"#);
+glyph!(IGNORE, "ignore", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M4.5 12.5l8-8"/>"#);

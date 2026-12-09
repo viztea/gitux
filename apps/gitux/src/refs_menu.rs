@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use gitux_git::{RemoteJob, RemoteOp};
 use rune::tok;
 use rune::{El, Key, PointerPress, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, MenuEntry, MenuItem, Popover, SegmentedControl, context_menu};
+use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuEntry, MenuItem, Popover, SegmentedControl, context_menu};
 
 use crate::State;
 use crate::confirm::Confirm;
@@ -732,7 +732,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
         RefDialog::RenameRemote { .. } => &icons::RENAME,
         RefDialog::NewBranch { .. } => &icons::BRANCH,
     };
-    let mut body = col().key("ref-dialog-body").w_full().px(16.0).pt(4.0).pb(8.0).gap(10.0);
+    let mut body = col().key("ref-dialog-body").w_full().gap(12.0);
     for (i, (label, placeholder, edit)) in d.fields().into_iter().enumerate() {
         let input = text_input(edit, style::BODY)
             .key(format!("ref-dialog-field:{i}"))
@@ -741,7 +741,7 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .color(style::text())
             .on_edit(move |s: &mut State| s.refs_ui.dialog_field(i))
             .on_submit(|s: &mut State, _| s.submit_dialog());
-        body = body.child(field(label, input));
+        body = body.child(crate::modal::field(label, input));
     }
     if let RefDialog::NewBranch { checkout, .. } = d {
         body = body.child(
@@ -756,24 +756,12 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("ref-dialog-checkout"),
         );
     }
-    let actions = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.refs_ui.dialog = None).build(k).key("ref-dialog-cancel"))
-        .child(Button::new(d.button()).variant(ButtonVariant::Submit).on_press(|s: &mut State| s.submit_dialog()).build(k).key("ref-dialog-ok"));
-    Dialog::new("ref-dialog", d.title())
-        .header(false)
-        .body_padded(false)
+    use crate::modal::{Modal, Tone, button};
+    Modal::new("ref-dialog", d.title(), icon, |s| s.refs_ui.dialog = None)
         .width(400.0)
-        .fit()
-        .modal(true)
-        .open(true)
-        .on_close(|s: &mut State| s.refs_ui.dialog = None)
-        .child(style::dialog_head(icon, style::text(), d.title(), None))
         .child(body)
-        .footer(actions)
-        .footer_fill(style::panel())
+        .action(button("ref-dialog-cancel", "Cancel", Tone::Plain).on_press(|s: &mut State| s.refs_ui.dialog = None))
+        .action(button("ref-dialog-ok", d.button(), Tone::Primary).on_press(|s: &mut State| s.submit_dialog()))
         .build(k, layer);
 }
 

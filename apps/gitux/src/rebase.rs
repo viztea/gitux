@@ -6,7 +6,7 @@
 use gitux_git::rebase::{self, RebaseEnd, TodoAction, TodoItem};
 use rune::{El, Key, ScrollSpec, TextEdit, auto_grow, col, el, row, text, text_input};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, Kit, Placement, Select, SelectOption, SortableItem, SortableKeyboardMode,
+    ControlSize, Kit, Placement, Select, SelectOption, SortableItem, SortableKeyboardMode,
     SortableList, SortableState,
 };
 
@@ -363,27 +363,13 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             style::label(&format!("{n} {words} onto {base}. Drag rows or use Alt+Up and Alt+Down to reorder."))
         }
     };
-    let footer = row()
-        .key("rebase-footer")
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(status))
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.rebase = None)
-                .build(k)
-                .key("rebase-cancel"),
-        )
-        .child(
-            Button::new("Start Rebase")
-                .variant(ButtonVariant::Submit)
-                .disabled(problem.is_some() && rb.error.is_none())
-                .on_press(|s: &mut State| s.run_rebase())
-                .build(k)
-                .key("rebase-start"),
-        );
+    use crate::modal::{Modal, Tone, button, disabled};
+    let blocked = problem.is_some() && rb.error.is_none();
+    let start = if blocked {
+        disabled("rebase-start", "Start Rebase", Tone::Primary)
+    } else {
+        button("rebase-start", "Start Rebase", Tone::Primary).on_press(|s: &mut State| s.run_rebase())
+    };
     let body = col()
         .key("rebase-body")
         .w_full()
@@ -392,16 +378,15 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(style::hline())
         .child(rows);
     let body = if rb.editing.is_some() { body.child(style::hline()).child(message_pane(rb)) } else { body };
-    Dialog::new("rebase", "Interactive rebase")
+    Modal::new("rebase", "Interactive Rebase", &crate::icons::REBASE, |s| s.rebase = None)
         .description(format!("Rewrite the commits after {base}, oldest at the bottom."))
         .width(720.0)
-        .height(520.0)
-        .modal(true)
-        .open(true)
-        .on_close(|s: &mut State| s.rebase = None)
+        .height(560.0)
+        .flush()
         .child(body)
-        .footer(footer)
-        .footer_fill(crate::style::panel())
+        .footer_left(col().grow(1.0).min_w(0.0).child(status))
+        .action(button("rebase-cancel", "Cancel", Tone::Plain).on_press(|s: &mut State| s.rebase = None))
+        .action(start)
         .build(k, layer);
     layer.extend(pickers);
 }

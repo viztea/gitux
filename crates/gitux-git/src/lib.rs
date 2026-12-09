@@ -658,6 +658,33 @@ mod tests {
     }
 
     #[test]
+    fn ignore_patterns_preview_and_append_once() {
+        let s = Scratch::new("ignore");
+        std::fs::write(s.0.join("kept.rs"), "x").unwrap();
+        s.git(&["add", "-A"]);
+        s.git(&["commit", "-qm", "one"]);
+        std::fs::create_dir_all(s.0.join("build/out")).unwrap();
+        std::fs::write(s.0.join("build/out/a.o"), "x").unwrap();
+        std::fs::write(s.0.join("notes.log"), "x").unwrap();
+        let repo = Repo::discover(&s.0).unwrap();
+        let (untracked, tracked) = repo.ignore_preview("*.log", 100).unwrap();
+        assert_eq!(untracked, ["notes.log"]);
+        assert!(tracked.is_empty());
+        let (untracked, _) = repo.ignore_preview("/build/", 100).unwrap();
+        assert_eq!(untracked, ["build/"]);
+        let (_, tracked) = repo.ignore_preview("*.rs", 100).unwrap();
+        assert_eq!(tracked, ["kept.rs"], "a tracked match is reported apart");
+
+        repo.add_ignore("*.log", false).unwrap();
+        repo.add_ignore("*.log", false).unwrap();
+        assert_eq!(std::fs::read_to_string(s.0.join(".gitignore")).unwrap(), "*.log\n", "added once");
+        repo.add_ignore("/build/", true).unwrap();
+        assert!(std::fs::read_to_string(s.0.join(".git/info/exclude")).unwrap().ends_with("/build/\n"));
+        let status = repo.status().unwrap();
+        assert!(status.unstaged.iter().all(|f| f.path != "notes.log" && !f.path.starts_with("build")));
+    }
+
+    #[test]
     fn linked_worktrees_list_and_name_themselves_after_the_repository() {
         let s = Scratch::new("wtlist");
         std::fs::write(s.0.as_path().join("f"), "x").unwrap();

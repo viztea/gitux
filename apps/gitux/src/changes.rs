@@ -279,7 +279,8 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
                         .on_press(move |s: &mut State| s.stage_under(side, &dir))
                         .build(k)
                         .key(format!("{key}-folder-action:{path}"));
-                    crate::filetree::folder_row(s, key, &path, &name, depth, files, Some(button))
+                    let row = crate::filetree::folder_row(s, key, &path, &name, depth, files, Some(button));
+                    crate::ignore::with_folder_menu(s, row, &format!("folder-row:{key}:{path}"), &path, side, k, layer)
                 }
                 crate::filetree::Row::File { index, depth } => file_row(s, side, &files[index], Some(depth), k, t, layer),
             });

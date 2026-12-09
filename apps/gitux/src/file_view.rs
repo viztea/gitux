@@ -248,6 +248,12 @@ pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, side: Option
         }
         None => {}
     }
+    if side == Some(gitux_git::Side::Unstaged) {
+        let p = path.to_owned();
+        menu = menu
+            .item(MenuItem::new("Ignore…").key("menu:ignore").glyph(&crate::icons::IGNORE).on_select(move |s: &mut State| s.open_ignore(Some((&p, false)))))
+            .separator();
+    }
     let (c, o) = (path.to_owned(), path.to_owned());
     menu.item(history)
         .item(blame)

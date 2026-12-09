@@ -205,26 +205,6 @@ pub fn glyph(i: &'static rune::Icon, color: Color) -> El {
     rune::icon(i, ICON).color(color)
 }
 
-/// A dialog's own header: `icon` on a tile tinted `tint`, the title, and a line under it.
-pub fn dialog_head(icon: &'static rune::Icon, tint: Color, title: String, description: Option<String>) -> El {
-    let tile = rune::el()
-        .size(32.0, 32.0)
-        .radius(ISLAND_R)
-        .fill(tint.alpha(0.14))
-        .border(1.0, tint.alpha(0.32))
-        .center()
-        .child(rune::icon(icon, 16.0).color(tint));
-    let mut words = rune::col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(4.0)
-        .pt(1.0)
-        .child(rune::text(title).font(TextStyle::new(14.0, 600.0).lh(18.0)).color(text()).w_full().wrap());
-    if let Some(d) = description {
-        words = words.child(rune::text(d).font(TextStyle { line_height: 18.0, ..BODY }).color(dim()).w_full().wrap());
-    }
-    rune::row().key("dialog-head").w_full().px(16.0).pt(16.0).pb(8.0).gap(12.0).items_start().child(tile).child(words)
-}
 
 /// A horizontal hairline.
 pub fn hline() -> El {
