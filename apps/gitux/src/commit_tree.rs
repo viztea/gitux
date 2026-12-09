@@ -22,10 +22,13 @@ pub(crate) struct TreeCache {
     paths: Option<(String, Rc<Vec<String>>)>,
     rows: Option<(u64, Rc<Vec<Row>>)>,
     /// The commit and file read, and its lines (or why there are none to show).
-    file: Option<((String, String), Rc<Result<Vec<String>, String>>)>,
+    file: Option<((String, String), Lines)>,
 }
 
 pub(crate) type Cache = RefCell<TreeCache>;
+
+/// A file's lines, or why it has none to show.
+type Lines = Rc<Result<Vec<String>, String>>;
 
 /// The largest file shown; past it the tab says how big it is instead.
 const MAX_BYTES: usize = 4 << 20;
@@ -65,7 +68,7 @@ fn rows(s: &State, id: &str) -> Rc<Vec<Row>> {
     r
 }
 
-fn contents(s: &State, id: &str, path: &str) -> Rc<Result<Vec<String>, String>> {
+fn contents(s: &State, id: &str, path: &str) -> Lines {
     let key = (id.to_string(), path.to_string());
     let mut c = s.tree_cache.borrow_mut();
     if let Some((k, f)) = &c.file

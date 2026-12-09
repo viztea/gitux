@@ -202,22 +202,15 @@ pub(crate) fn avatar(name: &str, size: f32) -> El {
 /// and month this year, the full date before.
 pub(crate) fn short_time(seconds: i64, now: &jiff::Zoned) -> String {
     let Ok(t) = jiff::Timestamp::from_second(seconds) else { return String::new() };
-    let t = t.to_zoned(now.time_zone().clone());
-    let (day, today) = (t.date(), now.date());
-    if day == today {
-        t.strftime("Today %H:%M").to_string()
-    } else if today.yesterday().is_ok_and(|y| y == day) {
-        t.strftime("Yesterday %H:%M").to_string()
-    } else if day.year() == today.year() {
-        t.strftime("%-d %b %H:%M").to_string()
-    } else {
-        t.strftime("%-d %b %Y").to_string()
-    }
+    t.to_zoned(now.time_zone().clone()).strftime("%-d %b %Y, %H:%M").to_string()
 }
+
+/// A commit's row: denser than the app's other lists, as Fork's history is.
+const ROW_H: f32 = 18.0;
 
 /// Column widths; the description column takes the rest.
 const AUTHOR_W: f32 = 150.0;
-const DATE_W: f32 = 104.0;
+const DATE_W: f32 = 124.0;
 // Room for a seven-character id and the push or pull arrow before it.
 const ID_W: f32 = 82.0;
 
@@ -305,7 +298,7 @@ fn row_key(id: &str) -> String {
 
 /// Commit `i`'s row, the `n`th shown.
 fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&str>, now: &jiff::Zoned, t: &tok::Theme) -> El {
-    let row_h = style::ROW_H;
+    let row_h = ROW_H;
     let c = &s.commits[i];
     let selected = s.selected == Some(i);
     let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
@@ -334,7 +327,7 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
             row()
                 .gap(style::ICON_GAP)
                 .items_center()
-                .child(avatar(&c.author, 16.0))
+                .child(avatar(&c.author, 14.0))
                 .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
         ),
         Column::Date => Some(text(short_time(c.time, now)).font(style::BODY).color(dim).truncate()),
@@ -387,7 +380,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
     let filtered = shown.len() != s.commits.len();
     // A filtered list has no graph, so its column shrinks to a sliver.
     let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * LANE_W };
-    let row_h = style::ROW_H;
+    let row_h = ROW_H;
     let header = table_row(style::STRIP_H, |c| match c {
         Column::Graph => (!filtered).then(|| el().w(graph_w)),
         c => Some(head(c.name())),
@@ -466,14 +459,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dates_read_relative_to_today() {
+    fn dates_read_in_full() {
         let tz = jiff::tz::TimeZone::UTC;
         let now = jiff::civil::datetime(2026, 12, 8, 15, 0, 0, 0).to_zoned(tz.clone()).expect("valid date");
         let at = |y, m, d, h| jiff::civil::datetime(y, m, d, h, 30, 0, 0).to_zoned(tz.clone()).expect("valid date").timestamp().as_second();
-        assert_eq!(short_time(at(2026, 12, 8, 9), &now), "Today 09:30");
-        assert_eq!(short_time(at(2026, 12, 7, 22), &now), "Yesterday 22:30");
-        assert_eq!(short_time(at(2026, 3, 4, 10), &now), "4 Mar 10:30");
-        assert_eq!(short_time(at(2025, 3, 4, 10), &now), "4 Mar 2025");
+        assert_eq!(short_time(at(2026, 12, 8, 9), &now), "8 Dec 2026, 09:30");
+        assert_eq!(short_time(at(2025, 3, 4, 10), &now), "4 Mar 2025, 10:30");
     }
 
     #[test]
