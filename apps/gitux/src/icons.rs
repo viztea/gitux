@@ -25,7 +25,7 @@ glyph!(PUSH, "push", r#"<path d="M8.5 13.5v-8"/><path d="M5 8.5l3.5-3.5 3.5 3.5"
 glyph!(
     BRANCH,
     "branch",
-    r#"<circle cx="5.5" cy="3.5" r="1.5"/><circle cx="5.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><path d="M5.5 5v6"/><path d="M11.5 5c0 3.5-6 2.5-6 6"/>"#
+    r#"<circle cx="5.5" cy="3.5" r="2"/><circle cx="5.5" cy="12.5" r="2"/><circle cx="11.5" cy="3.5" r="2"/><path d="M5.5 5.5v5"/><path d="M11.5 5.5c0 3.5-6 2-6 5"/>"#
 );
 glyph!(STASH, "stash", r#"<path d="M2.5 3.5h11v3h-11z"/><path d="M3.5 6.5v7h9v-7"/><path d="M6.5 9.5h3"/>"#);
 glyph!(DISCARD, "discard", r#"<path d="M3.5 6.5h6.5a3.5 3.5 0 0 1 0 7H6.5"/><path d="M6 4l-2.5 2.5L6 9"/>"#);
@@ -60,8 +60,8 @@ glyph!(FOLDER, "folder", r#"<path d="M2.5 3.5h4l2 2h5v8h-11z"/>"#);
 glyph!(CHECKOUT, "checkout", r#"<path d="M2.5 8.5h7"/><path d="M7 6l2.5 2.5L7 11"/><path d="M9.5 2.5h4v12h-4"/>"#);
 glyph!(CHERRY_PICK, "cherry-pick", r#"<circle cx="5.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.5 9.5C5.5 6 7.5 3.5 10.5 2.5"/><path d="M11.5 9.5c0-2.5-.5-5-1-7"/>"#);
 glyph!(REVERT, "revert", r#"<path d="M5 6.5h5a3 3 0 0 1 0 6H6.5"/><path d="M7 3.5l-3 3 3 3"/>"#);
-glyph!(REBASE, "rebase", r#"<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="8.5" r="1.5"/><path d="M4.5 5v6"/><path d="M6 3.5h1.5a4 4 0 0 1 4 3.5"/>"#);
-glyph!(MERGE, "merge", r#"<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="8.5" r="1.5"/><path d="M4.5 5v6"/><path d="M4.5 5c0 2.5 2.5 3.5 5.5 3.5"/>"#);
+glyph!(REBASE, "rebase", r#"<circle cx="4.5" cy="3.5" r="2"/><circle cx="4.5" cy="12.5" r="2"/><circle cx="11.5" cy="12.5" r="2"/><path d="M4.5 5.5v5"/><path d="M11.5 10.5V5.5a2 2 0 0 0-2-2H8.5"/><path d="M10 2l-1.5 1.5L10 5"/>"#);
+glyph!(MERGE, "merge", r#"<circle cx="4.5" cy="3.5" r="2"/><circle cx="4.5" cy="12.5" r="2"/><circle cx="11.5" cy="10.5" r="2"/><path d="M4.5 5.5v5"/><path d="M4.5 5.5c0 3 2 5 5 5"/>"#);
 glyph!(TRASH, "trash", r#"<path d="M2.5 4.5h11"/><path d="M6.5 4.5v-2h3v2"/><path d="M4 4.5l.7 9h6.6l.7-9"/>"#);
 glyph!(RENAME, "rename", r#"<path d="M10.5 2.5l3 3L6 13H3v-3z"/>"#);
 glyph!(LINK, "link", r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7"/><path d="M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#);
