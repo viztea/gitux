@@ -1,4 +1,5 @@
-//! The bar across the top of the main area: icon buttons for Fetch, Pull and Push, then New
+//! The bar across the top of the main area: icon buttons for Fetch, Pull and Push (each opens
+//! its options, see `refs_menu`), then New
 //! Branch and Stash, and what's running. New Branch opens a name field under it, Stash a
 //! message field. It is `BAR_H` tall, as the sidebar's title is, so their rules meet.
 
@@ -10,19 +11,22 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use crate::State;
 use crate::{icons, style};
 
-fn op_button(s: &State, op: RemoteOp, k: &Kit) -> El {
+fn op_button(s: &State, op: RemoteOp, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.op.is_some();
     let (icon, help, key) = match op {
-        RemoteOp::Fetch => (&icons::FETCH, "Fetch every remote", "op:fetch"),
-        RemoteOp::Pull => (&icons::PULL, "Pull the current branch", "op:pull"),
-        RemoteOp::Push => (&icons::PUSH, "Push the current branch", "op:push"),
+        RemoteOp::Fetch => (&icons::FETCH, "Fetch…", "op:fetch"),
+        RemoteOp::Pull => (&icons::PULL, "Pull…", "op:pull"),
+        RemoteOp::Push => (&icons::PUSH, "Push…", "op:push"),
     };
-    style::icon_button(icon, help)
+    let which = crate::refs_menu::popover_for(op);
+    let button = style::icon_button(icon, help)
         .control_size(ControlSize::Large)
-        .on_press(move |s: &mut State| s.start_op(op))
+        .pressed(s.refs_ui.popover == Some(which))
+        .on_press(move |s: &mut State| s.toggle_popover(which))
         .build(k)
         .key(key)
-        .opacity(if busy { 0.4 } else { 1.0 })
+        .opacity(if busy { 0.4 } else { 1.0 });
+    crate::refs_menu::op_trigger(s, op, button, k, layer)
 }
 
 fn divider() -> El {
@@ -103,9 +107,9 @@ fn stash_bar(edit: &TextEdit, k: &Kit, t: &tok::Theme) -> El {
     field_bar("stash-bar", &icons::STASH, field(input), save, close("stash-cancel", k, |s| s.stash_message = None))
 }
 
-pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
-    let progress = match &s.op {
-        Some((op, _)) => text(op.progress()).font(style::SMALL).color(style::dim()),
+pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let progress = match crate::refs_menu::progress(s) {
+        Some(label) => text(label).font(style::SMALL).color(style::dim()),
         None => el(),
     };
     let new_branch = style::icon_button(&icons::BRANCH, "New branch from HEAD")
@@ -142,9 +146,9 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .pr(style::GUTTER)
         .gap(2.0)
         .items_center()
-        .child(op_button(s, RemoteOp::Fetch, k))
-        .child(op_button(s, RemoteOp::Pull, k))
-        .child(op_button(s, RemoteOp::Push, k))
+        .child(op_button(s, RemoteOp::Fetch, k, layer))
+        .child(op_button(s, RemoteOp::Pull, k, layer))
+        .child(op_button(s, RemoteOp::Push, k, layer))
         .child(divider())
         .child(new_branch)
         .child(stash)

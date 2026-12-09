@@ -16,6 +16,8 @@ pub enum Confirm {
     DropStash(Stash),
     /// Discard the lines selected in the diff; how many changed lines that is.
     DiscardLines(usize),
+    /// Delete a branch, tag or remote, or force push.
+    Refs(crate::refs_menu::RefConfirm),
 }
 
 impl Confirm {
@@ -26,6 +28,7 @@ impl Confirm {
             Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
             Confirm::DiscardLines(1) => "Discard 1 changed line?".into(),
             Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
+            Confirm::Refs(c) => c.title(),
         }
     }
 
@@ -37,6 +40,7 @@ impl Confirm {
             }
             Confirm::DropStash(stash) => format!("“{}” is deleted. This cannot be undone.", stash.message),
             Confirm::DiscardLines(_) => "The working file goes back to its staged text on these lines. This cannot be undone.".into(),
+            Confirm::Refs(c) => c.description(),
         }
     }
 
@@ -45,6 +49,7 @@ impl Confirm {
             Confirm::Discard(_) => "Discard",
             Confirm::DropStash(_) => "Drop Stash",
             Confirm::DiscardLines(_) => "Discard Lines",
+            Confirm::Refs(c) => c.button(),
         }
     }
 }
@@ -64,6 +69,7 @@ impl State {
             Confirm::DropStash(stash) => {
                 self.run(|r| r.stash_drop(stash.index));
             }
+            Confirm::Refs(c) => self.confirmed_ref(c),
         }
     }
 }
