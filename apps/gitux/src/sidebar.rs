@@ -183,15 +183,15 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let dropped = stash.clone();
     context_menu(format!("stash-menu:{i}"), item, point)
-        .item(MenuItem::new("Apply Stash").key("menu:stash-apply").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Apply Stash").key("menu:stash-apply").icon(&crate::icons::STASH).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.run(|r| r.stash_apply(i));
         }))
-        .item(MenuItem::new("Pop Stash").key("menu:stash-pop").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Pop Stash").key("menu:stash-pop").icon(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.run(|r| r.stash_pop(i));
         }))
-        .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").danger(true).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").icon(&crate::icons::TRASH).danger(true).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.confirm = Some(Confirm::DropStash(dropped.clone()));
         }))

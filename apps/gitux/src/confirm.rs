@@ -95,32 +95,27 @@ impl State {
 
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(action) = &s.confirm else { return };
-    let actions = row()
-        .w_full()
-        .padding(16.0)
-        .gap(8.0)
-        .justify_end()
-        .child(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.confirm = None)
-                .build(k)
-                .key("confirm-cancel"),
-        )
-        .child(
-            Button::new(action.button())
-                .variant(ButtonVariant::Danger)
-                .on_press(|s: &mut State| s.confirmed())
-                .build(k)
-                .key("confirm-ok"),
-        );
-    Dialog::new("confirm", action.title(s))
-        .description(action.description())
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .on_press(|s: &mut State| s.confirm = None)
+        .build(k)
+        .key("confirm-cancel");
+    let ok = Button::new(action.button())
+        .variant(ButtonVariant::Danger)
+        .on_press(|s: &mut State| s.confirmed())
+        .build(k)
+        .key("confirm-ok");
+    let title = action.title(s);
+    Dialog::new("confirm", title.clone())
+        .header(false)
+        .body_padded(false)
         .width(420.0)
         .fit()
         .modal(true)
         .open(true)
         .on_close(|s: &mut State| s.confirm = None)
-        .child(actions)
+        .child(crate::style::dialog_head(&crate::icons::WARNING, crate::style::danger(), title, Some(action.description())))
+        .footer(row().w_full().gap(8.0).justify_end().child(cancel).child(ok))
+        .footer_fill(crate::style::panel())
         .build(k, layer);
 }

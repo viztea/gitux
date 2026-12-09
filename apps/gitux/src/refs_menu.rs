@@ -468,48 +468,48 @@ pub fn branch_menu(s: &State, name: &str, is_head: bool, item: El, point: Option
     let mut menu = context_menu(format!("branch-menu:{name}"), item, point);
     if !is_head {
         let b = n();
-        menu = menu.item(MenuItem::new(format!("Check Out {name}")).key("menu:checkout").on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(format!("Check Out {name}")).key("menu:checkout").icon(&crate::icons::CHECKOUT).on_select(move |s: &mut State| {
             s.close_menus();
             s.run(|r| r.checkout(&b));
         }));
         let b = n();
-        menu = menu.item(MenuItem::new(format!("Merge {name} into {current}")).key("menu:merge").on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(format!("Merge {name} into {current}")).key("menu:merge").icon(&crate::icons::MERGE).on_select(move |s: &mut State| {
             s.close_menus();
             s.run(|r| r.merge(&b));
         }));
         let b = n();
-        menu = menu.item(MenuItem::new(format!("Rebase {current} onto {name}")).key("menu:rebase").on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(format!("Rebase {current} onto {name}")).key("menu:rebase").icon(&crate::icons::REBASE).on_select(move |s: &mut State| {
             s.close_menus();
             s.run(|r| r.rebase_onto(&b));
         }));
         let b = n();
         menu = menu
-            .item(MenuItem::new(format!("Compare with {current}")).key("menu:compare").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            .item(MenuItem::new(format!("Compare with {current}")).key("menu:compare").icon(&crate::icons::COMPARE).on_select_tx(move |s: &mut State, tx: &mut Tx| {
                 s.close_menus();
                 s.jump_to(&b, tx);
             }))
             .separator();
     }
     let b = n();
-    menu = menu.item(MenuItem::new(format!("Push {name}")).key("menu:push-branch").on_select(move |s: &mut State| {
+    menu = menu.item(MenuItem::new(format!("Push {name}")).key("menu:push-branch").icon(&crate::icons::PUSH).on_select(move |s: &mut State| {
         s.close_menus();
         s.push_branch(&b);
     }));
     menu = menu.item(upstream_item(s, name));
     menu = menu.separator();
     let b = n();
-    menu = menu.item(MenuItem::new(format!("New Branch from {name}…")).key("menu:branch-from").on_select(move |s: &mut State| {
+    menu = menu.item(MenuItem::new(format!("New Branch from {name}…")).key("menu:branch-from").icon(&crate::icons::BRANCH).on_select(move |s: &mut State| {
         s.close_menus();
         s.refs_ui.dialog = Some(RefDialog::NewBranch { base: b.clone(), name: focused(""), checkout: true });
     }));
     let b = n();
-    menu = menu.item(MenuItem::new("Rename…").key("menu:rename").on_select(move |s: &mut State| {
+    menu = menu.item(MenuItem::new("Rename…").key("menu:rename").icon(&crate::icons::RENAME).on_select(move |s: &mut State| {
         s.close_menus();
         s.refs_ui.renaming = Some((b.clone(), focused(&b)));
     }));
     if !is_head {
         let b = n();
-        menu = menu.item(MenuItem::new(format!("Delete {name}")).key("menu:delete").danger(true).on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(format!("Delete {name}")).key("menu:delete").icon(&crate::icons::TRASH).danger(true).on_select(move |s: &mut State| {
             s.close_menus();
             s.delete_branch_asking(&b);
         }));
@@ -539,7 +539,7 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
     if current.is_some() {
         let b = branch.to_string();
         entries.push(MenuEntry::Separator);
-        entries.push(MenuEntry::item(MenuItem::new("Unset Upstream").key("menu:unset-upstream").on_select(move |s: &mut State| {
+        entries.push(MenuEntry::item(MenuItem::new("Unset Upstream").key("menu:unset-upstream").icon(&rune_kit::glyphs::CLOSE).on_select(move |s: &mut State| {
             s.close_menus();
             s.run(|r| r.unset_upstream(&b));
         })));
@@ -549,7 +549,7 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
         Some(u) => format!("Upstream: {u}"),
         None => "Set Upstream".into(),
     };
-    MenuItem::new(label).key("menu:upstream").submenu(entries, open).on_submenu(|s: &mut State, open| {
+    MenuItem::new(label).key("menu:upstream").icon(&crate::icons::LINK).submenu(entries, open).on_submenu(|s: &mut State, open| {
         s.refs_ui.sub = open.then(|| "upstream".into());
     })
 }
@@ -593,20 +593,20 @@ fn remote_row(s: &State, name: &str, url: &str, k: &Kit, layer: &mut Vec<El>) ->
     let (a, b, c, d) = (n(), n(), n(), url.to_string());
     let e = n();
     context_menu(format!("remote-menu:{name}"), item, point)
-        .item(MenuItem::new(format!("Fetch {name}")).key("menu:remote-fetch").on_select(move |s: &mut State| {
+        .item(MenuItem::new(format!("Fetch {name}")).key("menu:remote-fetch").icon(&crate::icons::FETCH).on_select(move |s: &mut State| {
             s.close_menus();
             s.start_job(RemoteJob::Fetch { remote: Some(a.clone()), prune: s.refs_ui.fetch.prune });
         }))
         .separator()
-        .item(MenuItem::new("Edit URL…").key("menu:remote-url").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Edit URL…").key("menu:remote-url").icon(&crate::icons::LINK).on_select(move |s: &mut State| {
             s.close_menus();
             s.refs_ui.dialog = Some(RefDialog::EditUrl { remote: b.clone(), url: focused(&d) });
         }))
-        .item(MenuItem::new("Rename…").key("menu:remote-rename").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Rename…").key("menu:remote-rename").icon(&crate::icons::RENAME).on_select(move |s: &mut State| {
             s.close_menus();
             s.refs_ui.dialog = Some(RefDialog::RenameRemote { remote: c.clone(), name: focused(&c) });
         }))
-        .item(MenuItem::new(format!("Remove {name}…")).key("menu:remote-remove").danger(true).on_select(move |s: &mut State| {
+        .item(MenuItem::new(format!("Remove {name}…")).key("menu:remote-remove").icon(&crate::icons::TRASH).danger(true).on_select(move |s: &mut State| {
             s.close_menus();
             s.confirm = Some(Confirm::Refs(RefConfirm::RemoveRemote(e.clone())));
         }))
@@ -697,8 +697,8 @@ pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El
         [] => {}
         [only] => {
             menu = menu
-                .item(MenuItem::new(format!("Push {tag} to {only}")).key("menu:tag-push").on_select(push_one(only)))
-                .item(MenuItem::new(format!("Delete {tag} on {only}…")).key("menu:tag-delete-remote").danger(true).on_select(delete_one(only)));
+                .item(MenuItem::new(format!("Push {tag} to {only}")).key("menu:tag-push").icon(&crate::icons::PUSH).on_select(push_one(only)))
+                .item(MenuItem::new(format!("Delete {tag} on {only}…")).key("menu:tag-delete-remote").icon(&crate::icons::TRASH).danger(true).on_select(delete_one(only)));
         }
         many => {
             let sub = |key: &str, f: &dyn Fn(&str) -> Handler| {
@@ -713,12 +713,12 @@ pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El
             let deletes = sub("menu:tag-delete-remote", &|r| Box::new(delete_one(r)));
             let open = |name: &str| s.refs_ui.sub.as_deref() == Some(name);
             menu = menu
-                .item(MenuItem::new(format!("Push {tag} to")).key("menu:tag-push").submenu(pushes, open("tag-push")).on_submenu(
+                .item(MenuItem::new(format!("Push {tag} to")).key("menu:tag-push").icon(&crate::icons::PUSH).submenu(pushes, open("tag-push")).on_submenu(
                     |s: &mut State, o| s.refs_ui.sub = o.then(|| "tag-push".into()),
                 ))
                 .item(
                     MenuItem::new(format!("Delete {tag} on Remote"))
-                        .key("menu:tag-delete-remote")
+                        .key("menu:tag-delete-remote").icon(&crate::icons::TRASH)
                         .danger(true)
                         .submenu(deletes, open("tag-delete-remote"))
                         .on_submenu(|s: &mut State, o| s.refs_ui.sub = o.then(|| "tag-delete-remote".into())),
@@ -726,12 +726,12 @@ pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El
         }
     }
     let (a, b) = (tag.to_string(), tag.to_string());
-    menu.item(MenuItem::new(format!("Delete {tag} Locally…")).key("menu:tag-delete").danger(true).on_select(move |s: &mut State| {
+    menu.item(MenuItem::new(format!("Delete {tag} Locally…")).key("menu:tag-delete").icon(&crate::icons::TRASH).danger(true).on_select(move |s: &mut State| {
         s.close_menus();
         s.confirm = Some(Confirm::Refs(RefConfirm::DeleteTag(a.clone())));
     }))
     .separator()
-    .item(MenuItem::new("Copy Tag Name").key("menu:tag-copy").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+    .item(MenuItem::new("Copy Tag Name").key("menu:tag-copy").icon(&rune_kit::glyphs::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
         s.close_menus();
         tx.copy(b.clone());
     }))
@@ -751,7 +751,13 @@ fn field(label: &str, input: El) -> El {
 /// The open [`RefDialog`], if any.
 pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(d) = &s.refs_ui.dialog else { return };
-    let mut body = col().key("ref-dialog-body").w_full().px(16.0).pt(4.0).gap(10.0);
+    let icon = match d {
+        RefDialog::AddRemote { .. } => &icons::REMOTE,
+        RefDialog::EditUrl { .. } => &icons::LINK,
+        RefDialog::RenameRemote { .. } => &icons::RENAME,
+        RefDialog::NewBranch { .. } => &icons::BRANCH,
+    };
+    let mut body = col().key("ref-dialog-body").w_full().px(16.0).pt(4.0).pb(8.0).gap(10.0);
     for (i, (label, placeholder, edit)) in d.fields().into_iter().enumerate() {
         let input = text_input(edit, style::BODY)
             .key(format!("ref-dialog-field:{i}"))
@@ -777,19 +783,22 @@ pub fn dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let actions = row()
         .w_full()
-        .padding(16.0)
         .gap(8.0)
         .justify_end()
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.refs_ui.dialog = None).build(k).key("ref-dialog-cancel"))
         .child(Button::new(d.button()).variant(ButtonVariant::Submit).on_press(|s: &mut State| s.submit_dialog()).build(k).key("ref-dialog-ok"));
     Dialog::new("ref-dialog", d.title())
+        .header(false)
+        .body_padded(false)
         .width(400.0)
         .fit()
         .modal(true)
         .open(true)
         .on_close(|s: &mut State| s.refs_ui.dialog = None)
+        .child(style::dialog_head(icon, style::text(), d.title(), None))
         .child(body)
-        .child(actions)
+        .footer(actions)
+        .footer_fill(style::panel())
         .build(k, layer);
 }
 

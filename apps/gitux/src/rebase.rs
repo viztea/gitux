@@ -401,6 +401,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_close(|s: &mut State| s.rebase = None)
         .child(body)
         .footer(footer)
+        .footer_fill(crate::style::panel())
         .build(k, layer);
     layer.extend(pickers);
 }

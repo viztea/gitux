@@ -92,7 +92,8 @@ pub fn theme() -> tok::Theme {
 /// rune-kit's neutral kit, squared off and flattened, with compact buttons.
 pub fn kit(dark: bool) -> Kit {
     let mut k = Kit::neutral(dark);
-    k.radius = Radius { xs: 0.0, sm: 2.0, md: 0.0, lg: 0.0, xl: 0.0 };
+    // Menus and selects round like the islands; everything else stays square.
+    k.radius = Radius { xs: 0.0, sm: 2.0, md: ISLAND_R, lg: 0.0, xl: 0.0 };
     // One type scale: kit widgets (diff view, menus, dialogs, segmented controls) use gitux's
     // 12pt body, 11pt captions and 11.5pt mono rather than the kit's 13/14pt defaults.
     let ui = TextStyle::new(12.0, 400.0).lh(16.0);
@@ -133,7 +134,24 @@ pub fn kit(dark: bool) -> Kit {
     k.c.surface_raised = panel();
     k.c.std_border = oklch(0.40, 0.0, 0.0);
     k.elevation.md = vec![rune::Shadow { y: 2.0, blur: 6.0, color: oklch(0.0, 0.0, 0.0).alpha(0.35), ..rune::Shadow::default() }];
-    k.elevation.floating = k.elevation.md.clone();
+    // Menus float on a hairline ring and a soft shadow.
+    let ring = rune::Shadow { spread: 1.0, color: oklch(0.32, 0.0, 0.0), ..rune::Shadow::default() };
+    let soft = rune::Shadow { y: 6.0, blur: 18.0, color: oklch(0.0, 0.0, 0.0).alpha(0.45), ..rune::Shadow::default() };
+    k.elevation.floating = vec![ring, soft];
+    // Dialogs: the same ring, a deeper shadow, and a darker scrim behind.
+    let deep = rune::Shadow { y: 12.0, blur: 40.0, color: oklch(0.0, 0.0, 0.0).alpha(0.55), ..rune::Shadow::default() };
+    k.elevation.overlay = vec![ring, deep];
+    k.c.scrim = oklch(0.0, 0.0, 0.0).alpha(0.45);
+    k.metrics.dialog = Some(rune_kit::DialogMetrics { radius: 8.0, padding: 16.0, title: Some(TextStyle::new(14.0, 600.0)) });
+    k.metrics.menu = Some(rune_kit::MenuMetrics {
+        padding: 4.0,
+        standard_padding: 4.0,
+        separator_above: 4.0,
+        separator_below: 4.0,
+        standard_separator_above: 4.0,
+        standard_separator_below: 4.0,
+        standard_inner_border: 1.0,
+    });
     k.elevation.overlay = k.elevation.md.clone();
     k.metrics.popup_backdrop = None;
     // No animation anywhere: overlays, controls and hover/press snap.
@@ -185,6 +203,27 @@ pub fn icon_button(i: &'static rune::Icon, help: &str) -> IconButton {
 /// An icon in the text's colour, at the grid's icon size.
 pub fn glyph(i: &'static rune::Icon, color: Color) -> El {
     rune::icon(i, ICON).color(color)
+}
+
+/// A dialog's own header: `icon` on a tile tinted `tint`, the title, and a line under it.
+pub fn dialog_head(icon: &'static rune::Icon, tint: Color, title: String, description: Option<String>) -> El {
+    let tile = rune::el()
+        .size(32.0, 32.0)
+        .radius(ISLAND_R)
+        .fill(tint.alpha(0.14))
+        .border(1.0, tint.alpha(0.32))
+        .center()
+        .child(rune::icon(icon, 16.0).color(tint));
+    let mut words = rune::col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .pt(1.0)
+        .child(rune::text(title).font(TextStyle::new(14.0, 600.0).lh(18.0)).color(text()).w_full().wrap());
+    if let Some(d) = description {
+        words = words.child(rune::text(d).font(TextStyle { line_height: 18.0, ..BODY }).color(dim()).w_full().wrap());
+    }
+    rune::row().key("dialog-head").w_full().px(16.0).pt(16.0).pb(8.0).gap(12.0).items_start().child(tile).child(words)
 }
 
 /// A horizontal hairline.

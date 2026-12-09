@@ -179,33 +179,33 @@ pub fn wrap(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
     context_menu(format!("commit-menu:{}", c.id), item, point)
         .item(
             MenuItem::new(format!("Check out {sid} (detached)"))
-                .key("menu:commit-checkout")
+                .key("menu:commit-checkout").icon(&crate::icons::CHECKOUT)
                 .on_select(move |s: &mut State| s.checkout_commit(&a)),
         )
         .separator()
-        .item(MenuItem::new("Create branch here…").key("menu:commit-branch").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Create branch here…").key("menu:commit-branch").icon(&crate::icons::BRANCH).on_select(move |s: &mut State| {
             s.open_form(&b, FormKind::Branch)
         }))
-        .item(MenuItem::new("Create tag here…").key("menu:commit-tag").on_select(move |s: &mut State| {
+        .item(MenuItem::new("Create tag here…").key("menu:commit-tag").icon(&crate::icons::TAG).on_select(move |s: &mut State| {
             s.open_form(&d, FormKind::Tag)
         }))
         .separator()
         .item(
             MenuItem::new(format!("Cherry-pick {sid} onto {head}"))
-                .key("menu:commit-cherry-pick")
+                .key("menu:commit-cherry-pick").icon(&crate::icons::CHERRY_PICK)
                 .disabled(is_head)
                 .on_select(move |s: &mut State| {
                     s.commit_menu = None;
                     s.run(|r| r.cherry_pick(&e));
                 }),
         )
-        .item(MenuItem::new(format!("Revert {sid}")).key("menu:commit-revert").on_select(move |s: &mut State| {
+        .item(MenuItem::new(format!("Revert {sid}")).key("menu:commit-revert").icon(&crate::icons::REVERT).on_select(move |s: &mut State| {
             s.commit_menu = None;
             s.run(|r| r.revert(&f));
         }))
         .item(
             MenuItem::new(format!("Interactive rebase {head} onto {sid}…"))
-                .key("menu:commit-rebase")
+                .key("menu:commit-rebase").icon(&crate::icons::REBASE)
                 .disabled(is_head)
                 .on_select(move |s: &mut State| {
                     s.commit_menu = None;
@@ -214,18 +214,18 @@ pub fn wrap(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
         )
         .item(
             MenuItem::new(format!("Reset {head} to here…"))
-                .key("menu:commit-reset")
+                .key("menu:commit-reset").icon(&crate::icons::RESET)
                 .danger(true)
                 .on_select(move |s: &mut State| s.open_form(&g, FormKind::Reset)),
         )
         .separator()
-        .item(MenuItem::new("Copy SHA").key("menu:commit-copy-sha").on_select_tx(move |s: &mut State, tx: &mut Tx| {
+        .item(MenuItem::new("Copy SHA").key("menu:commit-copy-sha").icon(&rune_kit::glyphs::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.commit_menu = None;
             tx.copy(h.clone());
         }))
         .item(
             MenuItem::new("Copy message")
-                .key("menu:commit-copy-message")
+                .key("menu:commit-copy-message").icon(&rune_kit::glyphs::COPY)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.copy_message(&i, tx)),
         )
         .on_close(move |s: &mut State| {

@@ -173,11 +173,11 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
 pub(crate) fn menu_items(path: &str) -> [MenuItem; 2] {
     let (a, b) = (path.to_owned(), path.to_owned());
     [
-        MenuItem::new("File History").key("menu:file-history").on_select(move |s: &mut State| {
+        MenuItem::new("File History").key("menu:file-history").icon(&crate::icons::HISTORY).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_file_view(&a, FileTab::History);
         }),
-        MenuItem::new("Blame").key("menu:blame").on_select(move |s: &mut State| {
+        MenuItem::new("Blame").key("menu:blame").icon(&crate::icons::BLAME).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_file_view(&b, FileTab::Blame);
         }),
