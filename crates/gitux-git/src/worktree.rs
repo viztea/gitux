@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{ChangeKind, Error, FileChange, FileVersions, Repo, read_err};
+use crate::{ChangeKind, Error, FileChange, FileVersions, Repo, Submodule, SubmoduleState, read_err};
 
 /// Which half of the working copy a change sits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -404,6 +404,31 @@ impl Repo {
     }
 
     /// Stash entries, newest first.
+    /// The repository's submodules, in path order; empty without a `.gitmodules`.
+    pub fn submodules(&self) -> Result<Vec<Submodule>, Error> {
+        if !self.root().join(".gitmodules").exists() {
+            return Ok(Vec::new());
+        }
+        let out = self.git(&["submodule", "status"], None)?;
+        let mut list: Vec<Submodule> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| {
+                let state = match l.chars().next()? {
+                    '-' => SubmoduleState::Uninitialized,
+                    '+' => SubmoduleState::Moved,
+                    'U' => SubmoduleState::Conflicted,
+                    _ => SubmoduleState::Current,
+                };
+                let mut parts = l[1..].split(' ');
+                let id = parts.next()?.to_string();
+                let path = parts.next()?.to_string();
+                Some(Submodule { path, id, state })
+            })
+            .collect();
+        list.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(list)
+    }
+
     /// The repository's working trees, the main one first.
     pub fn worktrees(&self) -> Result<Vec<Worktree>, Error> {
         let out = self.git(&["worktree", "list", "--porcelain"], None)?;

@@ -72,6 +72,7 @@ struct Snapshot {
     status: Status,
     stashes: Vec<Stash>,
     worktrees: Vec<gitux_git::Worktree>,
+    submodules: Vec<gitux_git::Submodule>,
     commits: Vec<CommitSummary>,
     graph: Vec<GraphRow>,
     operation: Option<gitux_git::Operation>,
@@ -91,6 +92,7 @@ impl Snapshot {
             status: repo.status()?,
             stashes: repo.stashes()?,
             worktrees: repo.worktrees().unwrap_or_default(),
+            submodules: repo.submodules().unwrap_or_default(),
             graph: graph::layout(&commits),
             operation: repo.operation(),
             refs_info: repo.refs_info()?,
@@ -144,6 +146,9 @@ struct State {
     worktrees: Vec<gitux_git::Worktree>,
     /// The stash whose changes show in the commit panel.
     shown_stash: Option<usize>,
+    submodules: Vec<gitux_git::Submodule>,
+    /// The sidebar's filter: only refs, stashes, worktrees and submodules containing it show.
+    sidebar_filter: TextEdit,
     /// Which of the commit panel's tabs shows.
     commit_tab: detail::CommitTab,
     /// The file picked in the commit panel's File Tree, kept from commit to commit.
@@ -431,6 +436,7 @@ impl State {
         self.status = snap.status;
         self.stashes = snap.stashes;
         self.worktrees = snap.worktrees;
+        self.submodules = snap.submodules;
         self.refs_info = snap.refs_info;
         self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
         self.graph = snap.graph;
@@ -1526,6 +1532,24 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert_eq!(at_once, first_row(&rt), "the new diff draws in place on its first frame, with no jump");
+    }
+
+    #[test]
+    fn the_sidebar_filter_narrows_every_section() {
+        let repo = Scratch::new("sidefilter");
+        repo.git(&["tag", "v1"]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        assert!(rt.find("branch:main").is_some() && rt.find("branch:other").is_some() && rt.find("tag:v1").is_some());
+        rt.update(|s, _| s.sidebar_filter = TextEdit::new("OTH"));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("branch:other").is_some(), "matches ignore case");
+        assert!(rt.find("branch:main").is_none());
+        assert!(rt.find("section:Tags").is_none(), "a section with no match hides");
+        press(&mut rt, "sidebar-filter-clear");
+        assert!(rt.find("branch:main").is_some() && rt.find("tag:v1").is_some());
     }
 
     #[test]

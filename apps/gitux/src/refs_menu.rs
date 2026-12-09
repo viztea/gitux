@@ -614,8 +614,13 @@ fn remote_branch_row(full: &str, short: &str) -> El {
 /// The Remotes section: the heading with its add button, then each remote and, unless folded,
 /// its branches.
 pub fn remotes_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let filtering = sidebar::filter(s).is_some();
+    let hits = s.remotes.iter().filter(|rb| sidebar::shows(s, rb)).count();
+    if filtering && hits == 0 {
+        return col().key("remotes");
+    }
     let mut out = col().key("remotes").w_full().child(remotes_heading(s, s.refs_info.remotes.len(), k));
-    if s.folded.contains("section:Remotes") {
+    if s.folded.contains("section:Remotes") && !filtering {
         return out;
     }
     let mut names: Vec<(&str, &str)> = s.refs_info.remotes.iter().map(|r| (r.name.as_str(), r.url.as_str())).collect();
@@ -627,13 +632,17 @@ pub fn remotes_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         }
     }
     for (name, url) in names {
+        let inside = s.remotes.iter().filter(|rb| s.refs_info.split_remote_branch(rb).0 == name && sidebar::shows(s, rb)).count();
+        if filtering && inside == 0 {
+            continue;
+        }
         out = out.child(remote_row(s, name, url, k, layer));
-        if s.refs_ui.collapsed.contains(name) {
+        if s.refs_ui.collapsed.contains(name) && !filtering {
             continue;
         }
         for rb in &s.remotes {
             let (remote, short) = s.refs_info.split_remote_branch(rb);
-            if remote == name {
+            if remote == name && sidebar::shows(s, rb) {
                 out = out.child(remote_branch_row(rb, short));
             }
         }

@@ -104,6 +104,27 @@ pub enum ChangeKind {
     Conflicted,
 }
 
+/// A submodule: where it sits in the working tree, the commit it is at, and how that
+/// compares with the commit the superproject records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submodule {
+    pub path: String,
+    pub id: String,
+    pub state: SubmoduleState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmoduleState {
+    /// Checked out at the recorded commit.
+    Current,
+    /// Checked out at another commit than the one recorded.
+    Moved,
+    /// Not cloned yet (`git submodule update --init`).
+    Uninitialized,
+    /// In a merge conflict.
+    Conflicted,
+}
+
 /// One file a commit touched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileChange {
@@ -655,6 +676,27 @@ mod tests {
         assert_eq!(by_summary("on main").parents, std::slice::from_ref(&base));
         assert_eq!(by_summary("on side").parents, [base]);
         assert!(by_summary("base").parents.is_empty());
+    }
+
+    #[test]
+    fn submodules_list_with_their_state() {
+        let lib = Scratch::new("sublib");
+        std::fs::write(lib.0.join("lib.txt"), "x").unwrap();
+        lib.git(&["add", "-A"]);
+        lib.git(&["commit", "-qm", "lib"]);
+        let s = Scratch::new("super");
+        std::fs::write(s.0.join("a"), "x").unwrap();
+        s.git(&["add", "-A"]);
+        s.git(&["commit", "-qm", "one"]);
+        let repo = Repo::discover(&s.0).unwrap();
+        assert!(repo.submodules().unwrap().is_empty());
+        let url = lib.0.to_string_lossy().into_owned();
+        s.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", &url, "vendor/lib"]);
+        s.git(&["commit", "-qm", "add lib"]);
+        let subs = repo.submodules().unwrap();
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].path, "vendor/lib");
+        assert_eq!(subs[0].state, SubmoduleState::Current);
     }
 
     #[test]

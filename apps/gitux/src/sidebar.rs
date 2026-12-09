@@ -220,10 +220,15 @@ fn branches(s: &State, mut out: El, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>
     let mut folders: Vec<&str> = s.branches.iter().filter_map(|b| b.name.split_once('/').map(|(f, _)| f)).collect();
     folders.sort_unstable();
     folders.dedup();
+    let filtering = filter(s).is_some();
     for folder in folders {
         let key = format!("folder:{folder}");
-        let open = !s.folded.contains(&key);
-        let inside: Vec<_> = s.branches.iter().filter(|b| b.name.split_once('/').is_some_and(|(f, _)| f == folder)).collect();
+        let open = !s.folded.contains(&key) || filtering;
+        let inside: Vec<_> =
+            s.branches.iter().filter(|b| b.name.split_once('/').is_some_and(|(f, _)| f == folder) && shows(s, &b.name)).collect();
+        if inside.is_empty() {
+            continue;
+        }
         let k2 = key.clone();
         out = out.child(
             line(key, 0, Some(open), Some(style::glyph(&icons::FOLDER, style::faint())))
@@ -236,10 +241,97 @@ fn branches(s: &State, mut out: El, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>
             out = out.child(branch_row(s, b, leaf, 1, k, t, layer));
         }
     }
-    for b in s.branches.iter().filter(|b| !b.name.contains('/')) {
+    for b in s.branches.iter().filter(|b| !b.name.contains('/') && shows(s, &b.name)) {
         out = out.child(branch_row(s, b, &b.name, 0, k, t, layer));
     }
     out
+}
+
+/// The sidebar's filter, lowercased, while something is typed in it.
+pub(crate) fn filter(s: &State) -> Option<String> {
+    let q = s.sidebar_filter.text.trim();
+    (!q.is_empty()).then(|| q.to_lowercase())
+}
+
+/// Whether `name` passes the sidebar's filter.
+pub(crate) fn shows(s: &State, name: &str) -> bool {
+    filter(s).is_none_or(|q| name.to_lowercase().contains(&q))
+}
+
+/// The field over the sections that narrows them as it is typed in; Escape clears it.
+fn filter_field(s: &State) -> El {
+    let field = rune::text_input(&s.sidebar_filter, style::BODY)
+        .key("sidebar-filter")
+        .label("Filter branches, tags and more")
+        .placeholder("Filter", style::faint())
+        .color(style::text())
+        .grow(1.0)
+        .on_edit(|s: &mut State| &mut s.sidebar_filter)
+        .on_key_preview(|s: &mut State, k, _| {
+            if k.key == rune::Key::Escape && !s.sidebar_filter.text.is_empty() {
+                s.sidebar_filter = Default::default();
+                return true;
+            }
+            false
+        });
+    let mut r = row()
+        .w_full()
+        .h(24.0)
+        .px(6.0)
+        .gap(6.0)
+        .radius(4.0)
+        .items_center()
+        .fill(style::bg())
+        .border(1.0, style::line())
+        .child(rune::icon(&icons::SEARCH, 12.0).color(style::faint()))
+        .child(field);
+    if !s.sidebar_filter.text.is_empty() {
+        r = r.child(
+            row()
+                .key("sidebar-filter-clear")
+                .size(16.0, 16.0)
+                .center()
+                .radius(3.0)
+                .hover(style::raised())
+                .on_press(|s: &mut State| s.sidebar_filter = Default::default())
+                .child(rune::icon(&icons::CLOSE, 12.0).color(style::faint())),
+        );
+    }
+    col().w_full().px(8.0).py(6.0).child(r)
+}
+
+/// Whether nothing at all passes the filter.
+fn refs_empty(s: &State) -> bool {
+    !s.branches.iter().any(|b| shows(s, &b.name))
+        && !s.remotes.iter().any(|r| shows(s, r))
+        && !s.stashes.iter().any(|st| shows(s, &st.message))
+        && !s.tags.iter().any(|t| shows(s, t))
+        && !s.submodules.iter().any(|m| shows(s, &m.path))
+        && !(s.worktrees.len() > 1 && s.worktrees.iter().any(|w| shows(s, &w.path.to_string_lossy())))
+}
+
+/// A submodule: its path, and a note when it isn't at the commit the repository records. A
+/// click opens it in its own tab once it is cloned.
+fn submodule_row(s: &State, m: &gitux_git::Submodule) -> El {
+    use gitux_git::SubmoduleState as St;
+    let note = match m.state {
+        St::Current => None,
+        St::Moved => Some("moved"),
+        St::Uninitialized => Some("not cloned"),
+        St::Conflicted => Some("conflict"),
+    };
+    let mut r = line(format!("submodule:{}", m.path), 0, None, Some(style::glyph(&icons::SUBMODULE, style::faint())))
+        .help(format!("{} at {}", m.path, &m.id[..m.id.len().min(9)]))
+        .child(name(m.path.clone(), false));
+    if let Some(n) = note {
+        r = r.child(text(n).font(style::SMALL).color(style::faint()));
+    }
+    if m.state != St::Uninitialized
+        && let Some(root) = s.repo.as_ref().map(|r| r.root().join(&m.path))
+    {
+        r = r.on_press(move |s: &mut State| s.open_repo(&root));
+    }
+    r
 }
 
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
@@ -249,33 +341,67 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     }
     let changed = s.status.staged.len() + s.status.unstaged.len();
 
-    let (head, open) = heading(s, "Branches", s.branches.len(), None);
-    let mut refs = col().key("refs").w_full().pb(12.0).child(head);
-    if open {
-        refs = branches(s, refs, k, t, layer);
+    // While filtering, a section shows only when something in it matches, and shows open.
+    let filtering = filter(s).is_some();
+    let section = |label: &str, n: usize| -> Option<(El, bool)> {
+        if filtering && n == 0 {
+            return None;
+        }
+        let (head, open) = heading(s, label, n, None);
+        Some((head, open || filtering))
+    };
+    let mut refs = col().key("refs").w_full().pb(12.0);
+    let branch_hits = s.branches.iter().filter(|b| shows(s, &b.name)).count();
+    if let Some((head, open)) = section("Branches", if filtering { branch_hits } else { s.branches.len() }) {
+        refs = refs.child(head);
+        if open {
+            refs = branches(s, refs, k, t, layer);
+        }
     }
     refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
-    if !s.stashes.is_empty() {
-        let (head, open) = heading(s, "Stashes", s.stashes.len(), None);
+    let stashes: Vec<_> = s.stashes.iter().filter(|st| shows(s, &st.message)).collect();
+    if !s.stashes.is_empty()
+        && let Some((head, open)) = section("Stashes", stashes.len())
+    {
         refs = refs.child(head);
-        for stash in s.stashes.iter().filter(|_| open) {
+        for stash in stashes.into_iter().filter(|_| open) {
             refs = refs.child(stash_row(s, stash, k, layer));
         }
     }
     // Linked worktrees, each opening in its own tab.
-    if s.worktrees.len() > 1 {
-        let (head, open) = heading(s, "Worktrees", s.worktrees.len(), None);
+    let worktrees: Vec<_> = s
+        .worktrees
+        .iter()
+        .filter(|w| shows(s, &w.path.to_string_lossy()) || w.branch.as_deref().is_some_and(|b| shows(s, b)))
+        .collect();
+    if s.worktrees.len() > 1
+        && let Some((head, open)) = section("Worktrees", worktrees.len())
+    {
         refs = refs.child(head);
-        for w in s.worktrees.iter().filter(|_| open) {
+        for w in worktrees.into_iter().filter(|_| open) {
             refs = refs.child(worktree_row(s, w));
         }
     }
-    if !s.tags.is_empty() {
-        let (head, open) = heading(s, "Tags", s.tags.len(), None);
+    let submodules: Vec<_> = s.submodules.iter().filter(|m| shows(s, &m.path)).collect();
+    if !s.submodules.is_empty()
+        && let Some((head, open)) = section("Submodules", submodules.len())
+    {
         refs = refs.child(head);
-        for tag in s.tags.iter().filter(|_| open) {
+        for m in submodules.into_iter().filter(|_| open) {
+            refs = refs.child(submodule_row(s, m));
+        }
+    }
+    let tags: Vec<_> = s.tags.iter().filter(|t| shows(s, t)).collect();
+    if !s.tags.is_empty()
+        && let Some((head, open)) = section("Tags", tags.len())
+    {
+        refs = refs.child(head);
+        for tag in tags.into_iter().filter(|_| open) {
             refs = refs.child(crate::refs_menu::tag_row(s, tag, k, t, layer));
         }
+    }
+    if filtering && refs_empty(s) {
+        refs = refs.child(row().h(ROW_H).pl(INSET).items_center().child(text("Nothing matches").font(style::BODY).color(style::faint())));
     }
 
     crate::refs_menu::dialog(s, k, layer);
@@ -285,6 +411,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .child(nav(s, Page::History, "All Commits", None, t))
         .child(el().h(4.0))
         .child(style::hline())
+        .child(filter_field(s))
         .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs))
 }
 
