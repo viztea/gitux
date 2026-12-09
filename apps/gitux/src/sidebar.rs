@@ -41,7 +41,7 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
             ),
         );
     if let Some(n) = count.filter(|n| *n > 0) {
-        item = item.child(text(n.to_string()).font(style::MONO_SMALL).color(style::accent()));
+        item = item.child(text(n.to_string()).font(style::MONO_SMALL).color(if on { style::dim() } else { style::faint() }));
     }
     if on {
         item = style::selected(item);
@@ -49,17 +49,45 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
     item
 }
 
-fn heading(label: &str, n: usize) -> El {
-    row()
+impl State {
+    /// Folds or unfolds a sidebar section or branch folder.
+    pub(crate) fn toggle_fold(&mut self, key: &str) {
+        if !self.folded.remove(key) {
+            self.folded.insert(key.to_string());
+        }
+    }
+}
+
+/// A chevron in the icon column: down when open.
+fn chevron(open: bool) -> El {
+    let c = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_RIGHT };
+    slot(Some(rune::icon(c, 12.0).color(style::faint())))
+}
+
+/// A section's heading: a click folds it. `trailing` (an add button, say) ends the row.
+/// Returns the heading and whether the section is open.
+pub(crate) fn heading(s: &State, label: &str, n: usize, trailing: Option<El>) -> (El, bool) {
+    let key = format!("section:{label}");
+    let open = !s.folded.contains(&key);
+    let k2 = key.clone();
+    let mut r = row()
+        .key(key)
         .w_full()
         .h(ROW_H)
-        .mt(8.0)
-        .px(GUTTER)
+        .mt(6.0)
+        .pl(GUTTER)
+        .pr(if trailing.is_some() { style::EDGE } else { GUTTER })
         .gap(ICON_GAP)
         .items_center()
+        .on_press(move |s: &mut State| s.toggle_fold(&k2))
+        .child(chevron(open))
         .child(style::label(label))
         .child(el().grow(1.0))
-        .child(style::count(n))
+        .child(style::count(n));
+    if let Some(t) = trailing {
+        r = r.child(t);
+    }
+    (r, open)
 }
 
 /// The icon column at the start of a ref row, so names line up under the page labels.
@@ -71,23 +99,37 @@ pub(crate) fn slot(content: Option<El>) -> El {
     }
 }
 
-/// A ref's row: its name, a click jumps to its commit. The checked-out branch is bold, with a
-/// check in its icon column.
-pub(crate) fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> El {
-    let target = name.to_string();
-    let mark = strong.then(|| rune::icon(&rune_kit::glyphs::CHECK_SMALL, ICON).color(style::accent()));
+/// A ref's row showing `display` (a folder's branch shows its last part), with `icon` in the
+/// icon column unless it is checked out, and moved in by `indent`.
+pub(crate) fn ref_row_as(
+    key: String,
+    target: &str,
+    display: &str,
+    icon: Option<&'static rune::Icon>,
+    indent: f32,
+    strong: bool,
+    t: &tok::Theme,
+) -> El {
+    let target = target.to_string();
+    let mark = if strong {
+        Some(rune::icon(&rune_kit::glyphs::CHECK_SMALL, ICON).color(t.text))
+    } else {
+        icon.map(|i| style::glyph(i, style::faint()))
+    };
     row()
         .key(key)
         .w_full()
         .h(ROW_H)
-        .px(GUTTER)
+        .pl(GUTTER + indent)
+        .pr(GUTTER)
         .gap(ICON_GAP)
         .items_center()
+        .hover(style::raised())
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.jump_to(&target, tx))
         .child(slot(mark))
         .child(
             col().grow(1.0).min_w(0.0).child(
-                text(name.to_string())
+                text(display.to_string())
                     .font(if strong { style::STRONG } else { style::BODY })
                     .color(if strong { t.text } else { style::dim() })
                     .truncate(),
@@ -95,11 +137,12 @@ pub(crate) fn ref_row(key: String, name: &str, strong: bool, t: &tok::Theme) -> 
         )
 }
 
-fn branch_row(s: &State, name: &str, is_head: bool, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+fn branch_row(s: &State, b: &gitux_git::Branch, display: &str, indent: f32, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let (name, is_head) = (b.name.as_str(), b.is_head);
     if let Some((_, edit)) = s.refs_ui.renaming.as_ref().filter(|(b, _)| b == name) {
         return crate::refs_menu::rename_row(edit, t);
     }
-    let mut item = ref_row(format!("branch:{name}"), name, is_head, t);
+    let mut item = ref_row_as(format!("branch:{name}"), name, display, Some(&icons::BRANCH), indent, is_head, t);
     if let Some(counts) = crate::refs_menu::tracking_counts(s, name) {
         item = item.child(counts);
     }
@@ -181,6 +224,44 @@ pub fn title(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     crate::repos::switcher(s, title.child(branch), k, layer)
 }
 
+/// The local branches: a name with a slash goes in a folder named for its first part, as
+/// `feature/login` under `feature`. Folders come first, then loose branches, each in order.
+fn branches(s: &State, mut out: El, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let mut folders: Vec<&str> = s.branches.iter().filter_map(|b| b.name.split_once('/').map(|(f, _)| f)).collect();
+    folders.sort_unstable();
+    folders.dedup();
+    let step = ICON + ICON_GAP;
+    for folder in folders {
+        let key = format!("folder:{folder}");
+        let open = !s.folded.contains(&key);
+        let inside: Vec<_> = s.branches.iter().filter(|b| b.name.split_once('/').is_some_and(|(f, _)| f == folder)).collect();
+        let k2 = key.clone();
+        out = out.child(
+            row()
+                .key(key)
+                .w_full()
+                .h(ROW_H)
+                .px(GUTTER)
+                .gap(ICON_GAP)
+                .items_center()
+                .hover(style::raised())
+                .on_press(move |s: &mut State| s.toggle_fold(&k2))
+                .child(chevron(open))
+                .child(style::glyph(&icons::FOLDER, style::faint()))
+                .child(col().grow(1.0).min_w(0.0).child(text(folder.to_string()).font(style::BODY).color(style::dim()).truncate()))
+                .child(style::count(inside.len())),
+        );
+        for b in inside.into_iter().filter(|_| open) {
+            let leaf = b.name.split_once('/').map_or(b.name.as_str(), |(_, l)| l);
+            out = out.child(branch_row(s, b, leaf, step, k, t, layer));
+        }
+    }
+    for b in s.branches.iter().filter(|b| !b.name.contains('/')) {
+        out = out.child(branch_row(s, b, &b.name, 0.0, k, t, layer));
+    }
+    out
+}
+
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let shell = col().key("sidebar").w(s.widths.get(crate::layout::Pane::Sidebar)).h_full().min_h(0.0);
     if s.error.is_some() {
@@ -188,20 +269,23 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     }
     let changed = s.status.staged.len() + s.status.unstaged.len();
 
-    let mut refs = col().key("refs").w_full().pb(12.0).child(heading("Branches", s.branches.len()));
-    for b in &s.branches {
-        refs = refs.child(branch_row(s, &b.name, b.is_head, k, t, layer));
+    let (head, open) = heading(s, "Branches", s.branches.len(), None);
+    let mut refs = col().key("refs").w_full().pb(12.0).child(head);
+    if open {
+        refs = branches(s, refs, k, t, layer);
     }
     refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
     if !s.stashes.is_empty() {
-        refs = refs.child(heading("Stashes", s.stashes.len()));
-        for stash in &s.stashes {
+        let (head, open) = heading(s, "Stashes", s.stashes.len(), None);
+        refs = refs.child(head);
+        for stash in s.stashes.iter().filter(|_| open) {
             refs = refs.child(stash_row(s, stash, k, layer));
         }
     }
     if !s.tags.is_empty() {
-        refs = refs.child(heading("Tags", s.tags.len()));
-        for tag in &s.tags {
+        let (head, open) = heading(s, "Tags", s.tags.len(), None);
+        refs = refs.child(head);
+        for tag in s.tags.iter().filter(|_| open) {
             refs = refs.child(crate::refs_menu::tag_row(s, tag, k, t, layer));
         }
     }

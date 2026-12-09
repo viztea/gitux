@@ -123,6 +123,8 @@ struct State {
     /// The change shown on the Local Changes page.
     selected_change: Option<(Side, String)>,
     commit_message: TextEdit,
+    /// The commit message's description, under the summary line in `commit_message`.
+    commit_body: TextEdit,
     /// The last git command's failure, shown in a bar until dismissed.
     notice: Option<String>,
     /// Watches the working tree and git directory; dropping it stops the events.
@@ -186,6 +188,8 @@ struct State {
     refs_ui: refs_menu::RefsUi,
     /// Pane widths the user dragged; the window's, shared by every tab.
     widths: layout::Widths,
+    /// Folded sidebar sections (`section:Branches`) and branch folders (`folder:feature`).
+    folded: std::collections::HashSet<String>,
 }
 
 impl State {

@@ -74,6 +74,7 @@ impl State {
         self.recent_path = from.recent_path.take();
         self.waker = from.waker.take();
         self.widths = from.widths.clone();
+        self.folded = from.folded.clone();
     }
 
     /// Makes `next` the visible repository, parking the current one in tab `park` (when it

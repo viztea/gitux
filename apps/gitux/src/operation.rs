@@ -5,7 +5,7 @@
 
 use gitux_git::{ChangeKind, FileChange, Operation, OperationKind, Take};
 use rune::tok;
-use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{El, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, MenuItem, context_menu};
 
 use crate::confirm::Confirm;
@@ -41,16 +41,16 @@ impl State {
         if merging && self.in_progress.prefilled.is_none() {
             let msg = self.repo.as_ref().and_then(|r| r.merge_message());
             if let Some(msg) = msg
-                && self.commit_message.text.trim().is_empty()
+                && self.message_text().is_empty()
                 && !self.amend
             {
-                self.commit_message = TextEdit::new(msg.clone());
-                self.in_progress.prefilled = Some(msg);
+                self.set_message(&msg);
+                self.in_progress.prefilled = Some(self.message_text());
             }
         } else if !merging && let Some(msg) = self.in_progress.prefilled.take()
-            && self.commit_message.text == msg
+            && self.message_text() == msg
         {
-            self.commit_message = TextEdit::default();
+            self.clear_message();
         }
         self.in_progress.op = op;
 
@@ -70,9 +70,9 @@ impl State {
     /// Goes on with the operation. A merge commits with the commit box's message (git's own
     /// when the box is empty).
     pub(crate) fn continue_operation(&mut self) {
-        let message = self.commit_message.text.clone();
+        let message = self.message_text();
         if self.run(|r| r.continue_operation(Some(&message))) {
-            self.commit_message = TextEdit::default();
+            self.clear_message();
             self.in_progress.prefilled = None;
         }
     }
@@ -409,7 +409,7 @@ mod tests {
         press(&mut rt, "menu:mark-resolved");
         assert!(conflicts(&rt).is_empty());
 
-        rt.update(|s, _| s.commit_message = TextEdit::new("Merge feature, keeping main"));
+        rt.update(|s, _| s.commit_message = rune::TextEdit::new("Merge feature, keeping main"));
         rt.frame(1.0 / 60.0);
         press(&mut rt, "commit");
         assert_eq!(rt.state.notice, None, "nothing staged is fine for a merge");

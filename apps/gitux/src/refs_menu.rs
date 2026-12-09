@@ -21,7 +21,7 @@ use rune_kit::{Button, ButtonVariant, Checkbox, Dialog, Kit, MenuEntry, MenuItem
 
 use crate::State;
 use crate::confirm::Confirm;
-use crate::style::{self, EDGE, GUTTER, ICON, ICON_GAP, ROW_H};
+use crate::style::{self, GUTTER, ICON, ICON_GAP, ROW_H};
 use crate::{icons, sidebar};
 
 /// Which toolbar popover is open.
@@ -555,23 +555,12 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
 }
 
 /// A "Remotes" heading with a trailing add button.
-fn remotes_heading(n: usize, k: &Kit) -> El {
+fn remotes_heading(s: &State, n: usize, k: &Kit) -> El {
     let add = style::icon_button(&rune_kit::glyphs::PLUS, "Add remote")
         .on_press(|s: &mut State| s.refs_ui.dialog = Some(RefDialog::AddRemote { name: focused(""), url: TextEdit::default() }))
         .build(k)
         .key("remote-add");
-    row()
-        .w_full()
-        .h(ROW_H)
-        .mt(8.0)
-        .pl(GUTTER)
-        .pr(EDGE)
-        .gap(ICON_GAP)
-        .items_center()
-        .child(style::label("Remotes"))
-        .child(el().grow(1.0))
-        .child(style::count(n))
-        .child(add)
+    sidebar::heading(s, "Remotes", n, Some(add)).0
 }
 
 /// The remote's row: a disclosure chevron and its name; a click folds its branches.
@@ -641,14 +630,18 @@ fn remote_branch_row(full: &str, short: &str) -> El {
         .on_double_press(move |s: &mut State| {
             s.run(|repo| repo.checkout_remote(&checkout));
         })
-        .child(sidebar::slot(None))
+        .hover(style::raised())
+        .child(sidebar::slot(Some(style::glyph(&icons::BRANCH, style::faint()))))
         .child(col().grow(1.0).min_w(0.0).child(text(short.to_string()).font(style::BODY).color(style::dim()).truncate()))
 }
 
 /// The Remotes section: the heading with its add button, then each remote and, unless folded,
 /// its branches.
 pub fn remotes_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut out = col().key("remotes").w_full().child(remotes_heading(s.refs_info.remotes.len(), k));
+    let mut out = col().key("remotes").w_full().child(remotes_heading(s, s.refs_info.remotes.len(), k));
+    if s.folded.contains("section:Remotes") {
+        return out;
+    }
     let mut names: Vec<(&str, &str)> = s.refs_info.remotes.iter().map(|r| (r.name.as_str(), r.url.as_str())).collect();
     // Remote-tracking branches of a remote that is no longer configured still get a group.
     for rb in &s.remotes {
@@ -678,7 +671,7 @@ type Handler = Box<dyn Fn(&mut State)>;
 /// A tag's row with its context menu.
 pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let n = tag.to_string();
-    let item = sidebar::ref_row(format!("tag:{tag}"), tag, false, t)
+    let item = sidebar::ref_row_as(format!("tag:{tag}"), tag, tag, Some(&icons::TAG), 0.0, false, t)
         .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.refs_ui.tag_menu = Some((n.clone(), at)));
     let point = s.refs_ui.tag_menu.as_ref().filter(|(x, _)| x == tag).map(|(_, at)| *at);
     if point.is_none() {

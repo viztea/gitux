@@ -54,3 +54,4 @@ glyph!(TAKE_BOTH, "take-both", r#"<path d="M2.5 4.5 6.5 8l-4 3.5"/><path d="M13.
 glyph!(RESOLVED, "resolved", r#"<path d="M3 8.5 6.5 12 13 4.5"/>"#);
 glyph!(SKIP, "skip", r#"<path d="M3.5 3.5 9.5 8l-6 4.5z"/><path d="M12.5 3.5v9"/>"#);
 glyph!(ABORT, "abort", r#"<circle cx="8" cy="8" r="5.5"/><path d="M6 6l4 4M10 6l-4 4"/>"#);
+glyph!(FOLDER, "folder", r#"<path d="M2.5 4.5v8h11v-6.5h-6l-1.5-1.5z"/>"#);

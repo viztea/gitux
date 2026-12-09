@@ -5,7 +5,7 @@
 
 use gitux_git::{FileChange, Side};
 use rune::tok;
-use rune::{Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+use rune::{oklch, Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
 
 use crate::confirm::Confirm;
@@ -13,7 +13,42 @@ use crate::style::{self, EDGE, GUTTER, ICON_GAP, ROW_H};
 use crate::icons;
 use crate::{State, detail};
 
+/// A commit message as summary line and description, the blank line between them dropped.
+pub(crate) fn split_message(msg: &str) -> (String, String) {
+    let msg = msg.trim();
+    match msg.split_once('\n') {
+        Some((summary, body)) => (summary.trim_end().to_string(), body.trim().to_string()),
+        None => (msg.to_string(), String::new()),
+    }
+}
+
+/// The message git gets: the summary, then a blank line and the description when there is one.
+pub(crate) fn join_message(summary: &str, body: &str) -> String {
+    let (summary, body) = (summary.trim(), body.trim());
+    if body.is_empty() { summary.to_string() } else { format!("{summary}\n\n{body}") }
+}
+
+/// The summary line's length past which git tools start cutting it.
+const SUMMARY_MAX: usize = 72;
+
 impl State {
+    /// The commit box's whole message.
+    pub(crate) fn message_text(&self) -> String {
+        join_message(&self.commit_message.text, &self.commit_body.text)
+    }
+
+    /// Fills the commit box with `msg`.
+    pub(crate) fn set_message(&mut self, msg: &str) {
+        let (summary, body) = split_message(msg);
+        self.commit_message = TextEdit::new(summary);
+        self.commit_body = TextEdit::new(body);
+    }
+
+    pub(crate) fn clear_message(&mut self) {
+        self.commit_message = TextEdit::default();
+        self.commit_body = TextEdit::default();
+    }
+
     /// Shows the diff of the change at `path` on `side`.
     pub(crate) fn select_change(&mut self, side: Side, path: &str) {
         let Some(repo) = &self.repo else { return };
@@ -63,8 +98,8 @@ impl State {
     /// Commits what's staged with the message in the commit box, then clears it. When amending,
     /// replaces HEAD instead, so nothing staged is fine: that just rewords it.
     pub(crate) fn commit(&mut self) {
-        let message = self.commit_message.text.trim().to_string();
-        if message.is_empty() {
+        let message = self.message_text();
+        if self.commit_message.text.trim().is_empty() {
             self.notice = Some("Write a commit message first.".into());
             return;
         }
@@ -74,7 +109,7 @@ impl State {
             return;
         }
         if self.run(|r| r.create_commit(&message, amend)) {
-            self.commit_message = Default::default();
+            self.clear_message();
             self.amend = false;
         }
     }
@@ -89,14 +124,13 @@ impl State {
                 return;
             };
             self.amend = true;
-            if self.commit_message.text.trim().is_empty() {
-                self.commit_message = TextEdit::default();
-                self.commit_message.text = head;
+            if self.message_text().is_empty() {
+                self.set_message(&head);
             }
         } else {
             self.amend = false;
-            if head.is_some_and(|h| h == self.commit_message.text) {
-                self.commit_message = TextEdit::default();
+            if head.is_some_and(|h| { let (a, b) = split_message(&h); join_message(&a, &b) == self.message_text() }) {
+                self.clear_message();
             }
         }
     }
@@ -113,9 +147,15 @@ impl State {
 
 fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let (letter, color) = detail::badge(f.kind);
-    let path = match &f.from {
-        Some(from) => format!("{from} → {}", f.path),
-        None => f.path.clone(),
+    // The name reads first; its folder follows, dimmed, giving way from the left when space
+    // runs out. A rename shows where it came from instead.
+    let (dir, name) = match f.path.rsplit_once('/') {
+        Some((dir, name)) => (dir.to_owned(), name.to_owned()),
+        None => (String::new(), f.path.clone()),
+    };
+    let dir = match &f.from {
+        Some(from) => format!("from {from}"),
+        None => dir,
     };
     let selected = s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == f.path);
     let (p1, p2, p3) = (f.path.clone(), f.path.clone(), f.path.clone());
@@ -127,6 +167,12 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         Side::Unstaged => "unstaged",
         Side::Staged => "staged",
     };
+    // The stage button shows on the row under the pointer and the selected one.
+    let button = style::icon_button(icon, action)
+        .on_press(move |s: &mut State| s.toggle_stage(side, &p3))
+        .build(k)
+        .key(format!("{side_key}-action:{}", f.path));
+    let button = if selected { button } else { button.group_opacity(0.0, 1.0) };
     let mut item = row()
         .key(format!("{side_key}:{}", f.path))
         .w_full()
@@ -135,16 +181,16 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         .pl(GUTTER)
         .pr(EDGE)
         .items_center()
+        .hover_group()
         .on_press(move |s: &mut State| s.select_change(side, &p1))
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
         .child(detail::badge_el(letter, color))
-        .child(col().grow(1.0).min_w(0.0).child(text(path).font(style::BODY).color(t.text).truncate_middle()))
-        .child(
-            style::icon_button(icon, action)
-                .on_press(move |s: &mut State| s.toggle_stage(side, &p3))
-                .build(k)
-                .key(format!("{side_key}-action:{}", f.path)),
-        );
+        .child(text(name).font(style::BODY).color(t.text).truncate())
+        .child(text(dir).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink().grow(1.0))
+        .child(button);
+    if !selected {
+        item = item.hover(style::raised());
+    }
     if selected {
         item = style::selected(item);
     }
@@ -179,8 +225,8 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
 fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let files = s.status.side(side);
     let (title, all, all_icon, key) = match side {
-        Side::Unstaged => ("Unstaged", "Stage all", &icons::STAGE_ALL, "unstaged"),
-        Side::Staged => ("Staged", "Unstage all", &icons::UNSTAGE_ALL, "staged"),
+        Side::Unstaged => ("Unstaged changes", "Stage all", &icons::STAGE_ALL, "unstaged"),
+        Side::Staged => ("Staged changes", "Unstage all", &icons::UNSTAGE_ALL, "staged"),
     };
     let mut header = row()
         .w_full()
@@ -229,21 +275,53 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list))
 }
 
+/// Ctrl+Enter in either commit field commits.
+fn commit_keys(s: &mut State, k: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if k.key == Key::Enter && k.mods.cmd {
+        s.commit();
+        return true;
+    }
+    false
+}
+
+/// A field in the commit box: a sunken well with a hairline.
+fn well(field: El) -> El {
+    col().w_full().px(8.0).py(5.0).fill(style::bg()).border(1.0, style::line()).child(field)
+}
+
+/// The commit box: a summary line with its length, the description under it, then Amend and
+/// the commit button.
 fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
-    let field = text_input(&s.commit_message, style::BODY)
+    let summary = text_input(&s.commit_message, style::BODY)
         .key("commit-message")
-        .label("Commit message")
-        .placeholder("Summary, blank line, details. Ctrl+Enter commits.", style::faint())
+        .label("Commit summary")
+        .placeholder("Summary", style::faint())
         .color(t.text)
         .w_full()
         .on_edit(|s: &mut State| &mut s.commit_message)
-        .on_key_preview(|s: &mut State, k, _| {
-            if k.key == Key::Enter && k.mods.cmd {
-                s.commit();
+        .on_key_preview(|s: &mut State, k, tx| {
+            // The summary is one line: Enter goes on to the description.
+            if k.key == Key::Enter && !k.mods.cmd && !k.mods.shift {
+                s.commit_message.focused = false;
+                s.commit_body.focused = true;
                 return true;
             }
-            false
+            commit_keys(s, k, tx)
         });
+    let body = text_input(&s.commit_body, style::BODY)
+        .key("commit-body")
+        .label("Commit description")
+        .placeholder("Description", style::faint())
+        .color(t.text)
+        .w_full()
+        .on_edit(|s: &mut State| &mut s.commit_body)
+        .on_key_preview(commit_keys);
+    let used = s.commit_message.text.chars().count();
+    let length = text(if used == 0 { String::new() } else { used.to_string() })
+        .key("commit-length")
+        .font(style::MONO_SMALL)
+        .color(if used > SUMMARY_MAX { oklch(0.78, 0.15, 75.0) } else { style::faint() })
+        .help(format!("Summaries read best under {SUMMARY_MAX} characters"));
     let staged = s.status.staged.len();
     let label = match (s.amend, staged) {
         (true, _) => "Amend Last Commit".to_string(),
@@ -256,15 +334,18 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
     col()
         .key("commit-box")
         .w_full()
-        .gap(8.0)
+        .gap(6.0)
         .px(GUTTER)
-        .py(GUTTER)
-        .child(style::label("Commit"))
-        .child(col().w_full().px(8.0).py(6.0).fill(style::bg()).border(1.0, style::line()).child(auto_grow(field, 3, 10)))
+        .pt(8.0)
+        .pb(GUTTER)
+        .child(row().w_full().h(ROW_H).items_center().child(style::label("Commit")).child(el().grow(1.0)).child(length))
+        .child(well(summary))
+        .child(well(auto_grow(body, 3, 10)))
         .child(
             row()
                 .w_full()
                 .h(24.0)
+                .mt(2.0)
                 .items_center()
                 .child(
                     Checkbox::new(s.amend)
@@ -313,4 +394,19 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
         .child(style::island(left))
         .child(crate::layout::grip(crate::layout::Pane::Changes))
         .child(style::island(right.self_stretch()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join_message, split_message};
+
+    #[test]
+    fn a_message_splits_into_summary_and_description_and_back() {
+        assert_eq!(split_message("Fix it\n\nBecause.\nMore."), ("Fix it".into(), "Because.\nMore.".into()));
+        assert_eq!(split_message("  Only a summary \n"), ("Only a summary".into(), String::new()));
+        assert_eq!(join_message("Fix it", "Because."), "Fix it\n\nBecause.");
+        assert_eq!(join_message(" Fix it ", "  "), "Fix it");
+        let (a, b) = split_message("Merge branch 'x'\n\n# Conflicts:\n#\ta.txt\n");
+        assert_eq!(join_message(&a, &b), "Merge branch 'x'\n\n# Conflicts:\n#\ta.txt");
+    }
 }
