@@ -304,6 +304,7 @@ impl State {
         self.clear_diff();
         self.detail = Some(detail);
         self.shown_stash = Some(i);
+        self.open_first_change();
     }
 }
 

@@ -227,27 +227,14 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
             list = list.child(file_row(s, d, i, None, t, k, layer));
         }
     }
-    // The panel's ×, quiet at the start of its header, in the same place whatever the right
-    // side shows.
-    let close = row()
-        .key("commit-close")
-        .size(22.0, 22.0)
-        .center()
-        .radius(4.0)
-        .help("Close commit (Esc)")
-        .hover(style::raised())
-        .paint_contained_self()
-        .child(rune::icon(&icons::CLOSE, style::ICON).color(style::dim()))
-        .on_press(|s: &mut State| s.close_commit());
     let header = row()
         .w_full()
         .h(style::STRIP_H)
-        .pl(style::GUTTER - 4.0)
+        .pl(style::GUTTER)
         .pr(style::GUTTER)
         .gap(4.0)
         .items_center()
         .fill(style::panel())
-        .child(close)
         .child(style::label(&count))
         .child(el().grow(1.0))
         .child(line_counts(adds, dels))
@@ -378,17 +365,96 @@ impl State {
     }
 }
 
+/// The commit panel's tabs, as Fork has them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CommitTab {
+    /// The message and metadata.
+    Commit,
+    /// The files it changed beside the picked file's diff.
+    #[default]
+    Changes,
+    /// Every file in its tree, and the picked one's contents.
+    Tree,
+}
+
+/// The strip over the panel: close, the tabs, and who made the commit and when.
+fn strip(s: &State, d: &CommitDetail) -> El {
+    let close = row()
+        .key("commit-close")
+        .size(22.0, 22.0)
+        .center()
+        .radius(4.0)
+        .help("Close commit (Esc)")
+        .hover(style::raised())
+        .paint_contained_self()
+        .child(rune::icon(&icons::CLOSE, style::ICON).color(style::dim()))
+        .on_press(|s: &mut State| s.close_commit());
+    let tab = |key: &str, label: &str, tab: CommitTab| {
+        let on = s.commit_tab == tab;
+        let r = row()
+            .key(format!("commit-tab:{key}"))
+            .h(22.0)
+            .px(10.0)
+            .radius(4.0)
+            .center()
+            .on_press(move |s: &mut State| {
+                s.commit_tab = tab;
+                if tab == CommitTab::Changes && s.selected_file.is_none() {
+                    s.open_first_change();
+                }
+            })
+            .child(text(label.to_string()).font(style::BODY).color(if on { style::text() } else { style::dim() }));
+        if on { r.fill(style::raised()) } else { r.hover(style::raised()) }
+    };
+    let subject = d.message.lines().next().unwrap_or_default().to_string();
+    row()
+        .key("commit-strip")
+        .w_full()
+        .h(30.0)
+        .px(4.0)
+        .gap(4.0)
+        .items_center()
+        .child(close)
+        .child(tab("commit", "Commit", CommitTab::Commit))
+        .child(tab("changes", "Changes", CommitTab::Changes))
+        .child(tab("tree", "File Tree", CommitTab::Tree))
+        .child(el().w(12.0))
+        .child(crate::history::avatar(&d.author.name, 16.0))
+        .child(text(d.author.name.clone()).font(style::BODY).color(style::text()).truncate().min_w(0.0).shrink())
+        .child(text(d.id.chars().take(9).collect::<String>()).font(style::MONO).color(style::faint()))
+        .child(text(long_time(d.author.time)).font(style::BODY).color(style::faint()))
+        .child(text(subject).font(style::BODY).color(style::dim()).truncate().min_w(0.0).shrink().grow(1.0))
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let pane = row().key("detail").w_full().min_h(0.0);
+    let pane = col().key("detail").w_full().min_h(0.0);
     let d = match &s.detail {
         Some(Ok(d)) => d,
         Some(Err(e)) => return style::island(pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary))),
         None => return pane,
     };
     let k = style::kit(cx.system_dark());
-    let right = match s.selected_file {
-        Some(_) => diff(s, &k, t, layer),
-        None => info(s, d, t, &k),
+    let body = match s.commit_tab {
+        CommitTab::Commit => row().w_full().grow(1.0).min_h(0.0).child(style::island(info(s, d, t, &k).self_stretch())),
+        CommitTab::Changes => {
+            let right = match s.selected_file {
+                Some(_) => diff(s, &k, t, layer),
+                None => col()
+                    .key("detail-diff")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .center()
+                    .child(text("Select a file to see its changes").font(style::BODY).color(style::faint())),
+            };
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(style::island(files(s, d, t, &k, layer)))
+                .child(crate::layout::grip(crate::layout::Pane::Files))
+                .child(style::island(right.self_stretch()))
+        }
+        CommitTab::Tree => crate::commit_tree::view(s, &d.id, &k, layer),
     };
-    pane.child(style::island(files(s, d, t, &k, layer))).child(crate::layout::grip(crate::layout::Pane::Files)).child(style::island(right.self_stretch()))
+    pane.child(strip(s, d)).child(body)
 }

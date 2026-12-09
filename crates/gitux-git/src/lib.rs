@@ -658,6 +658,22 @@ mod tests {
     }
 
     #[test]
+    fn a_commits_tree_lists_its_files_and_reads_them() {
+        let s = Scratch::new("tree");
+        std::fs::create_dir_all(s.0.join("src")).unwrap();
+        std::fs::write(s.0.join("src/lib.rs"), "one").unwrap();
+        std::fs::write(s.0.join("README"), "hi").unwrap();
+        s.git(&["add", "-A"]);
+        s.git(&["commit", "-qm", "one"]);
+        std::fs::write(s.0.join("src/lib.rs"), "two").unwrap();
+        s.git(&["commit", "-qam", "two"]);
+        let repo = Repo::discover(&s.0).unwrap();
+        assert_eq!(repo.tree_paths("HEAD").unwrap(), ["README", "src/lib.rs"]);
+        assert_eq!(repo.file_at("HEAD~1", "src/lib.rs").unwrap(), b"one");
+        assert_eq!(repo.file_at("HEAD", "src/lib.rs").unwrap(), b"two");
+    }
+
+    #[test]
     fn ignore_patterns_preview_and_append_once() {
         let s = Scratch::new("ignore");
         std::fs::write(s.0.join("kept.rs"), "x").unwrap();

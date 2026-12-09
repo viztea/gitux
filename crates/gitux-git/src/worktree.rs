@@ -247,6 +247,17 @@ impl Repo {
         run_git(self.root(), args, stdin)
     }
 
+    /// Every file in commit `rev`'s tree, sorted by path.
+    pub fn tree_paths(&self, rev: &str) -> Result<Vec<String>, Error> {
+        let out = self.git(&["ls-tree", "-r", "--name-only", "-z", rev], None)?;
+        Ok(out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
+    }
+
+    /// File `path` as it is in commit `rev`.
+    pub fn file_at(&self, rev: &str, path: &str) -> Result<Vec<u8>, Error> {
+        self.git(&["cat-file", "blob", &format!("{rev}:{path}")], None)
+    }
+
     /// The files `pattern` would ignore, as `.gitignore` reads it from the repository's root:
     /// untracked files it would hide, and tracked ones it matches (which stay tracked until
     /// they leave the index). At most `limit` of each.

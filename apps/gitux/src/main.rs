@@ -20,6 +20,7 @@ mod operation;
 mod refs_menu;
 mod layout;
 mod modal;
+mod commit_tree;
 mod ignore;
 mod diff_tools;
 mod branch_picker;
@@ -143,6 +144,11 @@ struct State {
     worktrees: Vec<gitux_git::Worktree>,
     /// The stash whose changes show in the commit panel.
     shown_stash: Option<usize>,
+    /// Which of the commit panel's tabs shows.
+    commit_tab: detail::CommitTab,
+    /// The file picked in the commit panel's File Tree, kept from commit to commit.
+    tree_pick: Option<String>,
+    tree_cache: commit_tree::Cache,
     /// The toolbar's repository actions menu is open.
     actions_menu: bool,
     /// Manage Git Ignore, while it is open.
@@ -511,6 +517,16 @@ impl State {
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.selected_file = None;
         self.clear_diff();
+        self.open_first_change();
+    }
+
+    /// On the Changes tab a commit opens on its first file's diff, as Fork's does.
+    pub(crate) fn open_first_change(&mut self) {
+        if self.commit_tab == detail::CommitTab::Changes
+            && matches!(&self.detail, Some(Ok(d)) if !d.files.is_empty())
+        {
+            self.toggle_file(0);
+        }
     }
 
     /// Shows the diff of file `i` of the selected commit, or goes back to the commit info when
@@ -965,6 +981,7 @@ mod tests {
         press(&mut rt, &format!("commit:{first}"));
         let Some(Ok(d)) = &rt.state.detail else { panic!("detail loads") };
         assert!(d.files.iter().any(|f| d.stats.contains_key(&f.path)), "line counts for the changed files");
+        press(&mut rt, "commit-tab:commit");
         press(&mut rt, &format!("parent:{parent}"));
         assert_eq!(rt.state.selected, Some(at));
     }
@@ -1035,17 +1052,27 @@ mod tests {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
         rt.frame(0.0);
-        assert!(rt.find("detail-info").is_some());
+        assert!(rt.find("detail-info").is_none(), "Changes is the first tab");
 
-        press(&mut rt, &format!("file:{path}"));
-        assert_eq!(rt.state.selected_file, Some(0));
+        assert_eq!(rt.state.selected_file, Some(0), "the first file's diff opens");
         assert_eq!(rt.state.diff.files().len(), 1);
         assert!(rt.state.diff_error.is_none());
-        assert!(rt.find("detail-info").is_none(), "the diff takes the info's place");
 
         press(&mut rt, &format!("file:{path}"));
         assert_eq!(rt.state.selected_file, None);
+        press(&mut rt, &format!("file:{path}"));
+        assert_eq!(rt.state.selected_file, Some(0));
+
+        // The Commit tab shows the message; File Tree lists the tree and shows a file from it.
+        press(&mut rt, "commit-tab:commit");
         assert!(rt.find("detail-info").is_some());
+        press(&mut rt, "commit-tab:tree");
+        assert!(rt.find("folder-row:tree:apps/gitux").is_some(), "folders start shut");
+        assert!(rt.find("folder-row:tree:apps/gitux/src").is_none());
+        press(&mut rt, "folder-row:tree:apps/gitux");
+        press(&mut rt, "tree-file:apps/gitux/Cargo.toml");
+        assert_eq!(rt.state.tree_pick.as_deref(), Some("apps/gitux/Cargo.toml"));
+        assert!(rt.find("line:0").is_some(), "the file's lines show");
     }
 
     /// A throwaway repository with one commit on `main`, a branch `other`, an edited file and an

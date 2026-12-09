@@ -79,7 +79,8 @@ pub(crate) fn fold_key(scope: &str, path: &str) -> String {
 /// (a stage button, say) ends the row and shows on hover.
 pub(crate) fn folder_row(s: &State, scope: &str, path: &str, name: &str, depth: usize, files: usize, trailing: Option<El>) -> El {
     let key = fold_key(scope, path);
-    let open = !s.folded.contains(&key);
+    // The commit's File Tree starts shut, so there a fold key marks a folder open.
+    let open = s.folded.contains(&key) == (scope == "tree");
     let chevron = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_RIGHT };
     let k2 = key.clone();
     let mut r = row()
