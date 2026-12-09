@@ -1874,6 +1874,30 @@ mod tests {
     }
 
     #[test]
+    fn switching_tabs_moves_none_of_them() {
+        let (a, b, c) = (Scratch::new("still-a"), Scratch::new("still-b"), Scratch::new("still-c"));
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(a.0.clone());
+        s.adopt_current_tab();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        rt.update(|s, _| s.open_repo(&b.0));
+        rt.update(|s, _| s.open_repo(&c.0));
+        rt.frame(1.0 / 60.0);
+        let rects = |rt: &Runtime<State>| -> Vec<[f32; 4]> {
+            (0..3)
+                .map(|i| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(&format!("tab:{i}"))).unwrap().rect)
+                .collect()
+        };
+        let before = rects(&rt);
+        for i in [0, 1, 2, 0] {
+            press(&mut rt, &format!("tab:{i}"));
+            assert_eq!(rt.state.active_tab, i);
+            assert_eq!(rects(&rt), before, "tab {i} active moves no tab");
+        }
+    }
+
+    #[test]
     fn tabs_keep_each_repository_as_it_was_left() {
         let first = Scratch::new("tabs-a");
         let second = Scratch::new("tabs-b");

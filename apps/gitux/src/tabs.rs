@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rune::{El, col, el, oklch, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Kit, Popover};
 
 use crate::{State, icons, repos, style};
@@ -245,17 +245,6 @@ impl State {
     }
 }
 
-/// A tile with the repository's initial, in a colour picked from its name, so tabs are told
-/// apart at a glance.
-fn tile(name: &str, on: bool) -> El {
-    let hue = style::hue(name);
-    let initial = name.chars().find(|c| c.is_alphanumeric()).map_or('?', |c| c.to_ascii_uppercase());
-    el().size(18.0, 18.0)
-        .radius(4.0)
-        .center()
-        .fill(oklch(0.62, 0.13, hue).alpha(if on { 0.32 } else { 0.18 }))
-        .child(text(initial.to_string()).font(rune::TextStyle::new(10.5, 700.0)).color(oklch(0.86, 0.10, hue)))
-}
 
 /// What a tab shows of its repository: the branch and whether anything is uncommitted. The
 /// active tab reads the window; a parked one its saved state; one never opened, nothing.
@@ -269,69 +258,59 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
 
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
-    let name = if on { s.name.clone() } else { t.name() };
     let (_, dirty) = summary(s, i, t);
     let close = el()
         .key(format!("tab-close:{i}"))
-        .size(18.0, 18.0)
-        .radius(4.0)
+        .size(16.0, 16.0)
+        .radius(3.0)
         .center()
         .hover(style::line())
         .label("Close tab")
         .help("Close tab (Ctrl+W)")
         .on_press(move |s: &mut State| s.close_tab(i))
         .child(rune::icon(&icons::CLOSE, 12.0).color(style::dim()));
-    // The end of the tab: the close button on the active and hovered tab; otherwise a dot when
-    // the repository has uncommitted changes.
-    let end = if on {
-        close
-    } else {
-        let dot = el().size(6.0, 6.0).radius(3.0).fill(if dirty { style::dim() } else { rune::Color::TRANSPARENT });
-        el().size(18.0, 18.0)
-            .child(el().absolute(0.0, 0.0).size(18.0, 18.0).center().child(dot).group_opacity(1.0, 0.0))
-            .child(close.absolute(0.0, 0.0).group_opacity(0.0, 1.0))
-    };
-    // As wide as its name: the tile, the name and the close button.
-    let words = text(name.clone())
+    // One fixed slot at the end, the same in every state so nothing moves: a dot when the
+    // repository has uncommitted changes, the close button under the pointer.
+    let dot = el().size(6.0, 6.0).radius(3.0).fill(if dirty { style::dim() } else { rune::Color::TRANSPARENT });
+    let end = el()
+        .size(16.0, 16.0)
+        .child(el().absolute(0.0, 0.0).size(16.0, 16.0).center().child(dot).group_opacity(1.0, 0.0))
+        .child(close.absolute(0.0, 0.0).group_opacity(0.0, 1.0));
+    let words = text(t.name())
         .font(style::BODY)
         .color(if on { style::text() } else { style::dim() })
         .truncate()
         .shrink()
         .min_w(0.0)
         .max_w(220.0);
-    let mut tab = row()
+    // As wide as its name, whether or not it is the active one: only the fill and ink change.
+    let tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
         .min_w(0.0)
         .shrink()
-        .pl(5.0)
+        .pl(10.0)
         .pr(4.0)
-        .gap(8.0)
-        .radius(6.0)
+        .gap(6.0)
+        .radius(4.0)
         .items_center()
         .hover_group()
         .help(t.root.display().to_string())
         .on_middle_press(move |s: &mut State, _| s.close_tab(i))
-        .child(tile(&t.name(), on))
         .child(words)
         .child(end);
     if on {
-        tab = tab.fill(style::panel()).border(1.0, style::line());
+        tab.fill(style::raised())
     } else {
-        tab = tab.hover(style::panel().alpha(0.6)).on_press(move |s: &mut State| s.switch_tab(i));
+        tab.hover(style::panel()).on_press(move |s: &mut State| s.switch_tab(i))
     }
-    tab
 }
 
 /// The tab row: one tab per open repository and a + that opens another. The row moves the
 /// window; `window_controls` sit at its right end.
 pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut tabs = row().key("tabs").h(TAB_H).pl(style::GAP).gap(4.0).items_center().min_w(0.0).shrink();
+    let mut tabs = row().key("tabs").h(TAB_H).pl(style::GAP).gap(2.0).items_center().min_w(0.0).shrink();
     for (i, t) in s.tabs.iter().enumerate() {
-        // A hairline between two inactive tabs; none touches the active one.
-        if i > 0 && i != s.active_tab && i - 1 != s.active_tab {
-            tabs = tabs.child(el().w(1.0).h(14.0).mx(-2.0).fill(style::line()));
-        }
         tabs = tabs.child(tab(s, i, t));
     }
     let plus = style::icon_button(&rune_kit::glyphs::PLUS, "Open a repository in a new tab")
