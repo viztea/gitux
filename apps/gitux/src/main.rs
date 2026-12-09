@@ -14,6 +14,7 @@ mod lines;
 mod repos;
 mod sidebar;
 mod style;
+mod tabs;
 mod toolbar;
 
 use std::path::{Path, PathBuf};
@@ -143,6 +144,13 @@ struct State {
     recent_path: Option<PathBuf>,
     /// Whether the repository popover is open.
     repo_menu: bool,
+    /// The open repository tabs; this state is tab `active_tab`'s. Saved to `tabs_path`
+    /// (none in tests).
+    tabs: Vec<tabs::Tab>,
+    active_tab: usize,
+    tabs_path: Option<PathBuf>,
+    /// Whether the tab bar's + popover is open.
+    tab_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
 }
@@ -407,9 +415,14 @@ impl State {
 }
 
 fn startup() -> State {
+    // A path on the command line opens (or switches to) that repository; without one the last
+    // session's tabs come back as they were, falling back to the working directory.
+    let tabs_path = tabs::path();
+    let (saved, active) = tabs_path.as_deref().map(tabs::load).unwrap_or_default();
     let path = rune::extra_args()
         .first()
         .map(PathBuf::from)
+        .or_else(|| saved.get(active).cloned())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     let mut s = State::load(path);
@@ -417,11 +430,14 @@ fn startup() -> State {
     if let Some(p) = &s.recent_path {
         s.recent = repos::load(p);
     }
+    s.tabs = saved.iter().map(|r| tabs::Tab::new(r)).collect();
+    s.active_tab = active;
+    s.tabs_path = tabs_path;
+    s.adopt_current_tab();
     s.remember_repo();
     s
 }
 
-/// A date and time in the local zone, as the history and detail panes show them.
 /// The last failure, in a bar across the bottom; a click dismisses it.
 fn notice(msg: &str, t: &tok::Theme) -> El {
     row()
@@ -457,20 +473,29 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(msg) = &s.notice {
         main = main.child(island(notice(msg, &t)));
     }
-    // The title and toolbar sit on the well; the panes below are islands.
-    let mut top = row()
-        .key("top")
+    // Two rows on the well above the islands: the tab row is the window's title bar (it moves
+    // the window and ends in the window buttons); the repository row under it holds the
+    // repository switcher, lined up with the sidebar, and the toolbar.
+    let tab_row = row()
+        .key("tab-row")
+        .w_full()
+        .h(tabs::TAB_H)
+        .items_center()
+        .window_drag()
+        .child(tabs::strip(s, &k, &mut overlays))
+        .child(rune::el().grow(1.0).h(tabs::TAB_H))
+        .child(window_controls(cx.is_maximized()));
+    let mut repo_row = row()
+        .key("repo-row")
         .w_full()
         .px(GAP)
         .gap(GAP)
         .items_start()
         .child(col().w(sidebar::SIDEBAR_W).child(sidebar::title(s, &k, &t, &mut overlays)));
     if s.repo.is_some() {
-        top = top.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t)));
-    } else {
-        top = top.child(rune::el().grow(1.0).h(style::BAR_H));
+        repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t)));
     }
-    let top = top.pr(0.0).window_drag().child(window_controls(cx.is_maximized()));
+    let top = col().w_full().child(tab_row).child(repo_row);
     let panes = row()
         .key("panes")
         .w_full()
@@ -544,6 +569,12 @@ fn main() {
                     s.diff.set_selection(Some(LineRange { file: 0, start, end }));
                 }
             }),
+            ("tabs", |s| {
+                s.adopt_current_tab();
+                for name in ["rune", "site", "dotfiles"] {
+                    s.tabs.push(tabs::Tab::new(Path::new(&format!("/tmp/{name}"))));
+                }
+            }),
             ("repos", |s| {
                 s.repo_menu = true;
             }),
@@ -560,7 +591,7 @@ fn main() {
     };
     // gitux draws its own title bar: the top band moves the window and holds square window
     // buttons, on every desktop (`own_frame` replaces KDE's or X11's native frame too).
-    rune::App::new(spec).titlebar(rune::Titlebar::new(style::BAR_H).controls(false).own_frame(true)).run();
+    rune::App::new(spec).titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true)).run();
 }
 
 /// Minimise, maximise or restore, and close, square at the title bar's height.
@@ -569,7 +600,7 @@ fn window_controls(maximized: bool) -> El {
         rune::el()
             .key(key)
             .w(40.0)
-            .h(style::BAR_H)
+            .h(tabs::TAB_H)
             .center()
             .hover(hover)
             .press(hover)
@@ -622,7 +653,7 @@ mod tests {
         rt.frame(0.0);
         for key in ["window-minimize", "window-maximize", "window-close"] {
             let (x, y) = rt.find(key).expect(key);
-            assert!(y < style::BAR_H && x > 900.0, "{key} sits in the title bar's right end");
+            assert!(y < tabs::TAB_H && x > 900.0, "{key} sits in the title bar's right end");
         }
     }
 
@@ -1111,6 +1142,43 @@ mod tests {
         assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
         press(&mut rt, "confirm-ok");
         assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
+    }
+
+    #[test]
+    fn tabs_keep_each_repository_as_it_was_left() {
+        let first = Scratch::new("tabs-a");
+        let second = Scratch::new("tabs-b");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(first.0.clone());
+        s.adopt_current_tab();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let first_name = rt.state.name.clone();
+        rt.update(|s, _| s.set_page(Page::Changes));
+
+        rt.update(|s, _| s.open_repo(&second.0));
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert_eq!(rt.state.active_tab, 1, "a new repository opens in a new tab");
+        assert_ne!(rt.state.name, first_name);
+        assert_eq!(rt.state.page, Page::History, "the new tab starts fresh");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("tab:0").is_some() && rt.find("tab:1").is_some());
+
+        press(&mut rt, "tab:0");
+        assert_eq!(rt.state.active_tab, 0);
+        assert_eq!(rt.state.name, first_name);
+        assert_eq!(rt.state.page, Page::Changes, "the first tab comes back as it was left");
+        assert!(rt.state.tabs[1].parked.is_some() && rt.state.tabs[0].parked.is_none());
+
+        rt.update(|s, _| s.open_repo(&second.0));
+        assert_eq!((rt.state.tabs.len(), rt.state.active_tab), (2, 1), "an open repository switches to its tab");
+        rt.frame(1.0 / 60.0);
+
+        press(&mut rt, "tab-close:1");
+        assert_eq!((rt.state.tabs.len(), rt.state.active_tab), (1, 0));
+        assert_eq!(rt.state.name, first_name);
+        press(&mut rt, "tab-close:0");
+        assert!(rt.state.tabs.is_empty() && rt.state.repo.is_none(), "closing the last tab leaves an empty window");
     }
 
     #[test]

@@ -48,27 +48,6 @@ impl State {
             }
         }
     }
-
-    /// Opens the repository at `path` in this window, keeping the window's settings. A path
-    /// that isn't in a repository leaves the current one open and says why.
-    pub(crate) fn open_repo(&mut self, path: &Path) {
-        self.repo_menu = false;
-        let mut next = match Self::try_load(path) {
-            Ok(s) => s,
-            Err(e) => {
-                self.notice = Some(e.to_string());
-                return;
-            }
-        };
-        next.recent = std::mem::take(&mut self.recent);
-        next.recent_path = self.recent_path.take();
-        let waker = self.waker.take();
-        *self = next;
-        if let Some(w) = waker {
-            self.watch(w);
-        }
-        self.remember_repo();
-    }
 }
 
 /// `path` with the home directory written `~`.
@@ -103,7 +82,7 @@ fn recent_row(s: &State, path: &Path) -> El {
         )
 }
 
-fn body(s: &State) -> El {
+pub(crate) fn body(s: &State) -> El {
     let open = row()
         .key("open-repo")
         .w_full()

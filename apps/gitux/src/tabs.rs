@@ -1,0 +1,299 @@
+//! Repository tabs, as Fork has them: each open repository is a tab in the title bar, and
+//! switching tabs swaps in that repository's whole state, as it was left. Only the active tab
+//! is watched; a tab coming back rereads its repository. The open tabs and the active one are
+//! saved to `$XDG_CONFIG_HOME/gitux/tabs` and reopened at the next start.
+
+use std::path::{Path, PathBuf};
+
+use rune::{El, col, el, oklch, row, text};
+use rune_kit::{Kit, Popover};
+
+use crate::{State, icons, repos, style};
+
+/// The tab row's height: the window's title bar.
+pub const TAB_H: f32 = 30.0;
+const TAB_ROW_H: f32 = 24.0;
+
+/// One open repository. The active tab's state is the app's `State` itself, so its `parked`
+/// is empty; a background tab keeps its state here once it has been shown.
+#[derive(Default)]
+pub(crate) struct Tab {
+    pub(crate) root: PathBuf,
+    pub(crate) parked: Option<Box<State>>,
+}
+
+impl Tab {
+    pub(crate) fn new(root: &Path) -> Tab {
+        Tab { root: root.to_path_buf(), parked: None }
+    }
+
+    fn name(&self) -> String {
+        self.root.file_name().map_or_else(|| self.root.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+}
+
+/// `$XDG_CONFIG_HOME/gitux/tabs`, or `~/.config/gitux/tabs`.
+pub fn path() -> Option<PathBuf> {
+    repos::path().and_then(|p| p.parent().map(|d| d.join("tabs")))
+}
+
+/// The saved tabs and which was active: `active=N`, then one repository root per line.
+pub fn load(path: &Path) -> (Vec<PathBuf>, usize) {
+    let Ok(body) = std::fs::read_to_string(path) else { return (Vec::new(), 0) };
+    let mut active = 0;
+    let mut roots = Vec::new();
+    for line in body.lines().filter(|l| !l.trim().is_empty()) {
+        match line.strip_prefix("active=") {
+            Some(n) => active = n.parse().unwrap_or(0),
+            None => roots.push(PathBuf::from(line)),
+        }
+    }
+    let active = active.min(roots.len().saturating_sub(1));
+    (roots, active)
+}
+
+fn to_text(roots: &[PathBuf], active: usize) -> String {
+    let mut out = format!("active={active}\n");
+    for r in roots {
+        out.push_str(&format!("{}\n", r.display()));
+    }
+    out
+}
+
+impl State {
+    fn root(&self) -> Option<PathBuf> {
+        self.repo.as_ref().map(|r| r.root().to_path_buf())
+    }
+
+    /// Moves what belongs to the window rather than to one repository from `from` to `self`.
+    fn take_window(&mut self, from: &mut State) {
+        self.tabs = std::mem::take(&mut from.tabs);
+        self.active_tab = from.active_tab;
+        self.tabs_path = from.tabs_path.take();
+        self.recent = std::mem::take(&mut from.recent);
+        self.recent_path = from.recent_path.take();
+        self.waker = from.waker.take();
+    }
+
+    /// Makes `next` the visible repository, parking the current one in tab `park` (when it
+    /// still exists), then watches and rereads `next`.
+    fn show(&mut self, mut next: State, park: Option<usize>) {
+        next.take_window(self);
+        let mut old = std::mem::replace(self, next);
+        // A parked tab isn't watched; its watcher and events go with it.
+        old.watcher = None;
+        old.events = None;
+        old.repo_menu = false;
+        old.tab_menu = false;
+        if let Some(t) = park.and_then(|i| self.tabs.get_mut(i)) {
+            t.parked = Some(Box::new(old));
+        }
+        if let Some(w) = self.waker.clone() {
+            self.watch(w);
+        }
+        self.refresh();
+        self.save_tabs();
+    }
+
+    /// Switches to tab `i`, restoring it as it was left, or loading it the first time.
+    pub(crate) fn switch_tab(&mut self, i: usize) {
+        if i == self.active_tab || i >= self.tabs.len() {
+            return;
+        }
+        let next = match self.tabs[i].parked.take() {
+            Some(s) => *s,
+            None => match Self::try_load(&self.tabs[i].root) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.notice = Some(e.to_string());
+                    return;
+                }
+            },
+        };
+        let park = self.active_tab;
+        self.active_tab = i;
+        self.show(next, Some(park));
+    }
+
+    /// Opens the repository at `path`: switches to its tab if it has one, otherwise opens it
+    /// in a new tab after the current one (or in place of an empty window). A path that isn't
+    /// in a repository leaves everything as it is and says why.
+    pub(crate) fn open_repo(&mut self, path: &Path) {
+        self.repo_menu = false;
+        self.tab_menu = false;
+        let next = match Self::try_load(path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.notice = Some(e.to_string());
+                return;
+            }
+        };
+        let Some(root) = next.root() else { return };
+        if let Some(i) = self.tabs.iter().position(|t| t.root == root) {
+            self.switch_tab(i);
+            return;
+        }
+        if self.repo.is_none() || self.tabs.is_empty() {
+            // An empty window (or the first repository) takes the repository in place.
+            if self.tabs.is_empty() {
+                self.tabs.push(Tab::new(&root));
+                self.active_tab = 0;
+            } else {
+                self.tabs[self.active_tab] = Tab::new(&root);
+            }
+            self.show(next, None);
+        } else {
+            let park = self.active_tab;
+            self.active_tab += 1;
+            self.tabs.insert(self.active_tab, Tab::new(&root));
+            self.show(next, Some(park));
+        }
+        self.remember_repo();
+    }
+
+    /// Closes tab `i`. Closing the active tab shows its neighbour; closing the last one
+    /// leaves an empty window that asks for a repository.
+    pub(crate) fn close_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        if i != self.active_tab {
+            self.tabs.remove(i);
+            if i < self.active_tab {
+                self.active_tab -= 1;
+            }
+            self.save_tabs();
+            return;
+        }
+        self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            let empty = State {
+                name: "No repository".into(),
+                error: Some("Open a repository with the + in the tab bar".into()),
+                ..State::default()
+            };
+            self.active_tab = 0;
+            self.show(empty, None);
+            return;
+        }
+        let j = i.min(self.tabs.len() - 1);
+        let next = match self.tabs[j].parked.take() {
+            Some(s) => *s,
+            None => Self::try_load(&self.tabs[j].root).unwrap_or_else(|e| State {
+                name: self.tabs[j].name(),
+                error: Some(e.to_string()),
+                ..State::default()
+            }),
+        };
+        self.active_tab = j;
+        self.show(next, None);
+    }
+
+    /// Writes the open tabs and the active one to the tabs file (none in tests).
+    pub(crate) fn save_tabs(&mut self) {
+        let Some(file) = &self.tabs_path else { return };
+        let roots: Vec<PathBuf> = self.tabs.iter().map(|t| t.root.clone()).collect();
+        let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(file, to_text(&roots, self.active_tab)));
+        if let Err(e) = saved {
+            self.notice = Some(format!("Couldn't save the open tabs to {}: {e}", file.display()));
+        }
+    }
+
+    /// Makes the repository this window shows a tab and the active one: its saved tab if it
+    /// has one, otherwise a new tab after the active one.
+    pub(crate) fn adopt_current_tab(&mut self) {
+        let Some(root) = self.root() else { return };
+        match self.tabs.iter().position(|t| t.root == root) {
+            Some(i) => self.active_tab = i,
+            None => {
+                self.active_tab = if self.tabs.is_empty() { 0 } else { (self.active_tab + 1).min(self.tabs.len()) };
+                self.tabs.insert(self.active_tab, Tab::new(&root));
+            }
+        }
+        self.save_tabs();
+    }
+}
+
+/// A small dot in a colour picked from the repository's name, so tabs are told apart at a glance.
+fn dot(name: &str) -> El {
+    let hue = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) % 360;
+    el().size(6.0, 6.0).radius(3.0).fill(oklch(0.70, 0.14, hue as f32))
+}
+
+fn tab(s: &State, i: usize, t: &Tab) -> El {
+    let on = i == s.active_tab;
+    let name = if on { s.name.clone() } else { t.name() };
+    let close = el()
+        .key(format!("tab-close:{i}"))
+        .size(16.0, 16.0)
+        .radius(2.0)
+        .center()
+        .hover(style::raised())
+        .label("Close tab")
+        .on_press(move |s: &mut State| s.close_tab(i))
+        .child(rune::icon(&icons::CLOSE, 12.0).color(style::faint()));
+    let close = if on { close } else { close.group_opacity(0.0, 1.0) };
+    let mut tab = row()
+        .key(format!("tab:{i}"))
+        .h(TAB_ROW_H)
+        .pl(10.0)
+        .pr(4.0)
+        .gap(style::ICON_GAP)
+        .radius(4.0)
+        .items_center()
+        .hover_group()
+        .on_middle_press(move |s: &mut State, _| s.close_tab(i))
+        .child(dot(&t.name()))
+        .child(text(name).font(if on { style::STRONG } else { style::BODY }).color(if on { style::text() } else { style::dim() }).truncate())
+        .child(close);
+    if on {
+        tab = tab.fill(style::bg());
+    } else {
+        tab = tab.hover(style::panel()).on_press(move |s: &mut State| s.switch_tab(i));
+    }
+    tab.max_w(200.0)
+}
+
+/// The tab row: one tab per open repository and a + that opens another. The row moves the
+/// window; `window_controls` sit at its right end.
+pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let mut tabs = row().key("tabs").h(TAB_H).pl(style::GAP).gap(2.0).items_center().min_w(0.0).shrink();
+    for (i, t) in s.tabs.iter().enumerate() {
+        tabs = tabs.child(tab(s, i, t));
+    }
+    let plus = style::icon_button(&rune_kit::glyphs::PLUS, "Open a repository in a new tab")
+        .on_press(|s: &mut State| s.tab_menu = !s.tab_menu)
+        .build(k)
+        .key("tab-new");
+    let mut pop = Popover::new("tab-popover")
+        .trigger(plus)
+        .open(s.tab_menu)
+        .width(320.0)
+        .padding(0.0)
+        .arrow(false)
+        .surface_fill(style::panel())
+        .on_close(|s: &mut State| s.tab_menu = false);
+    if s.tab_menu {
+        pop = pop.child(repos::body(s));
+    }
+    tabs.child(col().child(pop.build(k, layer)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_tabs_round_trip() {
+        let dir = std::env::temp_dir().join(format!("gitux-tabs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tabs");
+        let roots = vec![PathBuf::from("/a/one"), PathBuf::from("/b/two")];
+        std::fs::write(&file, to_text(&roots, 1)).unwrap();
+        assert_eq!(load(&file), (roots, 1));
+        std::fs::write(&file, "active=9\n/a/one\n").unwrap();
+        assert_eq!(load(&file).1, 0, "an out-of-range active tab clamps");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
