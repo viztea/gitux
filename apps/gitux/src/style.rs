@@ -245,3 +245,43 @@ pub fn label(label: &str) -> El {
 pub fn count(n: usize) -> El {
     rune::text(n.to_string()).font(MONO_SMALL).color(faint())
 }
+
+/// How text is rasterised. On Linux, rune's default draws unhinted outlines on quarter-pixel
+/// pens, which reads soft beside the desktop's own text; `Hinted` is what Chromium draws there
+/// (FreeType's light autohint, `hintslight`, the KDE and GNOME default, on whole-pixel pens).
+/// `GITUX_FONT_SMOOTHING` picks another: `hinted`, `hinted-gpu`, `rgb`, `chromium`, `slug`.
+pub fn font_smoothing() -> rune::FontSmoothing {
+    use rune::FontSmoothing as F;
+    match std::env::var("GITUX_FONT_SMOOTHING").as_deref() {
+        Ok("hinted-gpu") => F::HintedGpu,
+        Ok("rgb") => F::WindfoilRgb,
+        Ok("chromium") => F::WindfoilChromium,
+        Ok("slug") => F::Slug,
+        Ok("hinted") => F::Hinted,
+        _ if cfg!(target_os = "linux") => F::Hinted,
+        _ => F::default(),
+    }
+}
+
+/// The UI font: the desktop's own sans-serif as fontconfig resolves it (Noto Sans on KDE,
+/// Cantarell or Adwaita Sans on GNOME), so gitux's text matches the windows around it, with the
+/// bundled Inter behind it. `GITUX_FONT` names another family; `GITUX_FONT=bundled` keeps Inter.
+pub fn sans_family() -> &'static str {
+    let chosen = match std::env::var("GITUX_FONT") {
+        Ok(f) if f == "bundled" => None,
+        Ok(f) if !f.trim().is_empty() => Some(f.trim().to_string()),
+        _ if cfg!(target_os = "linux") => std::process::Command::new("fc-match")
+            .args(["-f", "%{family[0]}", "sans-serif"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|f| !f.is_empty() && !f.contains(',') && !f.contains('"')),
+        _ => None,
+    };
+    match chosen {
+        // Read once at startup; the families live as long as the app.
+        Some(f) => Box::leak(format!("{f}, Inter").into_boxed_str()),
+        None => "Inter",
+    }
+}

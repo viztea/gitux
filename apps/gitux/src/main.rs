@@ -791,11 +791,15 @@ fn main() {
             }),
             ("abort", |s| s.ask_abort()),
         ],
+        families: (style::sans_family(), "ui-monospace"),
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     };
     // gitux draws its own title bar: the top band moves the window and holds square window
     // buttons, on every desktop (`own_frame` replaces KDE's or X11's native frame too).
-    rune::App::new(spec).titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true)).run();
+    rune::App::new(spec)
+        .titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true))
+        .font_smoothing(style::font_smoothing())
+        .run();
 }
 
 /// Minimise, maximise or restore, and close, square at the title bar's height.
