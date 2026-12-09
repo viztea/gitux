@@ -179,15 +179,18 @@ pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
 /// double-click puts the default back.
 pub(crate) fn grip(pane: Pane) -> El {
     let e = el().key(format!("grip:{}", pane.name())).hit();
-    let e = if matches!(pane, Pane::Staged | Pane::Commit) {
-        // Inside the Local Changes island: the hairline between the lists, with room to grab.
-        e.h(5.0).w_full().justify_center().cursor(Cursor::ResizeNs).child(style::hline())
+    let inline = matches!(pane, Pane::Staged | Pane::Commit);
+    let e = if inline {
+        // Laid over the hairline between two parts of one island rather than taking room
+        // beside it, so the line stays the only edge between them.
+        e.pin(Some(0.0), Some(-3.0), Some(0.0), None).h(7.0).cursor(Cursor::ResizeNs)
     } else if pane.vertical() {
         e.h(style::GAP).w_full().cursor(Cursor::ResizeNs)
     } else {
         e.w(style::GAP).self_stretch().cursor(Cursor::ResizeEw)
     };
-    e.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
+    let e = e
+        .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
             Phase::Down => d.data = s.widths.get(pane),
             Phase::Move => s.widths.set(pane, if pane.vertical() { d.data - d.dy } else { d.data + d.dx }),
             Phase::Up => s.widths.save(),
@@ -195,7 +198,8 @@ pub(crate) fn grip(pane: Pane) -> El {
         .on_double_press(move |s: &mut State| {
             s.widths.set(pane, pane.default_width());
             s.widths.save();
-        })
+        });
+    if inline { style::hline().child(e) } else { e }
 }
 
 #[cfg(test)]
