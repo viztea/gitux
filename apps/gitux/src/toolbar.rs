@@ -146,15 +146,11 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(text(label).font(style::SMALL).color(style::dim())),
         None => el(),
     };
-    let new_branch = tool("new-branch", &icons::BRANCH, "Branch", "New branch from HEAD", None, s.new_branch.is_some(), false)
-        .on_press(|s: &mut State| {
-            if s.new_branch.take().is_none() {
-                let mut e = TextEdit::default();
-                e.focused = true;
-                s.stash_message = None;
-                s.new_branch = Some(e);
-            }
-        });
+    // Branch opens the branch list: switch, check out a remote branch, or start a new one.
+    let branch = tool("branch-switcher", &icons::BRANCH, "Branch", "Switch or create a branch", None, s.branch_picker.is_some() || s.new_branch.is_some(), false)
+        .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 10.0).color(style::faint()))
+        .on_press(|s: &mut State| s.toggle_branch_picker());
+    let new_branch = crate::branch_picker::view(s, branch, k, layer);
     let stash = tool("stash", &icons::STASH, "Stash", "Stash every change", None, s.stash_message.is_some(), false)
         .on_press(|s: &mut State| {
             if s.stash_message.take().is_none() {
@@ -168,7 +164,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .key("toolbar")
         .w_full()
         .h(style::BAR_H)
-        .pl(style::GUTTER - 8.0)
+        // The first button's icon sits on the sidebar's icon column.
+        .pl(crate::sidebar::INSET - 8.0)
         .pr(style::GUTTER)
         .gap(2.0)
         .items_center()

@@ -571,7 +571,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .px(GAP)
         .gap(GAP)
         .items_start()
-        .child(col().w(s.widths.get(layout::Pane::Sidebar)).h(style::BAR_H).justify_center().child(if s.repo.is_some() { branch_picker::view(s, &k, &mut overlays) } else { rune::el() }));
+        .min_h(style::BAR_H);
     if s.repo.is_some() {
         repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
     }
@@ -1055,7 +1055,8 @@ mod tests {
         let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
         rt.frame(0.0);
 
-        press(&mut rt, "new-branch");
+        press(&mut rt, "branch-switcher");
+        press(&mut rt, "pick-new-branch");
         assert!(rt.find("new-branch-bar").is_some());
         rt.key(KeyEvent::from(Key::Text("feature/x".into())));
         for _ in 0..5 {

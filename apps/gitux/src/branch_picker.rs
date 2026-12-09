@@ -1,5 +1,4 @@
-//! The branch switcher over the sidebar: the checked-out branch with its ahead and behind
-//! counts, opening a list to type into. Picking a local branch checks it out; picking a remote
+//! The branch list under the toolbar's Branch button, to type into. Picking a local branch checks it out; picking a remote
 //! branch checks it out as a new tracking branch; New Branch opens the name field under the
 //! toolbar. Enter takes the first match.
 
@@ -143,52 +142,28 @@ fn list(s: &State, filter: &str) -> El {
         )
 }
 
-/// The switcher's button, as wide as the sidebar, and its list when open.
-pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = s.branch_picker.is_some();
-    let (ahead, behind) = s.head_tracking();
-    let mut counts = String::new();
-    if ahead > 0 {
-        counts.push_str(&format!("↑{ahead} "));
+impl State {
+    /// Opens the branch list, or closes it when open.
+    pub(crate) fn toggle_branch_picker(&mut self) {
+        self.branch_picker = match self.branch_picker.take() {
+            Some(_) => None,
+            None => {
+                let mut e = TextEdit::default();
+                e.focused = true;
+                self.stash_message = None;
+                self.new_branch = None;
+                Some(e)
+            }
+        };
     }
-    if behind > 0 {
-        counts.push_str(&format!("↓{behind}"));
-    }
-    let (label, ink) = match &s.head {
-        Some(b) => (b.clone(), style::text()),
-        None => ("Detached HEAD".to_string(), style::dim()),
-    };
-    let mut button = row()
-        .key("branch-switcher")
-        .w_full()
-        .h(28.0)
-        .pl(crate::sidebar::INSET)
-        .pr(8.0)
-        .gap(ICON_GAP)
-        .radius(style::ISLAND_R)
-        .items_center()
-        .help("Switch branch")
-        .hover(style::raised())
-        .on_press(|s: &mut State| {
-            s.branch_picker = match s.branch_picker.take() {
-                Some(_) => None,
-                None => {
-                    let mut e = TextEdit::default();
-                    e.focused = true;
-                    Some(e)
-                }
-            };
-        })
-        .child(style::glyph(&icons::BRANCH, style::dim()))
-        .child(col().grow(1.0).min_w(0.0).child(text(label).font(style::STRONG).color(ink).truncate()))
-        .child(text(counts.trim().to_string()).font(style::MONO_SMALL).color(style::faint()))
-        .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 12.0).color(style::faint()));
-    if open {
-        button = button.fill(style::raised());
-    }
+}
+
+/// The branch list hung under `button` (the toolbar's Branch), open while
+/// `s.branch_picker` is.
+pub fn view(s: &State, button: El, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut pop = Popover::new("branch-popover")
         .trigger(button)
-        .open(open)
+        .open(s.branch_picker.is_some())
         .width(300.0)
         .padding(0.0)
         .arrow(false)
