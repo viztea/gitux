@@ -407,13 +407,16 @@ fn history_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
         None if fv.revisions.is_empty() => message("file-history", "No commits touched this file yet"),
         None => revision_list(s, &fv.revisions, t),
     };
+    // The revision's diff under the list, as tall as the history's commit details; the gap
+    // between them drags it.
     col()
+        .key("file-history-split")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .gap(GAP)
-        .child(island(top).grow(1.0).w_full().min_h(0.0))
-        .child(island(revision_diff(s, k, t)).grow(1.3).w_full().min_h(0.0))
+        .child(island(top).grow(1.0).w_full().min_h(80.0))
+        .child(crate::layout::grip(crate::layout::Pane::Detail))
+        .child(island(revision_diff(s, k, t)).h(s.widths.get(crate::layout::Pane::Detail)).shrink().w_full().min_h(0.0))
 }
 
 /// Each commit's heat by the rank of its time among the file's commits, so the scale spreads
@@ -564,7 +567,7 @@ fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>)
                 .child(col().key("blame-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
         }
     };
-    let mut c = col().grow(1.0).w_full().min_h(0.0).gap(GAP).child(island(pane).grow(2.0).w_full().min_h(0.0));
+    let mut c = col().key("blame-split").grow(1.0).w_full().min_h(0.0).child(island(pane).grow(1.0).w_full().min_h(80.0));
     // The picked commit's details, as the history shows them.
     let shown = match &s.detail {
         Some(Ok(d)) => fv.picked.as_deref() == Some(d.id.as_str()),
@@ -572,7 +575,10 @@ fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>)
         None => false,
     };
     if shown {
-        c = c.child(detail::view(s, cx, t, layer));
+        // As tall as the history's commit details, dragged by the gap above it.
+        c = c
+            .child(crate::layout::grip(crate::layout::Pane::Detail))
+            .child(detail::view(s, cx, t, layer).h(s.widths.get(crate::layout::Pane::Detail)).shrink());
     }
     c
 }
@@ -756,6 +762,21 @@ mod tests {
         let Some(Ok(d)) = &rt.state.detail else { panic!("details read") };
         assert_eq!(d.id, alice);
         assert!(rt.find("detail").is_some(), "its details show under the blame");
+
+        // The gap above the details drags them taller.
+        let before = rt.state.widths.get(crate::layout::Pane::Detail);
+        let (x, y0) = rt.find("grip:detail").expect("the details have a grip");
+        rt.pointer_move(x, y0);
+        settle(&mut rt);
+        rt.pointer_down(x, y0);
+        settle(&mut rt);
+        rt.pointer_move(x, y0 - 40.0);
+        settle(&mut rt);
+        rt.pointer_move(x, y0 - 80.0);
+        settle(&mut rt);
+        rt.pointer_up(x, y0 - 80.0);
+        settle(&mut rt);
+        assert_eq!(rt.state.widths.get(crate::layout::Pane::Detail), before + 80.0);
 
         press(&mut rt, "file-view-close");
         assert!(!rt.state.file_view.is_open());
