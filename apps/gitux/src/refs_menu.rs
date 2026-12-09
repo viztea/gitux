@@ -789,7 +789,7 @@ fn pick_row(key: String, label: &str, on: bool, f: impl Fn(&mut State) + 'static
         .items_center()
         .on_press(f)
         .child(mark)
-        .child(text(label.to_string()).font(if on { style::STRONG } else { style::BODY }).color(if on { style::text() } else { style::dim() }))
+        .child(text(label.to_string()).font(style::BODY).color(if on { style::text() } else { style::dim() }))
 }
 
 fn section(label: &str) -> El {

@@ -76,7 +76,7 @@ fn recent_row(s: &State, path: &Path) -> El {
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(name).font(if current { style::STRONG } else { style::BODY }).color(style::text()).truncate())
+                .child(text(name).font(style::BODY).color(style::text()).truncate())
                 .child(text(display(path)).font(style::MONO_SMALL).color(style::faint()).truncate_middle()),
         )
 }

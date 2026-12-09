@@ -292,7 +292,7 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
     };
     // As wide as its name: the tile, the name and the close button.
     let words = text(name.clone())
-        .font(if on { style::STRONG } else { style::BODY })
+        .font(style::BODY)
         .color(if on { style::text() } else { style::dim() })
         .truncate()
         .shrink()

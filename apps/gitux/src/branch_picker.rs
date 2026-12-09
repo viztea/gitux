@@ -82,7 +82,7 @@ fn item(key: String, icon: El, label: String, strong: bool, trailing: Option<El>
         .child(
             col().grow(1.0).min_w(0.0).child(
                 text(label)
-                    .font(if strong { style::STRONG } else { style::BODY })
+                    .font(style::BODY)
                     .color(if strong { style::text() } else { style::dim() })
                     .truncate(),
             ),

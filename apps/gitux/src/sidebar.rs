@@ -39,7 +39,7 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         .child(style::glyph(icon, if on { style::accent() } else { style::faint() }))
         .child(
             col().grow(1.0).min_w(0.0).child(
-                text(label.to_string()).font(if on { style::STRONG } else { style::BODY }).color(if on { t.text } else { style::dim() }).truncate(),
+                text(label.to_string()).font(style::BODY).color(if on { t.text } else { style::dim() }).truncate(),
             ),
         );
     if let Some(n) = count.filter(|n| *n > 0) {
@@ -99,7 +99,7 @@ pub(crate) fn line(key: String, depth: usize, open: Option<bool>, icon: Option<E
 /// A tree row's name, filling the row and cut short at its end.
 pub(crate) fn name(label: String, strong: bool) -> El {
     col().grow(1.0).min_w(0.0).ml(2.0).child(
-        text(label).font(if strong { style::STRONG } else { style::BODY }).color(if strong { style::text() } else { style::dim() }).truncate(),
+        text(label).font(style::BODY).color(if strong { style::text() } else { style::dim() }).truncate(),
     )
 }
 
