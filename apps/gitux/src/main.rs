@@ -1492,6 +1492,26 @@ mod tests {
         assert_eq!(rt.state.widths.get(layout::Pane::Staged), before + 80.0, "dragging up makes the staged list taller");
         assert_eq!(rt.find("grip:staged").unwrap().1, y0 - 80.0, "the grip follows");
 
+        // The commit box drags taller from its top edge, and the description fills it.
+        let height = |rt: &Runtime<State>| {
+            rt.elements().into_iter().find(|e| e.key.as_deref() == Some("commit-body-well") && !e.exiting).map(|e| e.rect[3])
+        };
+        let body_h = height(&rt).expect("the description");
+        let before = rt.state.widths.get(layout::Pane::Commit);
+        let (x, y0) = rt.find("grip:commit").expect("the commit box has a grip");
+        rt.pointer_move(x, y0);
+        rt.frame(700.0);
+        rt.pointer_down(x, y0);
+        rt.frame(716.0);
+        rt.pointer_move(x, y0 - 30.0);
+        rt.frame(732.0);
+        rt.pointer_move(x, y0 - 60.0);
+        rt.frame(748.0);
+        rt.pointer_up(x, y0 - 60.0);
+        rt.frame(764.0);
+        assert_eq!(rt.state.widths.get(layout::Pane::Commit), before + 60.0);
+        assert_eq!(height(&rt).unwrap(), body_h + 60.0, "the description takes the extra height");
+
         rt.update(|s, _| {
             s.set_page(Page::History);
             s.select(0);

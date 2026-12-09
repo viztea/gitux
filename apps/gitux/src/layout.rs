@@ -19,14 +19,16 @@ pub(crate) enum Pane {
     Detail,
     /// The staged list's height under the unstaged one.
     Staged,
+    /// The commit box's height under the staged list.
+    Commit,
 }
 
 impl Pane {
-    const ALL: [Pane; 5] = [Pane::Sidebar, Pane::Changes, Pane::Files, Pane::Detail, Pane::Staged];
+    const ALL: [Pane; 6] = [Pane::Sidebar, Pane::Changes, Pane::Files, Pane::Detail, Pane::Staged, Pane::Commit];
 
     /// Whether the grip drags up and down: it sits above the pane, so up makes it taller.
     fn vertical(self) -> bool {
-        matches!(self, Pane::Detail | Pane::Staged)
+        matches!(self, Pane::Detail | Pane::Staged | Pane::Commit)
     }
 
     fn name(self) -> &'static str {
@@ -36,6 +38,7 @@ impl Pane {
             Pane::Files => "files",
             Pane::Detail => "detail",
             Pane::Staged => "staged",
+            Pane::Commit => "commit",
         }
     }
 
@@ -46,6 +49,7 @@ impl Pane {
             Pane::Files => 320.0,
             Pane::Detail => 380.0,
             Pane::Staged => 220.0,
+            Pane::Commit => 200.0,
         }
     }
 
@@ -56,6 +60,8 @@ impl Pane {
             Pane::Files => (200.0, 800.0),
             Pane::Detail => (140.0, 1400.0),
             Pane::Staged => (60.0, 1400.0),
+            // Room for the summary, three lines of description and the buttons.
+            Pane::Commit => (190.0, 1000.0),
         }
     }
 }
@@ -67,6 +73,7 @@ pub(crate) struct Widths {
     files: f32,
     detail: f32,
     staged: f32,
+    commit: f32,
     /// File lists show folders as a tree rather than a flat list.
     pub(crate) tree: bool,
     path: Option<PathBuf>,
@@ -80,6 +87,7 @@ impl Default for Widths {
             files: Pane::Files.default_width(),
             detail: Pane::Detail.default_width(),
             staged: Pane::Staged.default_width(),
+            commit: Pane::Commit.default_width(),
             tree: false,
             path: None,
         }
@@ -94,6 +102,7 @@ impl Widths {
             Pane::Files => self.files,
             Pane::Detail => self.detail,
             Pane::Staged => self.staged,
+            Pane::Commit => self.commit,
         }
     }
 
@@ -106,6 +115,7 @@ impl Widths {
             Pane::Files => self.files = w,
             Pane::Detail => self.detail = w,
             Pane::Staged => self.staged = w,
+            Pane::Commit => self.commit = w,
         }
     }
 
@@ -169,7 +179,7 @@ pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
 /// double-click puts the default back.
 pub(crate) fn grip(pane: Pane) -> El {
     let e = el().key(format!("grip:{}", pane.name())).hit();
-    let e = if pane == Pane::Staged {
+    let e = if matches!(pane, Pane::Staged | Pane::Commit) {
         // Inside the Local Changes island: the hairline between the lists, with room to grab.
         e.h(5.0).w_full().justify_center().cursor(Cursor::ResizeNs).child(style::hline())
     } else if pane.vertical() {

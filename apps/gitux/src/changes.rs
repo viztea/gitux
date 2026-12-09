@@ -5,7 +5,7 @@
 
 use gitux_git::{FileChange, Side};
 use rune::tok;
-use rune::{oklch, Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+use rune::{oklch, Cx, TextEdit, El, Key, PointerPress, ScrollSpec, Tx, col, el, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Checkbox, Kit, MenuItem, context_menu};
 
 use crate::confirm::Confirm;
@@ -376,7 +376,27 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .pb(GUTTER)
         .child(row().w_full().h(ROW_H).items_center().child(style::label("Commit")).child(el().grow(1.0)).child(length))
         .child(well(summary))
-        .child(well(auto_grow(body, 3, 10)))
+        // The description takes whatever height the box is dragged to, three lines at least,
+        // and scrolls past that.
+        .child(
+            well(
+                col()
+                    .key("scroll")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .child(body.animate_edit_layout()),
+            )
+            .key("commit-body-well")
+            .grow(1.0)
+            .min_h(0.0)
+            .on_press(|s: &mut State| {
+                // A press below the text still lands in the description.
+                s.commit_message.focused = false;
+                s.commit_body.focused = true;
+            }),
+        )
         .child(
             row()
                 .w_full()
@@ -420,8 +440,8 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
                 .min_h(0.0)
                 .child(section(s, Side::Staged, &k, t, layer)),
         )
-        .child(style::hline())
-        .child(commit_box(s, &k, t).fill(style::panel()));
+        .child(crate::layout::grip(crate::layout::Pane::Commit))
+        .child(commit_box(s, &k, t).h(s.widths.get(crate::layout::Pane::Commit)).shrink().fill(style::panel()));
     let right = if let Some(m) = &s.in_progress.merge {
         crate::merge_view::view(s, m, &k, t)
     } else if s.selected_change.is_some() {
