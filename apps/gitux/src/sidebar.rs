@@ -181,11 +181,8 @@ pub fn title(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     crate::repos::switcher(s, title.child(branch), k, layer)
 }
 
-/// The sidebar island's width; the title above it matches.
-pub const SIDEBAR_W: f32 = 220.0;
-
 pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let shell = col().key("sidebar").w(SIDEBAR_W).h_full().min_h(0.0);
+    let shell = col().key("sidebar").w(s.widths.get(crate::layout::Pane::Sidebar)).h_full().min_h(0.0);
     if s.error.is_some() {
         return shell;
     }

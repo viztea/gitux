@@ -18,6 +18,7 @@ mod rebase;
 mod merge_view;
 mod operation;
 mod refs_menu;
+mod layout;
 mod repos;
 mod sidebar;
 mod style;
@@ -183,6 +184,8 @@ struct State {
     refs_info: gitux_git::RefsInfo,
     /// Branch, remote and tag management: menus, dialogs, push/pull/fetch options.
     refs_ui: refs_menu::RefsUi,
+    /// Pane widths the user dragged; the window's, shared by every tab.
+    widths: layout::Widths,
 }
 
 impl State {
@@ -491,6 +494,7 @@ fn startup() -> State {
     s.tabs = saved.iter().map(|r| tabs::Tab::new(r)).collect();
     s.active_tab = active;
     s.tabs_path = tabs_path;
+    s.widths = layout::Widths::load(layout::path());
     s.adopt_current_tab();
     s.remember_repo();
     s
@@ -556,7 +560,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .px(GAP)
         .gap(GAP)
         .items_start()
-        .child(col().w(sidebar::SIDEBAR_W).child(sidebar::title(s, &k, &t, &mut overlays)));
+        .child(col().w(s.widths.get(layout::Pane::Sidebar)).child(sidebar::title(s, &k, &t, &mut overlays)));
     if s.repo.is_some() {
         repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
     }
@@ -568,8 +572,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .px(GAP)
         .pb(GAP)
-        .gap(GAP)
         .child(island(sidebar::view(s, &k, &t, &mut overlays)))
+        .child(layout::grip(layout::Pane::Sidebar))
         .child(main);
     let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
@@ -1315,6 +1319,38 @@ mod tests {
         assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
         press(&mut rt, "confirm-ok");
         assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
+    }
+
+    #[test]
+    fn dragging_a_grip_resizes_its_pane() {
+        let repo = Scratch::new("grip");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        let mut now = 0.0;
+        let mut drag = |rt: &mut Runtime<State>, key: &str, dx: f32| {
+            let (x, y) = rt.find(key).expect(key);
+            for (i, (px, down)) in [(x, false), (x, true), (x + dx / 2.0, true), (x + dx, true), (x + dx, false)].into_iter().enumerate() {
+                match i {
+                    0 => rt.pointer_move(px, y),
+                    1 => rt.pointer_down(px, y),
+                    _ if down => rt.pointer_move(px, y),
+                    _ => rt.pointer_up(px, y),
+                }
+                now += 16.0;
+                rt.frame(now);
+            }
+        };
+        rt.frame(0.0);
+        let before = rt.state.widths.get(layout::Pane::Sidebar);
+        let (x, _) = rt.find("grip:sidebar").expect("the sidebar has a grip");
+        drag(&mut rt, "grip:sidebar", 60.0);
+        assert_eq!(rt.state.widths.get(layout::Pane::Sidebar), before + 60.0);
+        assert_eq!(rt.find("grip:sidebar").unwrap().0, x + 60.0, "the grip follows the pane's edge");
+
+        rt.update(|s, _| s.set_page(Page::Changes));
+        rt.frame(500.0);
+        drag(&mut rt, "grip:changes", -300.0);
+        assert_eq!(rt.state.widths.get(layout::Pane::Changes), 240.0, "no narrower than the least");
     }
 
     #[test]

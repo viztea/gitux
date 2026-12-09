@@ -73,6 +73,7 @@ impl State {
         self.recent = std::mem::take(&mut from.recent);
         self.recent_path = from.recent_path.take();
         self.waker = from.waker.take();
+        self.widths = from.widths.clone();
     }
 
     /// Makes `next` the visible repository, parking the current one in tab `park` (when it

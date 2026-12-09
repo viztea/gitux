@@ -11,7 +11,6 @@ use crate::lines::LineAction;
 use crate::{icons, style};
 use crate::State;
 
-const FILES_W: f32 = 320.0;
 
 /// The letter and colour a change shows with, as Fork marks them.
 pub(crate) fn badge(kind: ChangeKind) -> (&'static str, Color) {
@@ -208,7 +207,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
         .child(el().grow(1.0))
         .child(line_counts(adds, dels));
     col()
-        .w(FILES_W)
+        .w(s.widths.get(crate::layout::Pane::Files))
         .self_stretch()
         .min_h(0.0)
         .child(header)
@@ -321,7 +320,7 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let pane = row().key("detail").w_full().grow(1.3).min_h(0.0).gap(style::GAP);
+    let pane = row().key("detail").w_full().grow(1.3).min_h(0.0);
     let d = match &s.detail {
         Some(Ok(d)) => d,
         Some(Err(e)) => return style::island(pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary))),
@@ -332,5 +331,5 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
         Some(_) => diff(s, &k, t),
         None => info(s, d, t),
     };
-    pane.child(style::island(files(s, d, t, &k, layer))).child(style::island(right.self_stretch()))
+    pane.child(style::island(files(s, d, t, &k, layer))).child(crate::layout::grip(crate::layout::Pane::Files)).child(style::island(right.self_stretch()))
 }

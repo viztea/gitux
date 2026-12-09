@@ -13,8 +13,6 @@ use crate::style::{self, EDGE, GUTTER, ICON_GAP, ROW_H};
 use crate::icons;
 use crate::{State, detail};
 
-const LIST_W: f32 = 360.0;
-
 impl State {
     /// Shows the diff of the change at `path` on `side`.
     pub(crate) fn select_change(&mut self, side: Side, path: &str) {
@@ -289,7 +287,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let k = style::kit(cx.system_dark());
-    let mut left = col().key("changes-lists").w(LIST_W).self_stretch().min_h(0.0);
+    let mut left = col().key("changes-lists").w(s.widths.get(crate::layout::Pane::Changes)).self_stretch().min_h(0.0);
     if let Some(conflicts) = crate::operation::conflicts_section(s, &k, t, layer) {
         left = left.child(conflicts).child(style::hline());
     }
@@ -312,7 +310,7 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(style::GAP)
         .child(style::island(left))
+        .child(crate::layout::grip(crate::layout::Pane::Changes))
         .child(style::island(right.self_stretch()))
 }

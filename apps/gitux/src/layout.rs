@@ -1,0 +1,160 @@
+//! Pane widths the user drags: the sidebar, the Local Changes file lists and a commit's file
+//! list. Each sits beside a grip in the gap after it; the widths are the window's, shared by
+//! every tab, and saved in the config directory between sessions.
+
+use std::path::{Path, PathBuf};
+
+use rune::{Cursor, Drag, El, Phase, Tx, el};
+
+use crate::State;
+use crate::style;
+
+/// A pane whose width is dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pane {
+    Sidebar,
+    Changes,
+    Files,
+}
+
+impl Pane {
+    const ALL: [Pane; 3] = [Pane::Sidebar, Pane::Changes, Pane::Files];
+
+    fn name(self) -> &'static str {
+        match self {
+            Pane::Sidebar => "sidebar",
+            Pane::Changes => "changes",
+            Pane::Files => "files",
+        }
+    }
+
+    fn default_width(self) -> f32 {
+        match self {
+            Pane::Sidebar => 220.0,
+            Pane::Changes => 360.0,
+            Pane::Files => 320.0,
+        }
+    }
+
+    fn range(self) -> (f32, f32) {
+        match self {
+            Pane::Sidebar => (160.0, 480.0),
+            Pane::Changes => (240.0, 900.0),
+            Pane::Files => (200.0, 800.0),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Widths {
+    sidebar: f32,
+    changes: f32,
+    files: f32,
+    path: Option<PathBuf>,
+}
+
+impl Default for Widths {
+    fn default() -> Self {
+        Widths {
+            sidebar: Pane::Sidebar.default_width(),
+            changes: Pane::Changes.default_width(),
+            files: Pane::Files.default_width(),
+            path: None,
+        }
+    }
+}
+
+impl Widths {
+    pub(crate) fn get(&self, p: Pane) -> f32 {
+        match p {
+            Pane::Sidebar => self.sidebar,
+            Pane::Changes => self.changes,
+            Pane::Files => self.files,
+        }
+    }
+
+    pub(crate) fn set(&mut self, p: Pane, w: f32) {
+        let (lo, hi) = p.range();
+        let w = if w.is_finite() { w.clamp(lo, hi).round() } else { p.default_width() };
+        match p {
+            Pane::Sidebar => self.sidebar = w,
+            Pane::Changes => self.changes = w,
+            Pane::Files => self.files = w,
+        }
+    }
+
+    /// The saved widths at `path`, or the defaults; saving goes back there.
+    pub(crate) fn load(path: Option<PathBuf>) -> Widths {
+        let mut w = Widths { path, ..Widths::default() };
+        if let Some(body) = w.path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            w.parse(&body);
+        }
+        w
+    }
+
+    fn parse(&mut self, body: &str) {
+        for line in body.lines() {
+            let Some((name, value)) = line.split_once('=') else { continue };
+            let Some(p) = Pane::ALL.into_iter().find(|p| p.name() == name.trim()) else { continue };
+            if let Ok(v) = value.trim().parse::<f32>() {
+                self.set(p, v);
+            }
+        }
+    }
+
+    fn to_text(&self) -> String {
+        Pane::ALL.iter().map(|p| format!("{}={}\n", p.name(), self.get(*p))).collect()
+    }
+
+    pub(crate) fn save(&self) {
+        if let Some(p) = &self.path {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(p, self.to_text());
+        }
+    }
+}
+
+/// Where the widths are saved: beside the recent repositories.
+pub(crate) fn path() -> Option<PathBuf> {
+    crate::repos::path().and_then(|p| p.parent().map(|d: &Path| d.join("layout")))
+}
+
+/// The gap after `pane`, which drags its width; a double-click puts the default back.
+pub(crate) fn grip(pane: Pane) -> El {
+    el().key(format!("grip:{}", pane.name()))
+        .w(style::GAP)
+        .self_stretch()
+        .hit()
+        .cursor(Cursor::ResizeEw)
+        .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
+            Phase::Down => d.data = s.widths.get(pane),
+            Phase::Move => s.widths.set(pane, d.data + d.dx),
+            Phase::Up => s.widths.save(),
+        })
+        .on_double_press(move |s: &mut State| {
+            s.widths.set(pane, pane.default_width());
+            s.widths.save();
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widths_round_trip_and_clamp() {
+        let mut w = Widths::default();
+        w.set(Pane::Sidebar, 300.4);
+        w.set(Pane::Changes, 10.0);
+        let mut back = Widths::default();
+        back.parse(&w.to_text());
+        assert_eq!(back.get(Pane::Sidebar), 300.0);
+        assert_eq!(back.get(Pane::Changes), 240.0, "clamped to the narrowest");
+        assert_eq!(back.get(Pane::Files), 320.0);
+        back.parse("junk\nfiles=abc\nsidebar=NaN\n");
+        assert_eq!(back.get(Pane::Files), 320.0);
+        assert_eq!(back.get(Pane::Sidebar), 220.0, "a bad number falls back to the default");
+    }
+}
