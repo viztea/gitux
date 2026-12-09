@@ -6,22 +6,22 @@ use rune::tok::{self, TextStyle};
 use rune::{Color, El, oklch};
 use rune_kit::{BySize, ButtonMetrics, IconButton, SegmentedMetrics, IconButtonMetrics, IconButtonVariant, Kit, Radius};
 
-/// The main area behind the history and diffs.
+/// Inside the islands: the sidebar, history, file lists and diffs. Darker than the frame
+/// around them, so the content sits recessed in it.
 pub fn bg() -> Color {
+    oklch(0.145, 0.0, 0.0)
+}
+/// The window frame behind the islands: the tab bar, toolbar and the gaps between islands.
+pub fn well() -> Color {
+    oklch(0.20, 0.0, 0.0)
+}
+/// A step up from the islands: the commit box, the active tab, popovers.
+pub fn panel() -> Color {
     oklch(0.165, 0.0, 0.0)
 }
-/// The sidebar and file lists.
-/// The window behind the islands.
-pub fn well() -> Color {
-    oklch(0.125, 0.0, 0.0)
-}
-
-pub fn panel() -> Color {
-    oklch(0.185, 0.0, 0.0)
-}
-/// Fields and header strips.
+/// Fields, hovers and pressed buttons, on the frame or in an island.
 pub fn raised() -> Color {
-    oklch(0.215, 0.0, 0.0)
+    oklch(0.235, 0.0, 0.0)
 }
 /// One-pixel rules between panes and under headers.
 pub fn line() -> Color {
