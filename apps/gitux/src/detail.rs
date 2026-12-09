@@ -159,7 +159,7 @@ fn line_counts(adds: u32, dels: u32) -> El {
     r
 }
 
-fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
+fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let count = match d.files.len() {
         1 => "1 file".to_string(),
         n => format!("{n} files"),
@@ -194,6 +194,7 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme) -> El {
         if s.selected_file == Some(i) {
             item = style::selected(item);
         }
+        let item = crate::file_view::with_menu(s, item, &format!("file:{}", f.path), &f.path, k, layer);
         list = list.child(item);
     }
     let header = row()
@@ -319,16 +320,17 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
         .on_press(move |s: &mut State| s.diff.set_collapsed(i, !collapsed))
 }
 
-pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let pane = row().key("detail").w_full().grow(1.3).min_h(0.0).gap(style::GAP);
     let d = match &s.detail {
         Some(Ok(d)) => d,
         Some(Err(e)) => return style::island(pane.center().child(text(e.clone()).font(style::BODY).color(t.text_secondary))),
         None => return pane,
     };
+    let k = style::kit(cx.system_dark());
     let right = match s.selected_file {
-        Some(_) => diff(s, &style::kit(cx.system_dark()), t),
+        Some(_) => diff(s, &k, t),
         None => info(s, d, t),
     };
-    pane.child(style::island(files(s, d, t))).child(style::island(right.self_stretch()))
+    pane.child(style::island(files(s, d, t, &k, layer))).child(style::island(right.self_stretch()))
 }

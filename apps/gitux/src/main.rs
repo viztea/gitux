@@ -9,6 +9,7 @@ mod changes;
 mod commit_menu;
 mod confirm;
 mod detail;
+mod file_view;
 mod history;
 mod icons;
 mod lines;
@@ -167,6 +168,8 @@ struct State {
     commit_form: Option<commit_menu::Form>,
     /// The Interactive Rebase dialog, while it is open.
     rebase: Option<rebase::Rebase>,
+    /// File History and Blame, shown in place of the main column while open.
+    file_view: file_view::FileView,
 }
 
 impl State {
@@ -499,13 +502,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     use style::{GAP, island};
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(GAP);
     match s.page {
+        _ if s.file_view.is_open() => main = main.child(file_view::view(s, cx, &t, &mut overlays)),
         Page::History => {
             if let Some(bar) = commit_menu::bar(s, &k, &t) {
                 main = main.child(island(bar));
             }
             main = main.child(island(history::view(s, &k, &t, &mut overlays).grow(1.0)));
             if s.detail.is_some() {
-                main = main.child(detail::view(s, cx, &t));
+                main = main.child(detail::view(s, cx, &t, &mut overlays));
             }
         }
         Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
@@ -558,11 +562,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .time_scale(1000.0)
 }
 
+/// Keys no focused control took: the palette's shortcuts and Escape for whatever is on top,
+/// then Escape closing File History or Blame.
+fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    palette::on_key(s, ev, tx) || file_view::on_key(s, ev, tx)
+}
+
 fn main() {
     let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
         poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
-        on_key: Some(palette::on_key),
+        on_key: Some(on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
             ("diff", |s| {
@@ -653,6 +663,8 @@ fn main() {
                     }
                 }
             }),
+            ("blame", |s| file_view::scene(s, file_view::FileTab::Blame)),
+            ("file-history", |s| file_view::scene(s, file_view::FileTab::History)),
             ("changes", |s| {
                 s.set_page(Page::Changes);
                 let first = s.status.unstaged.first().map(|f| (Side::Unstaged, f.path.clone()));

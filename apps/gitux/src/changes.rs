@@ -150,7 +150,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         item = style::selected(item);
     }
     if side == Side::Staged {
-        return item;
+        return crate::file_view::with_menu(s, item, &format!("staged:{}", f.path), &f.path, k, layer);
     }
     let p = f.path.clone();
     item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| s.change_menu = Some((p.clone(), at)));
@@ -159,6 +159,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         return item;
     }
     let (p1, p2) = (f.path.clone(), f.path.clone());
+    let [file_history, blame] = crate::file_view::menu_items(&f.path);
     context_menu(format!("change-menu:{}", f.path), item, point)
         .item(MenuItem::new("Stage").key("menu:stage").on_select(move |s: &mut State| {
             s.change_menu = None;
@@ -168,6 +169,9 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
             s.change_menu = None;
             s.ask_discard(Some(&p2));
         }))
+        .separator()
+        .item(file_history)
+        .item(blame)
         .on_close(|s: &mut State| s.change_menu = None)
         .build(k, layer)
 }
