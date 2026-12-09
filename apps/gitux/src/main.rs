@@ -11,6 +11,8 @@ mod detail;
 mod history;
 mod icons;
 mod lines;
+mod merge_view;
+mod operation;
 mod repos;
 mod sidebar;
 mod style;
@@ -54,6 +56,7 @@ struct Snapshot {
     stashes: Vec<Stash>,
     commits: Vec<CommitSummary>,
     graph: Vec<GraphRow>,
+    operation: Option<gitux_git::Operation>,
 }
 
 impl Snapshot {
@@ -69,6 +72,7 @@ impl Snapshot {
             status: repo.status()?,
             stashes: repo.stashes()?,
             graph: graph::layout(&commits),
+            operation: repo.operation(),
             commits,
             repo,
         })
@@ -145,6 +149,8 @@ struct State {
     repo_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
+    /// The merge, rebase, cherry-pick, revert or bisect in progress, and its conflicts.
+    in_progress: operation::InProgress,
 }
 
 impl State {
@@ -303,6 +309,7 @@ impl State {
         self.graph = snap.graph;
         self.commits = snap.commits;
         self.repo = Some(snap.repo);
+        self.apply_operation(snap.operation);
 
         self.selected = None;
         self.detail = None;
@@ -445,6 +452,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut overlays = Vec::new();
     use style::{GAP, island};
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(GAP);
+    if let Some(banner) = operation::banner(s, &k, &t) {
+        main = main.child(island(banner));
+    }
     match s.page {
         Page::History => {
             main = main.child(island(history::view(s, &t).grow(1.0)));
@@ -555,6 +565,27 @@ fn main() {
                     s.select_change(side, &path);
                 }
             }),
+            ("conflict", |s| {
+                s.set_page(Page::Changes);
+                let last = s.in_progress.files.last().map(|f| f.path.clone());
+                if let Some(path) = last {
+                    s.select_conflict(&path);
+                    let hunk = s.in_progress.merge.as_ref().and_then(|m| {
+                        m.chunks.iter().position(|c| matches!(c, merge_view::Chunk::Conflict { .. }))
+                    });
+                    if let Some(i) = hunk {
+                        s.pick_hunk(i, Some(merge_view::Pick::Theirs));
+                    }
+                }
+            }),
+            ("conflict-menu", |s| {
+                s.set_page(Page::Changes);
+                let first = s.in_progress.files.first().map(|f| f.path.clone());
+                if let Some(path) = first {
+                    s.in_progress.menu = Some((path, PointerPress { x: 560.0, y: 120.0 }));
+                }
+            }),
+            ("abort", |s| s.ask_abort()),
         ],
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     };

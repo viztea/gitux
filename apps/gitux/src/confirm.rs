@@ -16,6 +16,8 @@ pub enum Confirm {
     DropStash(Stash),
     /// Discard the lines selected in the diff; how many changed lines that is.
     DiscardLines(usize),
+    /// Abort the merge, rebase, cherry-pick, revert or bisect in progress.
+    AbortOperation(gitux_git::OperationKind),
 }
 
 impl Confirm {
@@ -26,6 +28,7 @@ impl Confirm {
             Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
             Confirm::DiscardLines(1) => "Discard 1 changed line?".into(),
             Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
+            Confirm::AbortOperation(kind) => format!("Abort the {}?", kind.noun().to_lowercase()),
         }
     }
 
@@ -37,6 +40,13 @@ impl Confirm {
             }
             Confirm::DropStash(stash) => format!("“{}” is deleted. This cannot be undone.", stash.message),
             Confirm::DiscardLines(_) => "The working file goes back to its staged text on these lines. This cannot be undone.".into(),
+            Confirm::AbortOperation(gitux_git::OperationKind::Bisect) => {
+                "HEAD goes back to where the bisect started and its good and bad marks are forgotten.".into()
+            }
+            Confirm::AbortOperation(_) => {
+                "The branch and working copy go back to how they were before it started. Conflicts resolved so far are lost."
+                    .into()
+            }
         }
     }
 
@@ -45,6 +55,8 @@ impl Confirm {
             Confirm::Discard(_) => "Discard",
             Confirm::DropStash(_) => "Drop Stash",
             Confirm::DiscardLines(_) => "Discard Lines",
+            Confirm::AbortOperation(gitux_git::OperationKind::Bisect) => "Stop Bisecting",
+            Confirm::AbortOperation(_) => "Abort",
         }
     }
 }
@@ -64,6 +76,7 @@ impl State {
             Confirm::DropStash(stash) => {
                 self.run(|r| r.stash_drop(stash.index));
             }
+            Confirm::AbortOperation(_) => self.abort_operation(),
         }
     }
 }
