@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use rune::{El, FileDialogOptions, Tx, col, el, row, text};
-use rune_kit::{Kit, Popover};
 
 use crate::style::{self, GUTTER, ICON_GAP};
 use crate::State;
@@ -114,26 +113,6 @@ pub(crate) fn body(s: &State) -> El {
         .child(style::hline())
         .child(row().w_full().h(style::ROW_H + 4.0).px(GUTTER).items_center().child(style::label("Recent")))
         .child(list)
-}
-
-/// The sidebar's title, which opens the repository popover.
-pub fn switcher(s: &State, title: El, k: &Kit, layer: &mut Vec<El>) -> El {
-    let trigger = title
-        .key("repo-switcher")
-        .on_press(|s: &mut State| s.repo_menu = !s.repo_menu)
-        .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 12.0).color(style::faint()));
-    let mut pop = Popover::new("repo-popover")
-        .trigger(trigger)
-        .open(s.repo_menu)
-        .width(320.0)
-        .padding(0.0)
-        .arrow(false)
-        .surface_fill(style::panel())
-        .on_close(|s: &mut State| s.repo_menu = false);
-    if s.repo_menu {
-        pop = pop.child(body(s));
-    }
-    pop.build(k, layer)
 }
 
 #[cfg(test)]

@@ -344,8 +344,8 @@ impl State {
         } else if self.commit_menu.is_some() || self.in_progress.menu.is_some() {
             self.commit_menu = None;
             self.in_progress.menu = None;
-        } else if self.repo_menu || self.tab_menu {
-            self.repo_menu = false;
+        } else if self.branch_picker.is_some() || self.tab_menu {
+            self.branch_picker = None;
             self.tab_menu = false;
         } else if self.commit_form.is_some() {
             self.commit_form = None;

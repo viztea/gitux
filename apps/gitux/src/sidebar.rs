@@ -203,30 +203,6 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k, layer)
 }
 
-/// The repository name and current branch above the sidebar: the repository switcher.
-pub fn title(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
-    let title = row()
-        .key("sidebar-title")
-        .w_full()
-        .h(style::BAR_H)
-        .px(GUTTER)
-        .gap(ICON_GAP)
-        .items_center()
-        .child(col().grow(1.0).min_w(0.0).child(text(s.name.clone()).font(style::STRONG).color(t.text).truncate()));
-    if s.error.is_some() {
-        return crate::repos::switcher(s, title, k, layer);
-    }
-    let head_line = match &s.head {
-        Some(b) => b.clone(),
-        None => "detached HEAD".into(),
-    };
-    let branch = row()
-        .gap(4.0)
-        .items_center()
-        .child(rune::icon(&icons::BRANCH, 12.0).color(style::faint()))
-        .child(text(head_line).font(style::MONO_SMALL).color(style::dim()).truncate());
-    crate::repos::switcher(s, title.child(branch), k, layer)
-}
 
 /// The local branches: a name with a slash goes in a folder named for its first part, as
 /// `feature/login` under `feature`. Folders come first, then loose branches, each in order.

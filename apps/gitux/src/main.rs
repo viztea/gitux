@@ -19,6 +19,7 @@ mod merge_view;
 mod operation;
 mod refs_menu;
 mod layout;
+mod branch_picker;
 mod filetree;
 mod repos;
 mod sidebar;
@@ -142,6 +143,8 @@ struct State {
     op: Option<(RemoteOp, mpsc::Receiver<Result<(), String>>)>,
     /// The New Branch bar's name field, while the bar is open.
     new_branch: Option<TextEdit>,
+    /// The branch switcher's filter, while its list is open.
+    branch_picker: Option<TextEdit>,
     /// The branch whose context menu is open, and where it was opened.
     branch_menu: Option<(String, PointerPress)>,
     /// Stash entries, newest first.
@@ -160,8 +163,6 @@ struct State {
     /// Repositories opened recently, newest first, and where that list is saved (none in tests).
     recent: Vec<PathBuf>,
     recent_path: Option<PathBuf>,
-    /// Whether the repository popover is open.
-    repo_menu: bool,
     /// The open repository tabs; this state is tab `active_tab`'s. Saved to `tabs_path`
     /// (none in tests).
     tabs: Vec<tabs::Tab>,
@@ -570,7 +571,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .px(GAP)
         .gap(GAP)
         .items_start()
-        .child(col().w(s.widths.get(layout::Pane::Sidebar)).child(sidebar::title(s, &k, &t, &mut overlays)));
+        .child(col().w(s.widths.get(layout::Pane::Sidebar)).h(style::BAR_H).justify_center().child(if s.repo.is_some() { branch_picker::view(s, &k, &mut overlays) } else { rune::el() }));
     if s.repo.is_some() {
         repo_row = repo_row.child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
     }
@@ -663,9 +664,7 @@ fn main() {
                     s.tabs.push(tabs::Tab::new(Path::new(&format!("/tmp/{name}"))));
                 }
             }),
-            ("repos", |s| {
-                s.repo_menu = true;
-            }),
+            ("branches", |s| s.branch_picker = Some(TextEdit::default())),
             ("commit-menu", |s| {
                 if let Some(i) = commit_menu::scene_commit(s) {
                     s.select(i);
@@ -1332,6 +1331,30 @@ mod tests {
     }
 
     #[test]
+    fn the_branch_switcher_checks_out_what_is_picked() {
+        let repo = Scratch::new("picker");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        assert_eq!(rt.state.head.as_deref(), Some("main"));
+
+        press(&mut rt, "branch-switcher");
+        assert!(rt.state.branch_picker.is_some());
+        assert!(rt.find("pick-branch:main").is_some() && rt.find("pick-branch:other").is_some());
+        press(&mut rt, "pick-branch:other");
+        assert!(rt.state.branch_picker.is_none(), "picking closes the list");
+        assert_eq!(rt.state.notice, None);
+        assert_eq!(rt.state.head.as_deref(), Some("other"));
+
+        press(&mut rt, "branch-switcher");
+        rt.update(|s, _| s.branch_picker = Some(TextEdit::new("MAI")));
+        rt.frame(1.0);
+        assert!(rt.find("pick-branch:other").is_none(), "the filter hides what doesn't match");
+        press(&mut rt, "pick-new-branch");
+        assert_eq!(rt.state.new_branch.as_ref().map(|e| e.text.as_str()), Some("MAI"), "New Branch starts from the filter");
+    }
+
+    #[test]
     fn tree_mode_groups_folds_and_stages_folders() {
         let repo = Scratch::new("tree");
         for f in ["src/ui/view.rs", "src/ui/style.rs", "src/git.rs"] {
@@ -1461,8 +1484,8 @@ mod tests {
         rt.frame(0.0);
         let first_name = rt.state.name.clone();
 
-        press(&mut rt, "repo-switcher");
-        assert!(rt.state.repo_menu);
+        press(&mut rt, "tab-new");
+        assert!(rt.state.tab_menu);
         press(&mut rt, "open-repo");
         assert!(rt.file_dialog().is_some(), "the folder picker is up");
         rt.resolve_file_dialog(Some(second.0.clone())).unwrap();
@@ -1471,11 +1494,11 @@ mod tests {
         }
         assert_eq!(rt.state.notice, None);
         assert_ne!(rt.state.name, first_name);
-        assert!(!rt.state.repo_menu);
+        assert!(!rt.state.tab_menu);
         assert_eq!(rt.state.recent.len(), 2);
         assert_eq!(rt.state.recent[0], second.0.canonicalize().unwrap(), "newest first");
 
-        press(&mut rt, "repo-switcher");
+        press(&mut rt, "tab-new");
         let back = rt.state.recent[1].clone();
         press(&mut rt, &format!("recent:{}", back.display()));
         assert_eq!(rt.state.name, first_name);

@@ -86,7 +86,7 @@ impl State {
         old.watcher = None;
         old.watch_setup = None;
         old.events = None;
-        old.repo_menu = false;
+        old.branch_picker = None;
         old.tab_menu = false;
         if let Some(t) = park.and_then(|i| self.tabs.get_mut(i)) {
             t.parked = Some(Box::new(old));
@@ -122,7 +122,7 @@ impl State {
     /// in a new tab after the current one (or in place of an empty window). A path that isn't
     /// in a repository leaves everything as it is and says why.
     pub(crate) fn open_repo(&mut self, path: &Path) {
-        self.repo_menu = false;
+        self.tab_menu = false;
         self.tab_menu = false;
         let next = match Self::try_load(path) {
             Ok(s) => s,
