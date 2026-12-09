@@ -366,6 +366,52 @@ fn file_header(s: &State, i: usize, collapsed: bool) -> El {
         .on_press(move |s: &mut State| s.diff.set_collapsed(i, !collapsed))
 }
 
+/// The commit panel under a list of commits (the history, a blame), added to `split`: a grip
+/// that drags its height, the commit's details, and a × in the corner that closes it. Escape and
+/// clicking the commit again close it too; see [`State::close_commit`].
+pub fn panel(split: El, s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let close = style::icon_button(&icons::CLOSE, "Close commit (Esc)")
+        .control_size(rune_kit::ControlSize::Small)
+        .on_press(|s: &mut State| s.close_commit())
+        .build(&style::kit(cx.system_dark()))
+        .key("commit-close")
+        .pin(None, Some(6.0), Some(6.0), None);
+    split.child(crate::layout::grip(crate::layout::Pane::Detail)).child(
+        col()
+            .key("commit-panel")
+            .w_full()
+            .h(s.widths.get(crate::layout::Pane::Detail))
+            .shrink()
+            .child(view(s, cx, t, layer).grow(1.0).min_h(0.0))
+            .child(close),
+    )
+}
+
+impl State {
+    /// Whether a commit panel is showing: the history's selected commit, or the commit picked
+    /// in a blame.
+    pub(crate) fn commit_shown(&self) -> bool {
+        if self.file_view.is_open() {
+            self.file_view.tab == crate::file_view::FileTab::Blame && self.file_view.picked.is_some()
+        } else {
+            self.page == crate::Page::History && self.detail.is_some()
+        }
+    }
+
+    /// Closes the commit panel, giving the list above it the whole column.
+    pub(crate) fn close_commit(&mut self) {
+        if self.file_view.is_open() {
+            // The commit stays selected in the history, so closing the file view lands on it.
+            self.file_view.picked = None;
+            return;
+        }
+        self.selected = None;
+        self.detail = None;
+        self.selected_file = None;
+        self.clear_diff();
+    }
+}
+
 pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let pane = row().key("detail").w_full().min_h(0.0);
     let d = match &s.detail {

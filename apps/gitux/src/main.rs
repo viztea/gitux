@@ -581,9 +581,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             let mut split = col().key("history-split").w_full().grow(1.0).min_h(0.0)
                 .child(island(history::view(s, &k, &t, &mut overlays).grow(1.0).min_h(80.0)));
             if s.detail.is_some() {
-                split = split
-                    .child(layout::grip(layout::Pane::Detail))
-                    .child(detail::view(s, cx, &t, &mut overlays).h(s.widths.get(layout::Pane::Detail)).shrink());
+                split = detail::panel(split, s, cx, &t, &mut overlays);
             }
             main = main.child(split);
         }
@@ -639,7 +637,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 /// Keys no focused control took: the palette's shortcuts and Escape for whatever is on top,
 /// then Escape closing File History or Blame.
-fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     palette::on_key(s, ev, tx) || file_view::on_key(s, ev, tx) || diff_keys(s, ev, tx)
 }
 
@@ -965,6 +963,19 @@ mod tests {
         rt.key(KeyEvent::from(Key::Up));
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.selected, Some(0), "clamped at the top");
+
+        // The same three ways close it as close a blame's commit: the ×, Escape, clicking again.
+        press(&mut rt, "commit-close");
+        assert!(rt.state.detail.is_none() && rt.state.selected.is_none());
+        assert!(rt.find("detail").is_none());
+        press(&mut rt, &format!("commit:{first}"));
+        rt.on_key = Some(on_key);
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.detail.is_none(), "Escape closes it");
+        press(&mut rt, &format!("commit:{first}"));
+        press(&mut rt, &format!("commit:{first}"));
+        assert!(rt.state.detail.is_none(), "clicking it again closes it");
     }
 
     #[test]

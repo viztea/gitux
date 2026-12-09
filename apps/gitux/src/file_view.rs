@@ -128,15 +128,10 @@ impl State {
 
     /// Picks the commit `id` from Blame: selects it in the history, so closing the file view
     /// lands on it, and shows its details under the file.
-    /// Closes the commit picked in the blame, giving the blame the whole column again.
-    pub(crate) fn close_blame_commit(&mut self) {
-        self.file_view.picked = None;
-    }
-
     pub(crate) fn pick_blame(&mut self, id: &str) {
         // Clicking the picked commit again closes it.
         if self.file_view.picked.as_deref() == Some(id) {
-            self.close_blame_commit();
+            self.close_commit();
             return;
         }
         self.file_view.picked = Some(id.to_owned());
@@ -174,8 +169,6 @@ pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match k.key {
-        // Escape closes the commit picked in the blame first, then the file view.
-        Key::Escape if s.file_view.tab == FileTab::Blame && s.file_view.picked.is_some() => s.close_blame_commit(),
         Key::Escape => s.close_file_view(),
         Key::Up if s.file_view.tab == FileTab::History => s.step_revision(-1, tx),
         Key::Down if s.file_view.tab == FileTab::History => s.step_revision(1, tx),
@@ -587,23 +580,7 @@ fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>)
         None => false,
     };
     if shown {
-        // As tall as the history's commit details, dragged by the gap above it, with a close
-        // button in its top corner.
-        let close = style::icon_button(&icons::CLOSE, "Close commit (Esc)")
-            .control_size(rune_kit::ControlSize::Small)
-            .on_press(|s: &mut State| s.close_blame_commit())
-            .build(&style::kit(cx.system_dark()))
-            .key("blame-commit-close")
-            .pin(None, Some(6.0), Some(6.0), None);
-        c = c.child(crate::layout::grip(crate::layout::Pane::Detail)).child(
-            col()
-                .key("blame-commit")
-                .w_full()
-                .h(s.widths.get(crate::layout::Pane::Detail))
-                .shrink()
-                .child(detail::view(s, cx, t, layer).grow(1.0).min_h(0.0))
-                .child(close),
-        );
+        c = detail::panel(c, s, cx, t, layer);
     }
     c
 }
@@ -699,7 +676,7 @@ mod tests {
     fn runtime(repo: &Scratch) -> Runtime<State> {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
-        rt.on_key = Some(on_key);
+        rt.on_key = Some(crate::on_key);
         rt.frame(0.0);
         rt
     }
@@ -804,7 +781,7 @@ mod tests {
         assert_eq!(rt.state.widths.get(crate::layout::Pane::Detail), before + 80.0);
 
         // The corner button, Escape and clicking the commit again all close it.
-        press(&mut rt, "blame-commit-close");
+        press(&mut rt, "commit-close");
         assert_eq!(rt.state.file_view.picked, None);
         assert!(rt.find("detail").is_none());
         press(&mut rt, "blame:2");

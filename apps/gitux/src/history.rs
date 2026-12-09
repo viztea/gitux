@@ -379,7 +379,14 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
             }
         })
         .key(row_key(&c.id))
-        .on_press(move |s: &mut State| s.select(i));
+        .on_press(move |s: &mut State| {
+            // Clicking the selected commit again closes its details, as in a blame.
+            if s.selected == Some(i) && s.detail.is_some() {
+                s.close_commit();
+            } else {
+                s.select(i);
+            }
+        });
         let r = if selected {
             style::selected(r)
         } else if n % 2 == 1 {
