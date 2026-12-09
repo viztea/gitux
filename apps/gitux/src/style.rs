@@ -246,10 +246,12 @@ pub fn count(n: usize) -> El {
     rune::text(n.to_string()).font(MONO_SMALL).color(faint())
 }
 
-/// How text is rasterised. On Linux, rune's default draws unhinted outlines on quarter-pixel
-/// pens, which reads soft beside the desktop's own text; `Hinted` is what Chromium draws there
-/// (FreeType's light autohint, `hintslight`, the KDE and GNOME default, on whole-pixel pens).
-/// `GITUX_FONT_SMOOTHING` picks another: `hinted`, `hinted-gpu`, `rgb`, `chromium`, `slug`.
+/// How text is rasterised. On Linux, rune's default draws unhinted outlines, which reads soft
+/// beside the desktop's own text. `HintedGpu` hints as KDE and GNOME do (FreeType's light
+/// autohint, `hintslight`, heights snapped to the pixel grid) but keeps pens on quarter pixels
+/// across, as Qt does; `Hinted` rounds every pen to a whole pixel, which makes the gaps between
+/// letters uneven. `GITUX_FONT_SMOOTHING` picks another: `hinted`, `hinted-gpu`, `rgb`,
+/// `chromium`, `slug`.
 pub fn font_smoothing() -> rune::FontSmoothing {
     use rune::FontSmoothing as F;
     match std::env::var("GITUX_FONT_SMOOTHING").as_deref() {
@@ -258,7 +260,7 @@ pub fn font_smoothing() -> rune::FontSmoothing {
         Ok("chromium") => F::WindfoilChromium,
         Ok("slug") => F::Slug,
         Ok("hinted") => F::Hinted,
-        _ if cfg!(target_os = "linux") => F::Hinted,
+        _ if cfg!(target_os = "linux") => F::HintedGpu,
         _ => F::default(),
     }
 }
