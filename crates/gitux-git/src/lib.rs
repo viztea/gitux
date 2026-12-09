@@ -16,7 +16,7 @@ mod worktree;
 mod commit_ops;
 
 pub use watch_filter::{ChangeFilter, watchable_dirs};
-pub use worktree::{RemoteOp, Side, Stash, Status};
+pub use worktree::{RemoteOp, Side, Stash, Status, Worktree, display_name};
 pub use commit_ops::ResetMode;
 pub use operation::{ConflictVersions, Operation, OperationKind, Take};
 pub use refs_ops::{RefsInfo, Remote, RemoteJob, Tracking};
@@ -211,11 +211,9 @@ impl Repo {
     }
 
     /// The directory name, as a sidebar shows it.
+    /// The folder's name, or for a linked worktree `repo · worktree`.
     pub fn name(&self) -> String {
-        let root = self.root();
-        root.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| root.display().to_string())
+        display_name(self.root())
     }
 
     /// The branch HEAD points at, or `None` when HEAD is detached.
@@ -657,6 +655,27 @@ mod tests {
         assert_eq!(by_summary("on main").parents, std::slice::from_ref(&base));
         assert_eq!(by_summary("on side").parents, [base]);
         assert!(by_summary("base").parents.is_empty());
+    }
+
+    #[test]
+    fn linked_worktrees_list_and_name_themselves_after_the_repository() {
+        let s = Scratch::new("wtlist");
+        std::fs::write(s.0.as_path().join("f"), "x").unwrap();
+        s.git(&["add", "-A"]);
+        s.git(&["commit", "-qm", "one"]);
+        let wt = s.0.as_path().parent().unwrap().join(format!("gitux-wt-{}", std::process::id()));
+        std::fs::remove_dir_all(&wt).ok();
+        s.git(&["worktree", "add", "-q", "-b", "fix", wt.to_str().unwrap()]);
+        let repo = Repo::discover(&s.0).unwrap();
+        let list = repo.worktrees().unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].main && !list[1].main);
+        assert_eq!(list[1].branch.as_deref(), Some("fix"));
+        let main_name = s.0.as_path().file_name().unwrap().to_string_lossy().into_owned();
+        let wt_name = wt.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(display_name(&wt), format!("{main_name} · {wt_name}"));
+        assert_eq!(display_name(s.0.as_path()), main_name);
+        std::fs::remove_dir_all(&wt).ok();
     }
 
     #[test]

@@ -65,6 +65,7 @@ struct Snapshot {
     head: Option<String>,
     status: Status,
     stashes: Vec<Stash>,
+    worktrees: Vec<gitux_git::Worktree>,
     commits: Vec<CommitSummary>,
     graph: Vec<GraphRow>,
     operation: Option<gitux_git::Operation>,
@@ -83,6 +84,7 @@ impl Snapshot {
             head: repo.head_branch()?,
             status: repo.status()?,
             stashes: repo.stashes()?,
+            worktrees: repo.worktrees().unwrap_or_default(),
             graph: graph::layout(&commits),
             operation: repo.operation(),
             refs_info: repo.refs_info()?,
@@ -132,6 +134,8 @@ struct State {
     diff_nav: Option<usize>,
     /// The context-lines list under the diff bar's ± button is open.
     diff_context_menu: bool,
+    /// The repository's working trees, the main one first.
+    worktrees: Vec<gitux_git::Worktree>,
     /// The stash whose changes show in the commit panel.
     shown_stash: Option<usize>,
     /// The toolbar's repository actions menu is open.
@@ -410,6 +414,7 @@ impl State {
         self.head = snap.head;
         self.status = snap.status;
         self.stashes = snap.stashes;
+        self.worktrees = snap.worktrees;
         self.refs_info = snap.refs_info;
         self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
         self.graph = snap.graph;
@@ -601,18 +606,26 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Two rows on the well above the islands: the tab row is the window's title bar (it moves
     // the window and ends in the window buttons); the repository row under it holds the
     // repository switcher, lined up with the sidebar, and the toolbar.
-    let repo_row = row()
+    // On macOS the toolbar is the title bar: the traffic lights sit at its start, and its
+    // empty stretches move the window.
+    let mac = cfg!(target_os = "macos");
+    let lead = if mac { cx.chrome_insets().leading } else { 0.0 };
+    let mut repo_row = row()
         .key("repo-row")
         .w_full()
-        .px(GAP)
-        .pt(if cfg!(target_os = "linux") { 4.0 } else { 0.0 })
+        .pl(GAP + lead)
+        .pr(GAP)
+        .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
         .gap(GAP)
         .items_start()
         .min_h(style::BAR_H)
         .child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
+    if mac {
+        repo_row = repo_row.window_drag();
+    }
     let mut top = col().w_full();
-    // Off Linux, a drawn title band that moves the window and ends in its buttons.
-    if cfg!(not(target_os = "linux")) {
+    // On Windows, a drawn title band that moves the window and ends in its buttons.
+    if cfg!(target_os = "windows") {
         top = top.child(
             row()
                 .key("tab-row")
@@ -849,10 +862,13 @@ fn main() {
         families: (style::sans_family(), "ui-monospace"),
         ..AppSpec::new("gitux", (1100.0, 700.0), startup, view)
     };
-    // On Linux the desktop draws the window's frame and title bar; elsewhere gitux draws its own
-    // band that moves the window and holds square window buttons.
+    // On Linux the desktop draws the window's frame and title bar. On macOS the toolbar is the
+    // title bar, the traffic lights at its start. On Windows gitux draws a band that moves the
+    // window and holds square window buttons.
     let app = rune::App::new(spec);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    let app = app.titlebar(rune::Titlebar::new(style::BAR_H + 4.0));
+    #[cfg(target_os = "windows")]
     let app = app.titlebar(rune::Titlebar::new(tabs::TAB_H).controls(false).own_frame(true));
     app.font_smoothing(style::font_smoothing()).run();
 }
@@ -910,7 +926,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
     fn the_title_bar_has_window_buttons() {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut rt = Runtime::new(here(), view, (1100.0, 700.0), env);

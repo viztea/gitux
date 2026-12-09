@@ -262,6 +262,14 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             refs = refs.child(stash_row(s, stash, k, layer));
         }
     }
+    // Linked worktrees, each opening in its own tab.
+    if s.worktrees.len() > 1 {
+        let (head, open) = heading(s, "Worktrees", s.worktrees.len(), None);
+        refs = refs.child(head);
+        for w in s.worktrees.iter().filter(|_| open) {
+            refs = refs.child(worktree_row(s, w));
+        }
+    }
     if !s.tags.is_empty() {
         let (head, open) = heading(s, "Tags", s.tags.len(), None);
         refs = refs.child(head);
@@ -297,4 +305,31 @@ impl State {
         self.detail = Some(detail);
         self.shown_stash = Some(i);
     }
+}
+
+/// A working tree: its folder and branch; the one this tab shows is ticked, the others open
+/// in their own tab on a click.
+fn worktree_row(s: &State, w: &gitux_git::Worktree) -> El {
+    let here = s.repo.as_ref().is_some_and(|r| same_dir(r.root(), &w.path));
+    let folder = w.path.file_name().map_or_else(|| w.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let icon = if here {
+        rune::icon(&rune_kit::glyphs::CHECK_SMALL, style::ICON).color(style::text())
+    } else {
+        rune::icon(&crate::icons::FOLDER, style::ICON).color(style::faint())
+    };
+    let path = w.path.clone();
+    let mut r = line(format!("worktree:{folder}"), 0, None, Some(icon))
+        .help(w.path.display().to_string())
+        .child(name(folder, here));
+    if let Some(b) = &w.branch {
+        r = r.child(text(b.clone()).font(style::MONO_SMALL).color(style::faint()).truncate().max_w(110.0));
+    }
+    if !here {
+        r = r.on_press(move |s: &mut State| s.open_repo(&path));
+    }
+    r
+}
+
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y)
 }

@@ -27,8 +27,9 @@ impl Tab {
         Tab { root: root.to_path_buf(), parked: None }
     }
 
+    /// The folder's name, or `repo · worktree` for a linked worktree.
     fn name(&self) -> String {
-        self.root.file_name().map_or_else(|| self.root.display().to_string(), |n| n.to_string_lossy().into_owned())
+        gitux_git::display_name(&self.root)
     }
 }
 
@@ -268,7 +269,7 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
     let name = if on { s.name.clone() } else { t.name() };
-    let (branch, dirty) = summary(s, i, t);
+    let (_, dirty) = summary(s, i, t);
     let close = el()
         .key(format!("tab-close:{i}"))
         .size(18.0, 18.0)
@@ -289,20 +290,18 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
             .child(el().absolute(0.0, 0.0).size(18.0, 18.0).center().child(dot).group_opacity(1.0, 0.0))
             .child(close.absolute(0.0, 0.0).group_opacity(0.0, 1.0))
     };
-    let mut words = row()
-        .grow(1.0)
+    // As wide as its name: the tile, the name and the close button.
+    let words = text(name.clone())
+        .font(if on { style::STRONG } else { style::BODY })
+        .color(if on { style::text() } else { style::dim() })
+        .truncate()
+        .shrink()
         .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .child(text(name.clone()).font(if on { style::STRONG } else { style::BODY }).color(if on { style::text() } else { style::dim() }).truncate().shrink().min_w(0.0));
-    if let Some(b) = branch {
-        words = words.child(text(b).font(style::MONO_SMALL).color(style::faint()).truncate().shrink().min_w(0.0).max_w(90.0));
-    }
+        .max_w(220.0);
     let mut tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
-        .w(200.0)
-        .min_w(110.0)
+        .min_w(0.0)
         .shrink()
         .pl(5.0)
         .pr(4.0)

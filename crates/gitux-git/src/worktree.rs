@@ -20,6 +20,33 @@ pub enum Side {
     Unstaged,
 }
 
+/// One of the repository's working trees, from `git worktree list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worktree {
+    /// Its folder.
+    pub path: std::path::PathBuf,
+    /// The branch checked out there, short (`main`); `None` when detached.
+    pub branch: Option<String>,
+    /// The repository's main working tree, rather than a linked one.
+    pub main: bool,
+}
+
+/// What a tab calls the repository at `root`: its folder's name, or for a linked worktree
+/// the main repository's name and the worktree's, `gitux · fix-login`.
+pub fn display_name(root: &std::path::Path) -> String {
+    let folder = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+    // A linked worktree's `.git` is a file: `gitdir: <main>/.git/worktrees/<name>`.
+    let main = std::fs::read_to_string(root.join(".git")).ok().and_then(|t| {
+        let dir = std::path::PathBuf::from(t.strip_prefix("gitdir:")?.trim());
+        let common = dir.parent()?.parent()?; // <main>/.git
+        (dir.parent()?.file_name()? == "worktrees").then(|| common.parent().map(folder).unwrap_or_else(|| folder(common)))
+    });
+    match main {
+        Some(m) => format!("{m} · {}", folder(root)),
+        None => folder(root),
+    }
+}
+
 /// A stash entry, newest first as `git stash list` gives them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stash {
@@ -319,6 +346,29 @@ impl Repo {
     }
 
     /// Stash entries, newest first.
+    /// The repository's working trees, the main one first.
+    pub fn worktrees(&self) -> Result<Vec<Worktree>, Error> {
+        let out = self.git(&["worktree", "list", "--porcelain"], None)?;
+        let mut list = Vec::new();
+        for block in String::from_utf8_lossy(&out).split("\n\n") {
+            let mut w = Worktree { path: Default::default(), branch: None, main: list.is_empty() };
+            let mut bare = false;
+            for line in block.lines() {
+                if let Some(p) = line.strip_prefix("worktree ") {
+                    w.path = p.into();
+                } else if let Some(b) = line.strip_prefix("branch ") {
+                    w.branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
+                } else if line == "bare" {
+                    bare = true;
+                }
+            }
+            if !w.path.as_os_str().is_empty() && !bare {
+                list.push(w);
+            }
+        }
+        Ok(list)
+    }
+
     pub fn stashes(&self) -> Result<Vec<Stash>, Error> {
         let out = self.git(&["stash", "list", "--format=%s"], None)?;
         Ok(String::from_utf8_lossy(&out)
