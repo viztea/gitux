@@ -107,11 +107,9 @@ impl Widths {
     }
 
     pub(crate) fn save(&self) {
+        // Losing the widths only means the defaults next time; nothing to tell the user.
         if let Some(p) = &self.path {
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(p, self.to_text());
+            p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(p, self.to_text())).ok();
         }
     }
 }
