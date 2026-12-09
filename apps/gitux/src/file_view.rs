@@ -1,0 +1,760 @@
+//! One file through time, as Fork's File History and Blame windows show it, in place of the
+//! main column until closed (the close button or Esc).
+//!
+//! History lists the commits that touched the file, following renames; picking one shows that
+//! commit's diff of just this file. Blame shows the file with, beside each run of lines from
+//! one commit, its short id, author and age. Hovering a run highlights every line from that
+//! commit; clicking it selects the commit in the history and shows its details underneath.
+//!
+//! Right-click a file in a commit's file list or on the Local Changes page for "File History"
+//! and "Blame".
+
+use std::ops::Range;
+
+use gitux_git::blame::{BlameLine, FileRevision, blame_groups};
+use rune::tok;
+use rune::{Cx, El, GrowthSpec, Key, KeyEvent, PointerPress, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::diff::{DiffMode, DiffState, DiffView, LineKind};
+use rune_kit::{Kit, MenuItem, SegmentedControl, context_menu};
+
+use crate::style::{self, EDGE, GAP, GUTTER, ICON_GAP, ROW_H, island};
+use crate::{Page, State, detail, history, icons, lines};
+
+/// How many commits the History tab reads.
+const HISTORY_LIMIT: usize = 1000;
+/// One source line in Blame: the diff's code line height, so both read alike.
+const LINE_H: f32 = 18.0;
+/// Blame's left column: short id, author and age of each run of lines.
+const GUTTER_W: f32 = 260.0;
+/// Column widths in the History tab, as the main history table has them.
+const AUTHOR_W: f32 = 150.0;
+const DATE_W: f32 = 104.0;
+const ID_W: f32 = 64.0;
+
+/// The two tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileTab {
+    #[default]
+    History,
+    Blame,
+}
+
+/// The file view's state; `path` is `None` while it is closed.
+#[derive(Default)]
+pub struct FileView {
+    pub path: Option<String>,
+    pub tab: FileTab,
+    /// Commits that touched the file, newest first.
+    pub revisions: Vec<FileRevision>,
+    /// Why they couldn't be read.
+    pub history_error: Option<String>,
+    /// Index into `revisions` whose diff shows.
+    pub selected: Option<usize>,
+    pub diff: DiffState,
+    pub diff_error: Option<String>,
+    /// Each line with its commit, read when the Blame tab first shows; `None` until then.
+    pub blame: Option<Result<Vec<BlameLine>, String>>,
+    /// Runs of consecutive lines from one commit, as ranges into the blame's lines.
+    pub groups: Vec<Range<usize>>,
+    /// The commit whose lines the pointer is over.
+    pub hover: Option<String>,
+    /// The commit clicked in Blame; its details show under the file.
+    pub picked: Option<String>,
+    /// The file row whose "File History / Blame" menu is open: its key, the file's path, and
+    /// where it was opened.
+    pub menu: Option<(String, String, PointerPress)>,
+}
+
+impl FileView {
+    pub fn is_open(&self) -> bool {
+        self.path.is_some()
+    }
+}
+
+impl State {
+    /// Opens the file view on `path` (relative to the repository root) at `tab`.
+    pub(crate) fn open_file_view(&mut self, path: &str, tab: FileTab) {
+        let Some(repo) = &self.repo else { return };
+        self.change_menu = None;
+        let (revisions, history_error) = match repo.file_history(path, HISTORY_LIMIT) {
+            Ok(r) => (r, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
+        self.file_view = FileView { path: Some(path.to_owned()), revisions, history_error, ..FileView::default() };
+        self.set_file_tab(tab);
+        self.select_revision(0);
+    }
+
+    pub(crate) fn close_file_view(&mut self) {
+        self.file_view = FileView::default();
+    }
+
+    /// Switches tab, reading the blame the first time it shows.
+    pub(crate) fn set_file_tab(&mut self, tab: FileTab) {
+        self.file_view.tab = tab;
+        if tab != FileTab::Blame || self.file_view.blame.is_some() {
+            return;
+        }
+        let (Some(repo), Some(path)) = (&self.repo, &self.file_view.path) else { return };
+        // The working tree's copy, edits included; a file deleted there blames as of HEAD.
+        let blame = repo.blame(path, None).or_else(|e| repo.blame(path, Some("HEAD")).map_err(|_| e));
+        let blame = blame.map_err(|e| e.to_string());
+        self.file_view.groups = blame.as_ref().map(|l| blame_groups(l)).unwrap_or_default();
+        self.file_view.blame = Some(blame);
+    }
+
+    /// Shows revision `i`'s diff of the file.
+    pub(crate) fn select_revision(&mut self, i: usize) {
+        let Some(repo) = &self.repo else { return };
+        let Some(r) = self.file_view.revisions.get(i) else { return };
+        let versions = repo.file_versions(&r.commit.id, &r.change);
+        let diff = versions.map(|v| lines::file_diff(&r.change, &v));
+        let fv = &mut self.file_view;
+        fv.selected = Some(i);
+        match diff {
+            Ok(d) => {
+                fv.diff.set_files(vec![d]);
+                fv.diff_error = None;
+            }
+            Err(e) => {
+                fv.diff.set_files(Vec::new());
+                fv.diff_error = Some(e.to_string());
+            }
+        }
+    }
+
+    /// Picks the commit `id` from Blame: selects it in the history, so closing the file view
+    /// lands on it, and shows its details under the file.
+    pub(crate) fn pick_blame(&mut self, id: &str) {
+        self.file_view.picked = Some(id.to_owned());
+        self.set_page(Page::History);
+        match self.commits.iter().position(|c| c.id == id) {
+            Some(i) => self.select(i),
+            // Older than the history loads: show its details all the same.
+            None => {
+                let Some(repo) = &self.repo else { return };
+                self.selected = None;
+                self.detail = Some(repo.commit(id).map_err(|e| e.to_string()));
+                self.selected_file = None;
+                self.clear_diff();
+            }
+        }
+    }
+
+    /// Moves the History tab's selection `delta` rows.
+    fn step_revision(&mut self, delta: isize, tx: &mut Tx) {
+        let revisions = &self.file_view.revisions;
+        let Some(last) = revisions.len().checked_sub(1) else { return };
+        let i = match self.file_view.selected {
+            Some(i) => i.saturating_add_signed(delta).min(last),
+            None => 0,
+        };
+        let key = revision_key(&revisions[i].commit.id);
+        self.select_revision(i);
+        tx.scroll_into_view(key);
+    }
+}
+
+/// The window's keys while the file view is open: Esc closes it, the arrows walk History.
+pub(crate) fn on_key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.file_view.is_open() {
+        return false;
+    }
+    match k.key {
+        Key::Escape => s.close_file_view(),
+        Key::Up if s.file_view.tab == FileTab::History => s.step_revision(-1, tx),
+        Key::Down if s.file_view.tab == FileTab::History => s.step_revision(1, tx),
+        _ => return false,
+    }
+    true
+}
+
+/// The "File History" and "Blame" items for a file's context menu.
+pub(crate) fn menu_items(path: &str) -> [MenuItem; 2] {
+    let (a, b) = (path.to_owned(), path.to_owned());
+    [
+        MenuItem::new("File History").key("menu:file-history").on_select(move |s: &mut State| {
+            s.file_view.menu = None;
+            s.open_file_view(&a, FileTab::History);
+        }),
+        MenuItem::new("Blame").key("menu:blame").on_select(move |s: &mut State| {
+            s.file_view.menu = None;
+            s.open_file_view(&b, FileTab::Blame);
+        }),
+    ]
+}
+
+/// `item`, the row keyed `key` for the file at `path`, with a right-click menu of
+/// [`menu_items`].
+pub(crate) fn with_menu(s: &State, item: El, key: &str, path: &str, k: &Kit, layer: &mut Vec<El>) -> El {
+    let (row, file) = (key.to_owned(), path.to_owned());
+    let item = item.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
+        s.file_view.menu = Some((row.clone(), file.clone(), at));
+    });
+    let point = s.file_view.menu.as_ref().filter(|(r, _, _)| r == key).map(|(_, _, at)| *at);
+    if point.is_none() {
+        return item;
+    }
+    let [history, blame] = menu_items(path);
+    context_menu(format!("file-menu:{key}"), item, point)
+        .item(history)
+        .item(blame)
+        .on_close(|s: &mut State| s.file_view.menu = None)
+        .build(k, layer)
+}
+
+/// How long ago `seconds` was, from `now`, in the largest whole unit: "3 days ago".
+pub(crate) fn relative_time(seconds: i64, now: i64) -> String {
+    let ago = (now - seconds).max(0);
+    let (n, unit) = match ago {
+        0..60 => return "just now".into(),
+        60..3_600 => (ago / 60, "minute"),
+        3_600..86_400 => (ago / 3_600, "hour"),
+        86_400..604_800 => (ago / 86_400, "day"),
+        604_800..2_629_746 => (ago / 604_800, "week"),
+        2_629_746..31_556_952 => (ago / 2_629_746, "month"),
+        _ => (ago / 31_556_952, "year"),
+    };
+    if n == 1 { format!("1 {unit} ago") } else { format!("{n} {unit}s ago") }
+}
+
+fn revision_key(id: &str) -> String {
+    format!("file-rev:{id}")
+}
+
+/// The strip across the top: the file's name and folder, the tabs, and close.
+fn header(s: &State, path: &str, k: &Kit, t: &tok::Theme) -> El {
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (dir.to_owned(), name.to_owned()),
+        None => (String::new(), path.to_owned()),
+    };
+    let tabs = SegmentedControl::new(&["History", "Blame"], Some((s.file_view.tab == FileTab::Blame) as usize))
+        .width(Some(160.0))
+        .on_pick(|s: &mut State, i, _: &mut Tx| s.set_file_tab(if i == 1 { FileTab::Blame } else { FileTab::History }))
+        .build(k)
+        .key("file-tabs");
+    row()
+        .key("file-view-header")
+        .w_full()
+        .h(style::STRIP_H)
+        .pl(GUTTER)
+        .pr(EDGE)
+        .gap(ICON_GAP)
+        .items_center()
+        .fill(style::panel())
+        .child(style::glyph(&icons::FILE, style::dim()))
+        .child(text(name).font(style::STRONG).color(t.text).truncate())
+        .child(text(dir).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink())
+        .child(el().w(GUTTER))
+        .child(tabs)
+        .child(el().grow(1.0))
+        .child(
+            style::icon_button(&icons::CLOSE, "Close (Esc)")
+                .on_press(|s: &mut State| s.close_file_view())
+                .build(k)
+                .key("file-view-close"),
+        )
+}
+
+/// A message centred in a pane.
+fn message(key: &str, msg: &str) -> El {
+    col().key(key.to_owned()).grow(1.0).w_full().self_stretch().center().padding(24.0)
+        .child(text(msg.to_owned()).font(style::BODY).color(style::faint()))
+}
+
+/// One History row in the main history's columns.
+fn table_row(h: f32, cells: [El; 5]) -> El {
+    let [kind, desc, author, date, id] = cells;
+    row()
+        .w_full()
+        .h(h)
+        .px(GUTTER)
+        .gap(GUTTER)
+        .items_center()
+        .child(el().w(style::ICON).child(kind))
+        .child(col().grow(1.0).min_w(0.0).child(desc))
+        .child(col().w(AUTHOR_W).child(author))
+        .child(col().w(DATE_W).child(date))
+        .child(col().w(ID_W).child(id))
+}
+
+fn revision_list(s: &State, revisions: &[FileRevision], t: &tok::Theme) -> El {
+    let current = s.file_view.path.as_deref().unwrap_or_default();
+    let now = jiff::Zoned::now();
+    let header = table_row(
+        style::STRIP_H,
+        [el(), style::label("Description"), style::label("Author"), style::label("Date"), style::label("Commit")],
+    )
+    .fill(style::panel());
+    let mut list = col().key("file-revisions").w_full();
+    for (i, r) in revisions.iter().enumerate() {
+        let c = &r.commit;
+        let selected = s.file_view.selected == Some(i);
+        let (letter, color) = detail::badge(r.change.kind);
+        // Before a rename the file had another name; say which.
+        let mut desc = row().w_full().gap(ICON_GAP).items_center().child(
+            col().min_w(0.0).shrink().child(text(c.summary.clone()).font(style::BODY).color(t.text).truncate()),
+        );
+        if r.change.path != current {
+            desc = desc.child(text(r.change.path.clone()).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink());
+        }
+        let author = row()
+            .gap(ICON_GAP)
+            .items_center()
+            .child(history::avatar(&c.author, 16.0))
+            .child(text(c.author.clone()).font(style::BODY).color(t.text_secondary).truncate().min_w(0.0).shrink());
+        let item = table_row(
+            ROW_H,
+            [
+                detail::badge_el(letter, color),
+                desc,
+                author,
+                text(history::short_time(c.time, &now)).font(style::BODY).color(t.text_secondary).truncate(),
+                text(c.short_id().to_owned()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate(),
+            ],
+        )
+        .key(revision_key(&c.id))
+        .on_press(move |s: &mut State| s.select_revision(i));
+        list = list.child(if selected {
+            style::selected(item)
+        } else if i % 2 == 1 {
+            item.fill(t.hover)
+        } else {
+            item
+        });
+    }
+    col()
+        .key("file-history")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .child(header)
+        .child(style::hline())
+        .child(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(list))
+}
+
+/// The diff's file band: the path, a rename's old path, and line counts.
+fn diff_header(s: &State, i: usize, _collapsed: bool) -> El {
+    let Some(f) = s.file_view.diff.files().get(i) else { return el() };
+    let path = match (&f.old_path, &f.new_path) {
+        (Some(a), Some(b)) if a != b => format!("{a} → {b}"),
+        (a, b) => b.as_deref().or(a.as_deref()).unwrap_or_default().to_owned(),
+    };
+    let lines = f.hunks.iter().flat_map(|h| &h.lines);
+    let adds = lines.clone().filter(|l| l.kind == LineKind::Added).count();
+    let dels = lines.filter(|l| l.kind == LineKind::Removed).count();
+    row()
+        .w_full()
+        .h(style::STRIP_H)
+        .px(GUTTER)
+        .gap(ICON_GAP)
+        .items_center()
+        .fill(style::panel())
+        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
+        .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
+        .child(el().grow(1.0))
+        .child(text(format!("+{adds}")).font(style::MONO_SMALL).color(rune::oklch(0.72, 0.16, 150.0)))
+        .child(text(format!("−{dels}")).font(style::MONO_SMALL).color(rune::oklch(0.66, 0.19, 25.0)))
+}
+
+/// The selected revision's diff of the file, under the unified/split switch.
+fn revision_diff(s: &State, k: &Kit, t: &tok::Theme) -> El {
+    if let Some(e) = &s.file_view.diff_error {
+        return message("file-diff", e);
+    }
+    let Some(i) = s.file_view.selected else { return message("file-diff", "Select a commit to see its changes") };
+    let summary = s.file_view.revisions.get(i).map(|r| r.commit.summary.clone()).unwrap_or_default();
+    let split = s.file_view.diff.mode() == DiffMode::Split;
+    let modes = SegmentedControl::new(&["Unified", "Split"], Some(split as usize))
+        .width(Some(140.0))
+        .on_pick(|s: &mut State, i, _: &mut Tx| {
+            s.file_view.diff.set_mode(if i == 1 { DiffMode::Split } else { DiffMode::Unified });
+        });
+    let bar = row()
+        .w_full()
+        .h(style::STRIP_H)
+        .pl(GUTTER)
+        .pr(EDGE)
+        .gap(ICON_GAP)
+        .items_center()
+        .fill(style::panel())
+        .child(col().grow(1.0).min_w(0.0).child(text(summary).font(style::BODY).color(t.text_secondary).truncate()))
+        .child(modes.build(k));
+    let view = DiffView::new(|s: &State| &s.file_view.diff, |s: &mut State| &mut s.file_view.diff)
+        .code_font(rune::TextStyle { line_height: LINE_H, ..style::MONO })
+        .header_height(style::STRIP_H)
+        .file_header(diff_header)
+        .build(s, k);
+    col()
+        .key("file-diff")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .child(bar)
+        .child(style::hline())
+        .child(col().grow(1.0).min_h(0.0).w_full().child(view))
+}
+
+fn history_tab(s: &State, k: &Kit, t: &tok::Theme) -> El {
+    let fv = &s.file_view;
+    let top = match &fv.history_error {
+        Some(e) => message("file-history", e),
+        None if fv.revisions.is_empty() => message("file-history", "No commits touched this file yet"),
+        None => revision_list(s, &fv.revisions, t),
+    };
+    col()
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .gap(GAP)
+        .child(island(top).grow(1.0).w_full().min_h(0.0))
+        .child(island(revision_diff(s, k, t)).grow(1.3).w_full().min_h(0.0))
+}
+
+/// Run `g` of the blame: the commit beside its lines.
+fn blame_group(s: &State, g: usize) -> El {
+    let fv = &s.file_view;
+    let (Some(Ok(lines)), Some(range)) = (&fv.blame, fv.groups.get(g)) else { return el() };
+    let first = &lines[range.start];
+    let digits = lines.len().to_string().len();
+    let numbers: Vec<String> = lines[range.clone()].iter().map(|l| format!("{:>digits$}", l.line_no)).collect();
+    let code: Vec<&str> = lines[range.clone()].iter().map(|l| l.text.as_str()).collect();
+    let code_font = rune::TextStyle { line_height: LINE_H, ..style::MONO };
+    let now = jiff::Timestamp::now().as_second();
+
+    let gutter = if first.uncommitted() {
+        row().child(text("Not committed yet").font(style::SMALL).color(style::faint()).truncate())
+    } else {
+        row()
+            .child(text(first.id[..7.min(first.id.len())].to_owned()).font(style::MONO_SMALL).color(style::accent()))
+            .child(col().grow(1.0).min_w(0.0).child(text(first.author.clone()).font(style::SMALL).color(style::dim()).truncate()))
+            .child(text(relative_time(first.time, now)).font(style::SMALL).color(style::faint()))
+    };
+    let gutter = gutter
+        .w(GUTTER_W)
+        .h(LINE_H)
+        .pl(GUTTER)
+        .pr(GUTTER)
+        .gap(ICON_GAP)
+        .items_center()
+        .help(format!("{}\n{}", first.summary, first.author));
+    let picked = fv.picked.as_deref() == Some(first.id.as_str());
+    let hovered = fv.hover.as_deref() == Some(first.id.as_str());
+    let mut group = row()
+        .w_full()
+        .h(range.len() as f32 * LINE_H)
+        .items_start()
+        .child(gutter)
+        .child(el().w(1.0).self_stretch().fill(style::line()))
+        .child(text(numbers.join("\n")).font(code_font).color(style::faint()).nowrap().pl(GUTTER).pr(GUTTER))
+        .child(col().grow(1.0).min_w(0.0).child(text(code.join("\n")).font(code_font).color(style::text()).nowrap()).clip_rounded(0.0));
+    group = if picked {
+        style::selected(group)
+    } else if hovered {
+        group.fill(style::accent().alpha(0.08))
+    } else if g % 2 == 1 {
+        group.fill(style::theme().hover)
+    } else {
+        group
+    };
+    if first.uncommitted() {
+        return group;
+    }
+    let (id, hover) = (first.id.clone(), first.id.clone());
+    group.on_press(move |s: &mut State| s.pick_blame(&id)).on_hover_change(move |s: &mut State, inside, _: &mut Tx| {
+        if inside {
+            s.file_view.hover = Some(hover.clone());
+        } else if s.file_view.hover.as_deref() == Some(hover.as_str()) {
+            s.file_view.hover = None;
+        }
+    })
+}
+
+fn blame_tab(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let fv = &s.file_view;
+    let pane = match &fv.blame {
+        None => message("blame", "Reading the blame…"),
+        Some(Err(e)) => message("blame", e),
+        Some(Ok(lines)) if lines.is_empty() => message("blame", "The file is empty"),
+        Some(Ok(lines)) => {
+            let commits = {
+                let mut ids: Vec<&str> = lines.iter().map(|l| l.id.as_str()).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids.len()
+            };
+            let count = format!(
+                "{} {} from {} {}",
+                lines.len(),
+                if lines.len() == 1 { "line" } else { "lines" },
+                commits,
+                if commits == 1 { "commit" } else { "commits" }
+            );
+            let strip = row()
+                .w_full()
+                .h(style::STRIP_H)
+                .px(GUTTER)
+                .gap(ICON_GAP)
+                .items_center()
+                .fill(style::panel())
+                .child(style::label(&count))
+                .child(el().grow(1.0))
+                .child(text("Click a commit for its details").font(style::SMALL).color(style::faint()));
+            let rows = col()
+                .key("blame-rows")
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    fv.groups.len(),
+                    LINE_H,
+                    |s: &State, i| {
+                        let start = s.file_view.groups.get(i).map_or(i, |g| g.start);
+                        format!("blame:{start}").into()
+                    },
+                    blame_group,
+                )
+                .virtual_row_heights(|s: &State, i| s.file_view.groups.get(i).map_or(LINE_H, |g| g.len() as f32 * LINE_H));
+            col()
+                .key("blame")
+                .grow(1.0)
+                .w_full()
+                .min_h(0.0)
+                .child(strip)
+                .child(style::hline())
+                .child(col().key("blame-scroll").grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(rows))
+        }
+    };
+    let mut c = col().grow(1.0).w_full().min_h(0.0).gap(GAP).child(island(pane).grow(2.0).w_full().min_h(0.0));
+    // The picked commit's details, as the history shows them.
+    let shown = match &s.detail {
+        Some(Ok(d)) => fv.picked.as_deref() == Some(d.id.as_str()),
+        Some(Err(_)) => fv.picked.is_some(),
+        None => false,
+    };
+    if shown {
+        c = c.child(detail::view(s, cx, t, layer));
+    }
+    c
+}
+
+/// The file view, in place of the main column.
+pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+    let k = style::kit(cx.system_dark());
+    let path = s.file_view.path.clone().unwrap_or_default();
+    let body = match s.file_view.tab {
+        FileTab::History => history_tab(s, &k, t),
+        FileTab::Blame => blame_tab(s, cx, t, layer),
+    };
+    col()
+        .key("file-view")
+        .grow(1.0)
+        .w_full()
+        .min_h(0.0)
+        .gap(GAP)
+        .child(island(header(s, &path, &k, t)))
+        .child(body)
+}
+
+/// The `blame` and `file-history` scenes: the newest commit's first modified file, opened at
+/// `tab`; in Blame, its newest line's commit is picked and its oldest one's hovered.
+pub(crate) fn scene(s: &mut State, tab: FileTab) {
+    s.select(0);
+    let path = match &s.detail {
+        Some(Ok(d)) => d.files.iter().find(|f| f.kind == gitux_git::ChangeKind::Modified).or(d.files.first()).map(|f| f.path.clone()),
+        _ => None,
+    };
+    let Some(path) = path else { return };
+    s.open_file_view(&path, tab);
+    if tab != FileTab::Blame {
+        return;
+    }
+    let Some(Ok(lines)) = &s.file_view.blame else { return };
+    let newest = lines.iter().filter(|l| !l.uncommitted()).max_by_key(|l| l.time).map(|l| l.id.clone());
+    let oldest = lines.iter().filter(|l| !l.uncommitted()).min_by_key(|l| l.time).map(|l| l.id.clone());
+    if let Some(id) = newest {
+        s.pick_blame(&id);
+    }
+    s.file_view.hover = oldest;
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::view;
+    use rune::{Env, Runtime};
+    use std::path::PathBuf;
+
+    /// A repository where a.txt is added by Alice, edited by Bob, then renamed to b.txt with
+    /// one more line by Carol; b.txt also has an uncommitted edit. Removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("gitux-fileview-{name}-{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            let s = Scratch(dir);
+            s.git(&["init", "-q", "-b", "main"]);
+            s.git(&["config", "commit.gpgsign", "false"]);
+            s.git(&["config", "user.email", "t@example.com"]);
+            s.commit("Alice", "a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n", "Add a");
+            s.commit("Bob", "a.txt", "one\nTWO\nthree\nfour\nfive\nsix\n", "Shout two");
+            s.git(&["mv", "a.txt", "b.txt"]);
+            s.commit("Carol", "b.txt", "one\nTWO\nthree\nfour\nfive\nsix\nseven\n", "Move to b and add seven");
+            std::fs::write(s.0.join("b.txt"), "one\nTWO\nthree\nfour\nfive\nsix\nseven\neight\n").unwrap();
+            s
+        }
+
+        fn git(&self, args: &[&str]) {
+            let ok = std::process::Command::new("git").args(args).current_dir(&self.0).status().unwrap().success();
+            assert!(ok, "git {args:?}");
+        }
+
+        fn commit(&self, who: &str, path: &str, contents: &str, msg: &str) {
+            std::fs::write(self.0.join(path), contents).unwrap();
+            self.git(&["add", "-A"]);
+            self.git(&["-c", &format!("user.name={who}"), "commit", "-q", "-m", msg]);
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    fn runtime(repo: &Scratch) -> Runtime<State> {
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    fn right_click(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        settle(rt);
+    }
+
+    #[test]
+    fn file_history_from_a_commits_file_follows_the_rename_and_esc_closes_it() {
+        let repo = Scratch::new("history");
+        let mut rt = runtime(&repo);
+        rt.update(|s, _| s.select(0));
+        settle(&mut rt);
+
+        right_click(&mut rt, "file:b.txt");
+        assert!(rt.state.file_view.menu.is_some());
+        press(&mut rt, "menu:file-history");
+        let fv = &rt.state.file_view;
+        assert_eq!(fv.path.as_deref(), Some("b.txt"));
+        assert_eq!(fv.tab, FileTab::History);
+        assert!(fv.menu.is_none());
+        let paths: Vec<_> = fv.revisions.iter().map(|r| r.change.path.as_str()).collect();
+        assert_eq!(paths, ["b.txt", "a.txt", "a.txt"], "followed back through the rename");
+        assert_eq!(fv.selected, Some(0), "the newest commit's diff shows");
+        assert_eq!(fv.diff.files().len(), 1);
+        assert!(rt.find("file-view").is_some() && rt.find("history").is_none(), "in place of the history");
+
+        let oldest = rt.state.file_view.revisions[2].commit.id.clone();
+        press(&mut rt, &revision_key(&oldest));
+        assert_eq!(rt.state.file_view.selected, Some(2));
+        let f = &rt.state.file_view.diff.files()[0];
+        assert_eq!((f.old_path.as_deref(), f.new_path.as_deref()), (None, Some("a.txt")), "added under its old name");
+
+        rt.key(KeyEvent::from(Key::Up));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.file_view.selected, Some(1));
+
+        rt.key(KeyEvent::from(Key::Escape));
+        settle(&mut rt);
+        assert!(!rt.state.file_view.is_open());
+        assert!(rt.find("file-view").is_none() && rt.find("history").is_some());
+    }
+
+    #[test]
+    fn blame_groups_lines_by_commit_and_a_click_shows_that_commit() {
+        let repo = Scratch::new("blame");
+        let mut rt = runtime(&repo);
+        rt.update(|s, _| s.open_file_view("b.txt", FileTab::Blame));
+        settle(&mut rt);
+
+        let Some(Ok(lines)) = &rt.state.file_view.blame else { panic!("blame read") };
+        let who: Vec<_> = lines.iter().map(|l| l.author.as_str()).collect();
+        assert_eq!(who, ["Alice", "Bob", "Alice", "Alice", "Alice", "Alice", "Carol", "Not Committed Yet"]);
+        assert_eq!(rt.state.file_view.groups, [0..1, 1..2, 2..6, 6..7, 7..8]);
+        let alice = lines[0].id.clone();
+        for start in [0, 1, 2, 6, 7] {
+            assert!(rt.find(&format!("blame:{start}")).is_some(), "group at line {start}");
+        }
+
+        let (x, y) = rt.find("blame:2").unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.file_view.hover.as_deref(), Some(alice.as_str()), "hovering marks Alice's commit");
+
+        assert!(rt.find("detail").is_none());
+        press(&mut rt, "blame:2");
+        assert_eq!(rt.state.file_view.picked.as_deref(), Some(alice.as_str()));
+        let Some(Ok(d)) = &rt.state.detail else { panic!("details read") };
+        assert_eq!(d.id, alice);
+        assert!(rt.find("detail").is_some(), "its details show under the blame");
+
+        press(&mut rt, "file-view-close");
+        assert!(!rt.state.file_view.is_open());
+        let selected = rt.state.selected.map(|i| rt.state.commits[i].id.clone());
+        assert_eq!(selected.as_deref(), Some(alice.as_str()), "and it stays selected in the history");
+    }
+
+    #[test]
+    fn local_changes_files_offer_history_and_blame() {
+        let repo = Scratch::new("changes");
+        std::fs::write(repo.0.join("staged.txt"), "x\n").unwrap();
+        repo.git(&["add", "staged.txt"]);
+        let mut rt = runtime(&repo);
+        press(&mut rt, "nav:changes");
+
+        right_click(&mut rt, "unstaged:b.txt");
+        press(&mut rt, "menu:blame");
+        assert_eq!(rt.state.file_view.path.as_deref(), Some("b.txt"));
+        assert_eq!(rt.state.file_view.tab, FileTab::Blame);
+        assert!(rt.state.change_menu.is_none());
+        assert!(rt.find("blame").is_some());
+
+        press(&mut rt, "file-view-close");
+        right_click(&mut rt, "staged:staged.txt");
+        press(&mut rt, "menu:file-history");
+        assert_eq!(rt.state.file_view.path.as_deref(), Some("staged.txt"));
+        assert!(rt.state.file_view.revisions.is_empty());
+        assert!(rt.find("file-history").is_some(), "says no commits touched it");
+    }
+
+    #[test]
+    fn ages_read_in_the_largest_whole_unit() {
+        let now = 1_800_000_000;
+        assert_eq!(relative_time(now - 5, now), "just now");
+        assert_eq!(relative_time(now - 60, now), "1 minute ago");
+        assert_eq!(relative_time(now - 3 * 3_600, now), "3 hours ago");
+        assert_eq!(relative_time(now - 2 * 86_400, now), "2 days ago");
+        assert_eq!(relative_time(now - 15 * 86_400, now), "2 weeks ago");
+        assert_eq!(relative_time(now - 100 * 86_400, now), "3 months ago");
+        assert_eq!(relative_time(now - 800 * 86_400, now), "2 years ago");
+        assert_eq!(relative_time(now + 50, now), "just now", "clock skew reads as now");
+    }
+}

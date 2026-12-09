@@ -8,6 +8,7 @@
 mod changes;
 mod confirm;
 mod detail;
+mod file_view;
 mod history;
 mod icons;
 mod lines;
@@ -145,6 +146,8 @@ struct State {
     repo_menu: bool,
     /// A destructive action waiting for confirmation in a dialog.
     confirm: Option<confirm::Confirm>,
+    /// File History and Blame, shown in place of the main column while open.
+    file_view: file_view::FileView,
 }
 
 impl State {
@@ -446,10 +449,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     use style::{GAP, island};
     let mut main = col().key("main").grow(1.0).min_w(0.0).h_full().min_h(0.0).gap(GAP);
     match s.page {
+        _ if s.file_view.is_open() => main = main.child(file_view::view(s, cx, &t, &mut overlays)),
         Page::History => {
             main = main.child(island(history::view(s, &t).grow(1.0)));
             if s.detail.is_some() {
-                main = main.child(detail::view(s, cx, &t));
+                main = main.child(detail::view(s, cx, &t, &mut overlays));
             }
         }
         Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays)),
@@ -495,6 +499,7 @@ fn main() {
     let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
         poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
+        on_key: Some(file_view::on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
             ("diff", |s| {
@@ -547,6 +552,8 @@ fn main() {
             ("repos", |s| {
                 s.repo_menu = true;
             }),
+            ("blame", |s| file_view::scene(s, file_view::FileTab::Blame)),
+            ("file-history", |s| file_view::scene(s, file_view::FileTab::History)),
             ("changes", |s| {
                 s.set_page(Page::Changes);
                 let first = s.status.unstaged.first().map(|f| (Side::Unstaged, f.path.clone()));
