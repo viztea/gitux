@@ -87,7 +87,14 @@ impl State {
     }
 
     pub(crate) fn stage_all(&mut self, side: Side) {
-        let paths: Vec<String> = self.status.side(side).iter().flat_map(Self::paths_of).collect();
+        self.stage_under(side, "");
+    }
+
+    /// Stages or unstages every change on `side` inside folder `dir` (all of them for "").
+    pub(crate) fn stage_under(&mut self, side: Side, dir: &str) {
+        let inside = |p: &str| dir.is_empty() || p.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
+        let paths: Vec<String> =
+            self.status.side(side).iter().filter(|f| inside(&f.path)).flat_map(Self::paths_of).collect();
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         self.run(|r| match side {
             Side::Unstaged => r.stage(&refs),
@@ -145,7 +152,8 @@ impl State {
     }
 }
 
-fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
+/// A change's row; in a tree, `depth` places it and its folder isn't repeated.
+fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     let (letter, color) = detail::badge(f.kind);
     // The name reads first; its folder follows, dimmed, giving way from the left when space
     // runs out. A rename shows where it came from instead.
@@ -153,10 +161,12 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         Some((dir, name)) => (dir.to_owned(), name.to_owned()),
         None => (String::new(), f.path.clone()),
     };
-    let dir = match &f.from {
-        Some(from) => format!("from {from}"),
-        None => dir,
+    let dir = match (&f.from, depth) {
+        (Some(from), _) => format!("from {from}"),
+        (None, Some(_)) => String::new(),
+        (None, None) => dir,
     };
+    let indent = depth.map_or(0.0, |d| d as f32 * crate::filetree::STEP + 16.0);
     let selected = s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == f.path);
     let (p1, p2, p3) = (f.path.clone(), f.path.clone(), f.path.clone());
     let (action, icon) = match side {
@@ -178,7 +188,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, k: &Kit, t: &tok::Theme, laye
         .w_full()
         .h(ROW_H)
         .gap(ICON_GAP)
-        .pl(GUTTER)
+        .pl(GUTTER + indent)
         .pr(EDGE)
         .items_center()
         .hover_group()
@@ -239,6 +249,9 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .child(style::label(title))
         .child(style::count(files.len()))
         .child(el().grow(1.0));
+    if side == Side::Unstaged {
+        header = header.child(crate::layout::mode_button(s, k, "file-mode"));
+    }
     if !files.is_empty() && side == Side::Unstaged {
         header = header.child(
             style::icon_button(&icons::DISCARD, "Discard all unstaged changes…")
@@ -263,8 +276,31 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         };
         list = list.child(row().h(ROW_H).pl(style::INDENT).items_center().child(text(empty).font(style::BODY).color(style::faint())));
     }
-    for f in files {
-        list = list.child(file_row(s, side, f, k, t, layer));
+    if s.widths.tree {
+        let rows = crate::filetree::rows(files.iter().map(|f| f.path.as_str()), |p| {
+            s.folded.contains(&crate::filetree::fold_key(key, p))
+        });
+        for r in rows {
+            list = list.child(match r {
+                crate::filetree::Row::Folder { path, name, depth, files } => {
+                    let dir = path.clone();
+                    let (help, icon) = match side {
+                        Side::Unstaged => ("Stage folder", &icons::STAGE),
+                        Side::Staged => ("Unstage folder", &icons::UNSTAGE),
+                    };
+                    let button = style::icon_button(icon, help)
+                        .on_press(move |s: &mut State| s.stage_under(side, &dir))
+                        .build(k)
+                        .key(format!("{key}-folder-action:{path}"));
+                    crate::filetree::folder_row(s, key, &path, &name, depth, files, Some(button))
+                }
+                crate::filetree::Row::File { index, depth } => file_row(s, side, &files[index], Some(depth), k, t, layer),
+            });
+        }
+    } else {
+        for f in files {
+            list = list.child(file_row(s, side, f, None, k, t, layer));
+        }
     }
     col()
         .w_full()

@@ -50,6 +50,8 @@ pub(crate) struct Widths {
     sidebar: f32,
     changes: f32,
     files: f32,
+    /// File lists show folders as a tree rather than a flat list.
+    pub(crate) tree: bool,
     path: Option<PathBuf>,
 }
 
@@ -59,6 +61,7 @@ impl Default for Widths {
             sidebar: Pane::Sidebar.default_width(),
             changes: Pane::Changes.default_width(),
             files: Pane::Files.default_width(),
+            tree: false,
             path: None,
         }
     }
@@ -95,6 +98,10 @@ impl Widths {
     fn parse(&mut self, body: &str) {
         for line in body.lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
+            if name.trim() == "tree" {
+                self.tree = value.trim() == "1";
+                continue;
+            }
             let Some(p) = Pane::ALL.into_iter().find(|p| p.name() == name.trim()) else { continue };
             if let Ok(v) = value.trim().parse::<f32>() {
                 self.set(p, v);
@@ -103,7 +110,9 @@ impl Widths {
     }
 
     fn to_text(&self) -> String {
-        Pane::ALL.iter().map(|p| format!("{}={}\n", p.name(), self.get(*p))).collect()
+        let mut out: String = Pane::ALL.iter().map(|p| format!("{}={}\n", p.name(), self.get(*p))).collect();
+        out.push_str(if self.tree { "tree=1\n" } else { "tree=0\n" });
+        out
     }
 
     pub(crate) fn save(&self) {
@@ -117,6 +126,20 @@ impl Widths {
 /// Where the widths are saved: beside the recent repositories.
 pub(crate) fn path() -> Option<PathBuf> {
     crate::repos::path().and_then(|p| p.parent().map(|d: &Path| d.join("layout")))
+}
+
+impl State {
+    /// Switches every file list between flat and tree.
+    pub(crate) fn toggle_tree(&mut self) {
+        self.widths.tree = !self.widths.tree;
+        self.widths.save();
+    }
+}
+
+/// The button that switches the file lists between flat and tree.
+pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
+    let (icon, help) = if s.widths.tree { (&crate::icons::LIST, "Show as a list") } else { (&crate::icons::TREE, "Show as a tree") };
+    style::icon_button(icon, help).on_press(|s: &mut State| s.toggle_tree()).build(k).key(key.to_string())
 }
 
 /// The gap after `pane`, which drags its width; a double-click puts the default back.
@@ -151,6 +174,10 @@ mod tests {
         assert_eq!(back.get(Pane::Sidebar), 300.0);
         assert_eq!(back.get(Pane::Changes), 240.0, "clamped to the narrowest");
         assert_eq!(back.get(Pane::Files), 320.0);
+        assert!(!back.tree);
+        w.tree = true;
+        back.parse(&w.to_text());
+        assert!(back.tree);
         back.parse("junk\nfiles=abc\nsidebar=NaN\n");
         assert_eq!(back.get(Pane::Files), 320.0);
         assert_eq!(back.get(Pane::Sidebar), 220.0, "a bad number falls back to the default");

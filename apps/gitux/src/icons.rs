@@ -65,3 +65,5 @@ glyph!(RENAME, "rename", r#"<path d="M10.5 2.5l3 3L6 13H3v-3z"/>"#);
 glyph!(COMPARE, "compare", r#"<path d="M3 5.5h9"/><path d="M9.5 3 12 5.5 9.5 8"/><path d="M13 10.5H4"/><path d="M6.5 8 4 10.5 6.5 13"/>"#);
 glyph!(LINK, "link", r#"<path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.7.7"/><path d="M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.7-.7"/>"#);
 glyph!(BLAME, "blame", r#"<path d="M2.5 4h2"/><path d="M6.5 4h7"/><path d="M2.5 8h2"/><path d="M6.5 8h7"/><path d="M2.5 12h2"/><path d="M6.5 12h5"/>"#);
+glyph!(LIST, "list", r#"<path d="M5.5 4h8"/><path d="M5.5 8h8"/><path d="M5.5 12h8"/><path d="M2.5 4h.01"/><path d="M2.5 8h.01"/><path d="M2.5 12h.01"/>"#);
+glyph!(TREE, "tree", r#"<path d="M2.5 3.5h5"/><path d="M4 3.5v8.5h3.5"/><path d="M4 8h3.5"/><path d="M9.5 8h4"/><path d="M9.5 12h4"/><path d="M9.5 3.5h4"/>"#);

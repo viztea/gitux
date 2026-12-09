@@ -19,6 +19,7 @@ mod merge_view;
 mod operation;
 mod refs_menu;
 mod layout;
+mod filetree;
 mod repos;
 mod sidebar;
 mod style;
@@ -1323,6 +1324,36 @@ mod tests {
         assert!(matches!(rt.state.confirm, Some(confirm::Confirm::DiscardLines(2))));
         press(&mut rt, "confirm-ok");
         assert_eq!(std::fs::read_to_string(repo.0.join("a.txt")).unwrap(), "a\nB\nc\nd\ne\nf\ng\nh\n", "only H is undone");
+    }
+
+    #[test]
+    fn tree_mode_groups_folds_and_stages_folders() {
+        let repo = Scratch::new("tree");
+        for f in ["src/ui/view.rs", "src/ui/style.rs", "src/git.rs"] {
+            let path = repo.0.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x\n").unwrap();
+        }
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.update(|s, _| s.set_page(Page::Changes));
+        rt.frame(0.0);
+        assert!(rt.find("folder-row:unstaged:src").is_none(), "a flat list to start");
+
+        press(&mut rt, "file-mode");
+        assert!(rt.state.widths.tree);
+        assert!(rt.find("folder-row:unstaged:src").is_some());
+        assert!(rt.find("folder-row:unstaged:src/ui").is_some());
+        assert!(rt.find("unstaged:src/ui/view.rs").is_some());
+
+        press(&mut rt, "folder-row:unstaged:src/ui");
+        assert!(rt.find("unstaged:src/ui/view.rs").is_none(), "a folded folder hides its files");
+        assert!(rt.find("unstaged:src/git.rs").is_some());
+
+        press(&mut rt, "unstaged-folder-action:src");
+        let staged: Vec<&str> = rt.state.status.staged.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(staged, ["src/git.rs", "src/ui/style.rs", "src/ui/view.rs"], "the whole folder is staged");
+        assert!(rt.state.status.unstaged.iter().all(|f| !f.path.starts_with("src/")));
     }
 
     #[test]

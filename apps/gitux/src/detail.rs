@@ -158,6 +158,43 @@ fn line_counts(adds: u32, dels: u32) -> El {
     r
 }
 
+/// File `i` of commit `d`; in a tree, `depth` places it and its folder isn't repeated.
+fn file_row(s: &State, d: &CommitDetail, i: usize, depth: Option<usize>, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
+    let f = &d.files[i];
+    let (letter, color) = badge(f.kind);
+    // The name reads first; its folder follows, dimmed, and gives way when space runs out.
+    let (dir, name) = match f.path.rsplit_once('/') {
+        Some((dir, name)) => (dir.to_owned(), name.to_owned()),
+        None => (String::new(), f.path.clone()),
+    };
+    let dir = match (&f.from, depth) {
+        (Some(from), _) => format!("from {from}"),
+        (None, Some(_)) => String::new(),
+        (None, None) => dir,
+    };
+    let indent = depth.map_or(0.0, |d| d as f32 * crate::filetree::STEP + 16.0);
+    let (a, r) = d.stats.get(&f.path).copied().unwrap_or_default();
+    let mut item = row()
+        .key(format!("file:{}", f.path))
+        .w_full()
+        .h(style::ROW_H)
+        .gap(style::ICON_GAP)
+        .pl(style::GUTTER + indent)
+        .pr(style::GUTTER)
+        .items_center()
+        .on_press(move |s: &mut State| s.toggle_file(i))
+        .child(badge_el(letter, color))
+        .child(text(name).font(style::BODY).color(t.text).truncate())
+        .child(text(dir).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink().grow(1.0))
+        .child(line_counts(a, r));
+    if s.selected_file == Some(i) {
+        item = style::selected(item);
+    } else {
+        item = item.hover(style::raised());
+    }
+    crate::file_view::with_menu(s, item, &format!("file:{}", f.path), &f.path, k, layer)
+}
+
 fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<El>) -> El {
     let count = match d.files.len() {
         1 => "1 file".to_string(),
@@ -165,36 +202,22 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
     };
     let (adds, dels) = d.stats.values().fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
     let mut list = col().key("detail-files").w_full();
-    for (i, f) in d.files.iter().enumerate() {
-        let (letter, color) = badge(f.kind);
-        // The name reads first; its folder follows, dimmed, and gives way when space runs out.
-        let (dir, name) = match f.path.rsplit_once('/') {
-            Some((dir, name)) => (dir.to_owned(), name.to_owned()),
-            None => (String::new(), f.path.clone()),
-        };
-        let dir = match &f.from {
-            Some(from) => format!("from {from}"),
-            None => dir,
-        };
-        let (a, r) = d.stats.get(&f.path).copied().unwrap_or_default();
-        let mut item = row()
-            .key(format!("file:{}", f.path))
-            .w_full()
-            .h(style::ROW_H)
-            .gap(style::ICON_GAP)
-            .pl(style::GUTTER)
-            .pr(style::GUTTER)
-            .items_center()
-            .on_press(move |s: &mut State| s.toggle_file(i))
-            .child(badge_el(letter, color))
-            .child(text(name).font(style::BODY).color(t.text).truncate())
-            .child(text(dir).font(style::BODY).color(style::faint()).truncate_head().min_w(0.0).shrink().grow(1.0))
-            .child(line_counts(a, r));
-        if s.selected_file == Some(i) {
-            item = style::selected(item);
+    if s.widths.tree {
+        let rows = crate::filetree::rows(d.files.iter().map(|f| f.path.as_str()), |p| {
+            s.folded.contains(&crate::filetree::fold_key("commit", p))
+        });
+        for r in rows {
+            list = list.child(match r {
+                crate::filetree::Row::Folder { path, name, depth, files } => {
+                    crate::filetree::folder_row(s, "commit", &path, &name, depth, files, None)
+                }
+                crate::filetree::Row::File { index, depth } => file_row(s, d, index, Some(depth), t, k, layer),
+            });
         }
-        let item = crate::file_view::with_menu(s, item, &format!("file:{}", f.path), &f.path, k, layer);
-        list = list.child(item);
+    } else {
+        for i in 0..d.files.len() {
+            list = list.child(file_row(s, d, i, None, t, k, layer));
+        }
     }
     let header = row()
         .w_full()
@@ -205,7 +228,8 @@ fn files(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit, layer: &mut Vec<E
         .fill(style::panel())
         .child(style::label(&count))
         .child(el().grow(1.0))
-        .child(line_counts(adds, dels));
+        .child(line_counts(adds, dels))
+        .child(crate::layout::mode_button(s, k, "commit-file-mode"));
     col()
         .w(s.widths.get(crate::layout::Pane::Files))
         .self_stretch()
