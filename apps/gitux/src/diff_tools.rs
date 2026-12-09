@@ -407,6 +407,30 @@ pub(crate) fn file_header(s: &State, w: Which, i: usize, collapsed: bool) -> El 
 /// The diff view for diff `w`, with the app's colours, fold rows, labels and file band; or
 /// the image card when it is of an image.
 pub(crate) fn view(s: &State, k: &Kit, w: Which) -> El {
+    let v = diff_view(s, k, w);
+    // Keyed by what it shows, so another file's diff starts fresh: its scroll position and
+    // measured row heights don't carry over, which drew the new file at the old one's row
+    // heights for a frame and then jumped.
+    // The same file rereading (an edit on disk, a refresh) keeps its key and so its place.
+    let id = s.source_of(w).map_or(0, |(c, _)| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&c.path, &c.from).hash(&mut h);
+        match w {
+            Which::Commit => {
+                s.selected_change.as_ref().map(|(side, _)| *side as u8).hash(&mut h);
+                if let Some(Ok(d)) = &s.detail {
+                    d.id.hash(&mut h);
+                }
+            }
+            Which::File => s.file_view.selected.hash(&mut h),
+        }
+        h.finish()
+    });
+    col().key(format!("diff-of:{id:x}")).grow(1.0).min_h(0.0).w_full().child(v)
+}
+
+fn diff_view(s: &State, k: &Kit, w: Which) -> El {
     if let Some(card) = image_card(s, w) {
         return card;
     }

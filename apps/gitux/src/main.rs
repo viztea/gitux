@@ -1445,6 +1445,47 @@ mod tests {
     }
 
     #[test]
+    fn switching_files_starts_the_next_diff_at_its_top() {
+        let repo = Scratch::new("diffscroll");
+        let long: String = (1..=400).map(|i| format!("long {i} {}\n", "word ".repeat(80))).collect();
+        std::fs::write(repo.0.join("long.txt"), &long).unwrap();
+        std::fs::write(repo.0.join("short.txt"), "s1\ns2\n").unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "files"]);
+        std::fs::write(repo.0.join("long.txt"), long.replace("long ", "LONG ")).unwrap();
+        std::fs::write(repo.0.join("short.txt"), "s1\nS2\n").unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut st = State::load(repo.0.clone());
+        st.widths.wrap = true;
+        let mut rt = Runtime::new(st, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+        press(&mut rt, "unstaged:long.txt");
+        // Scrolled down the long, wrapped diff.
+        let (x, y) = rt.find("file-header").unwrap();
+        for _ in 0..10 {
+            rt.wheel(x + 100.0, y + 200.0, 400.0);
+            rt.frame(1.0 / 60.0);
+        }
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (sx, sy) = rt.find("unstaged:short.txt").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(1.0 / 60.0);
+        // The first code row's top, on the first frame and once everything has settled.
+        let first_row = |rt: &Runtime<State>| {
+            rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("df0.") && k != "df0")).map(|e| e.rect[1]).fold(f32::MAX, f32::min)
+        };
+        let at_once = first_row(&rt);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(at_once, first_row(&rt), "the new diff draws in place on its first frame, with no jump");
+    }
+
+    #[test]
     fn the_diff_bar_steps_through_changes_and_changes_how_the_diff_reads() {
         let repo = Scratch::new("diffbar");
         let body: String = (1..=60).map(|i| format!("line {i}\n")).collect();
