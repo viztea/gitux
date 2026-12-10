@@ -1,0 +1,11 @@
+{
+  "id": 81007,
+  "iid": 7,
+  "project_id": 4242,
+  "approved": false,
+  "approvals_required": 2,
+  "approvals_left": 1,
+  "approved_by": [
+    { "user": { "id": 12, "username": "grace", "name": "Grace Hopper" } }
+  ]
+}

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "apps/gitux",
     "crates/gitux-git",
+    "crates/gitux-forge-gitlab",
 ]
 
 [workspace.package]
@@ -30,6 +31,7 @@ todo = "warn"
 rune = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e", features = ["native-file-dialog"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "0786786ebad821fd022970bda6cb5816a950954e" }
 gitux-git = { path = "crates/gitux-git" }
+gitux-forge-gitlab = { path = "crates/gitux-forge-gitlab" }
 thiserror = "2"
 gix = "0.91"
 jiff = "0.2"

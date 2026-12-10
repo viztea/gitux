@@ -1,0 +1,34 @@
+{
+  "id": 81007,
+  "iid": 7,
+  "project_id": 4242,
+  "title": "Add the login form",
+  "description": "Adds a login form to the start page.\n\nCloses #3.",
+  "state": "opened",
+  "created_at": "2026-11-30T09:12:44.120Z",
+  "updated_at": "2026-12-08T16:03:10.512Z",
+  "target_branch": "main",
+  "source_branch": "feature/login",
+  "author": { "id": 11, "username": "ada", "name": "Ada Lovelace" },
+  "source_project_id": 4242,
+  "target_project_id": 4242,
+  "draft": false,
+  "work_in_progress": false,
+  "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4",
+  "web_url": "https://gitlab.example.com/group/sub/app/-/merge_requests/7",
+  "head_pipeline": {
+    "id": 901,
+    "iid": 88,
+    "project_id": 4242,
+    "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4",
+    "ref": "feature/login",
+    "status": "failed",
+    "source": "merge_request_event",
+    "web_url": "https://gitlab.example.com/group/sub/app/-/pipelines/901"
+  },
+  "diff_refs": {
+    "base_sha": "e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718",
+    "head_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4",
+    "start_sha": "e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718"
+  }
+}
