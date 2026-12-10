@@ -1,5 +1,6 @@
 /target
 *.png
+!apps/gitux/assets/*.png
 *.log
 .DS_Store
 .claude/worktrees/
