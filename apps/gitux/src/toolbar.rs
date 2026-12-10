@@ -192,7 +192,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     bar
 }
 
-/// The repository's other actions, under a "…" button: stash, new branch, the folder.
+/// The repository's other actions, under a "…" button: stash, new branch, the folder, and
+/// the Settings dialog.
 fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let button = tool("repo-actions", &icons::MORE, "", "More repository actions", None, s.actions_menu, false)
         .on_press(|s: &mut State| s.actions_menu = !s.actions_menu);
@@ -253,12 +254,18 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 s.actions_menu = false;
                 s.open_in_app(".");
             }))
+            .child(item("action:open-terminal", &icons::TERMINAL, "Open in Terminal", true).on_press(|s: &mut State| {
+                s.actions_menu = false;
+                s.open_terminal();
+            }))
             .child(item("action:copy-path", &icons::COPY, "Copy Repository Path", true).on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
                 s.actions_menu = false;
                 if let Some(r) = &s.repo {
                     tx.copy(r.root().display().to_string());
                 }
-            }));
+            }))
+            .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
+            .child(item("action:settings", &icons::SETTINGS, "Settings…", true).on_press(|s: &mut State| s.open_settings(None)));
         pop = pop.child(list);
     }
     pop.build(k, layer)

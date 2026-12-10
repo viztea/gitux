@@ -97,7 +97,9 @@ impl State {
     /// Asks before discarding the selected lines; stages or unstages them straight away.
     pub(crate) fn line_action(&mut self, action: LineAction) {
         match action {
-            LineAction::Discard => self.confirm = Some(Confirm::DiscardLines(self.selected_changes())),
+            LineAction::Discard if self.settings.general.confirm_discard => {
+                self.confirm = Some(Confirm::DiscardLines(self.selected_changes()));
+            }
             _ => self.apply_lines(action),
         }
     }

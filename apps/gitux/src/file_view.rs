@@ -124,7 +124,7 @@ impl State {
                 let d = lines::file_diff(&change, &v, opts);
                 let fv = &mut self.file_view;
                 fv.diff.set_files(vec![d]);
-                fv.diff.set_wrap(self.widths.wrap);
+                fv.diff.set_wrap(self.settings.diff.wrap);
                 fv.diff_source = Some((change, v));
                 fv.diff_error = None;
                 self.diff_nav = None;

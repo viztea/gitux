@@ -7,7 +7,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::{ChangeKind, Error, FileChange, FileVersions, Repo, Submodule, SubmoduleState, read_err};
 
@@ -155,7 +155,7 @@ pub(crate) fn batch_ssh(root: &Path) -> Option<String> {
     if std::env::var_os("GIT_SSH_COMMAND").is_some() || std::env::var_os("GIT_SSH").is_some() {
         return None;
     }
-    let configured = Command::new("git")
+    let configured = crate::config::git_command()
         .arg("-C")
         .arg(root)
         .args(["config", "--get", "core.sshCommand"])
@@ -171,7 +171,7 @@ pub(crate) fn batch_ssh(root: &Path) -> Option<String> {
 /// Runs `git` in `root` with `args`, feeding it `stdin`; returns its stdout, or its stderr as
 /// [`Error::Git`] when it fails. Never prompts: credentials come from helpers or an SSH agent.
 pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::config::git_command();
     cmd.arg("-C")
         .arg(root)
         .args(args)
@@ -562,7 +562,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gitux-ssh-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
-        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
         git(&["init", "-q"]);
         if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
             assert_eq!(batch_ssh(&dir).as_deref(), Some("ssh -o BatchMode=yes"));

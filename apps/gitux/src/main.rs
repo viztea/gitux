@@ -26,6 +26,7 @@ mod diff_tools;
 mod branch_picker;
 mod filetree;
 mod repos;
+mod settings;
 mod sidebar;
 mod style;
 mod tabs;
@@ -237,6 +238,15 @@ struct State {
     /// The Local Changes trees last laid out, by list, with a fingerprint of what they were
     /// made from: a big working tree's folders are worked out again only when it changes.
     change_trees: std::cell::RefCell<Vec<ChangeTree>>,
+    /// The preferences, saved to `settings_path` (none in tests); the window's, shared by
+    /// every tab.
+    settings: settings::Settings,
+    settings_path: Option<PathBuf>,
+    /// The Settings dialog while it is open, and the page it was last left on.
+    prefs: Option<settings::view::Dialog>,
+    prefs_section: Option<&'static str>,
+    /// When this tab last fetched, for fetching in the background.
+    last_fetch: Option<std::time::Instant>,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -289,6 +299,9 @@ impl State {
         // A diff shown before the window was up (a scene) gets its images now.
         self.load_diff_images(diff_tools::Which::Commit);
         self.load_diff_images(diff_tools::Which::File);
+        if !self.settings.advanced.watch {
+            return;
+        }
         let Some(repo) = self.repo.as_ref() else { return };
         let root = repo.root().to_path_buf();
         // Events are sorted on the watcher's thread, which learns the ignored directories, so a
@@ -586,8 +599,14 @@ impl State {
 fn startup() -> State {
     // A path on the command line opens (or switches to) that repository; without one the last
     // session's tabs come back as they were, falling back to the working directory.
+    let settings_path = settings::path();
+    let (prefs, problem) = settings_path.as_deref().map(settings::Settings::load).unwrap_or_default();
+    gitux_git::set_git_program(prefs.git_program());
     let tabs_path = tabs::path();
-    let (saved, active) = tabs_path.as_deref().map(tabs::load).unwrap_or_default();
+    let (saved, active) = match tabs_path.as_deref() {
+        Some(p) if prefs.general.reopen_tabs => tabs::load(p),
+        _ => (Vec::new(), 0),
+    };
     let path = rune::extra_args()
         .first()
         .map(PathBuf::from)
@@ -595,6 +614,17 @@ fn startup() -> State {
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     let mut s = State::load(path);
+    s.settings = prefs;
+    s.settings_path = settings_path;
+    if problem.is_some() {
+        s.notice = problem;
+    }
+    s.seed_from_settings();
+    if s.settings.git.fetch_on_open {
+        s.fetch_in_background();
+    } else {
+        s.last_fetch = Some(std::time::Instant::now());
+    }
     s.recent_path = repos::path();
     if let Some(p) = &s.recent_path {
         s.recent = repos::load(p);
@@ -627,6 +657,7 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = style::theme();
     cx.reduced_motion(true);
+    cx.zoom(s.settings.appearance.zoom as f32 / 100.0);
     let k = style::kit(cx.system_dark());
     let mut overlays = Vec::new();
     use style::{GAP, island};
@@ -703,6 +734,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ignore::view(s, &k, &mut overlays);
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
+    settings::view::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -741,7 +773,18 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 /// active tab.
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
-    s.poll() || revealed
+    let fetched = s.auto_fetch();
+    s.poll() || revealed || fetched
+}
+
+/// Wakes the window every half minute, so fetching in the background runs while it is idle.
+fn tick(waker: Waker) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(30));
+            waker();
+        }
+    });
 }
 
 /// The logo, a commit ring and its lane drawn as a g: `assets/logo.svg`, rendered at 512 px.
@@ -749,7 +792,10 @@ const LOGO: &[u8] = include_bytes!("../assets/logo.png");
 
 fn main() {
     let spec = AppSpec::<State> {
-        setup: Some(|s, waker| s.watch(waker)),
+        setup: Some(|s, waker| {
+            tick(waker.clone());
+            s.watch(waker);
+        }),
         poll: Some(poll_app),
         on_key: Some(on_key),
         scenes: &[
@@ -919,6 +965,13 @@ fn main() {
                 }
             }),
             ("abort", |s| s.ask_abort()),
+            ("settings", |s| s.open_settings(None)),
+            // GITUX_SCENE_SECTION picks the page: appearance, git, diff, commit, keyboard…
+            ("settings-page", |s| {
+                let want = std::env::var("GITUX_SCENE_SECTION").unwrap_or_default();
+                let id = settings::view::SECTIONS.iter().find(|x| x.id == want).map_or("git", |x| x.id);
+                s.open_settings(Some(id));
+            }),
             ("ignore", |s| {
                 s.set_page(Page::Changes);
                 let path = s.status.unstaged.first().map(|f| f.path.clone()).unwrap_or_else(|| "build/out/app.log".into());
@@ -1608,7 +1661,7 @@ mod tests {
         std::fs::write(repo.0.join("short.txt"), "s1\nS2\n").unwrap();
         let env = Env { system_dark: true, scale: 2.0 };
         let mut st = State::load(repo.0.clone());
-        st.widths.wrap = true;
+        st.settings.diff.wrap = true;
         let mut rt = Runtime::new(st, view, (1100.0, 700.0), env);
         rt.frame(0.0);
         press(&mut rt, "nav:changes");
@@ -1717,17 +1770,17 @@ mod tests {
 
         // Ignoring whitespace drops the reindented line, leaving one change.
         press(&mut rt, "diff-ws");
-        assert!(rt.state.widths.ignore_ws);
+        assert!(rt.state.settings.diff.ignore_whitespace);
         assert_eq!(diff_tools::change_starts(&rt.state.diff.files()[0]).len(), 1);
         press(&mut rt, "diff-ws");
         assert_eq!(diff_tools::change_starts(&rt.state.diff.files()[0]).len(), 2);
 
         press(&mut rt, "diff-wrap");
-        assert!(rt.state.widths.wrap && rt.state.diff.wrap());
+        assert!(rt.state.settings.diff.wrap && rt.state.diff.wrap());
 
         press(&mut rt, "diff-context");
         press(&mut rt, "diff-context:10");
-        assert_eq!(rt.state.widths.context, 10);
+        assert_eq!(rt.state.settings.diff.context, 10);
         assert!(!rt.state.diff_context_menu);
         let first = &rt.state.diff.files()[0].hunks[0];
         assert_eq!(first.lines.first().and_then(|l| l.new), Some(1), "ten lines of context reach the top");

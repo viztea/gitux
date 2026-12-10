@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::Repo;
 
@@ -135,7 +135,7 @@ pub fn watchable_dirs(root: &Path, dir: &Path) -> Vec<PathBuf> {
 
 /// `git check-ignore --stdin -z`: the paths git ignores, or `None` if git failed.
 fn check_ignore(root: &Path, input: &[u8]) -> Option<Vec<PathBuf>> {
-    let out = Command::new("git")
+    let out = crate::config::git_command()
         .arg("-C")
         .arg(root)
         .args(["check-ignore", "--stdin", "-z"])

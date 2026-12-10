@@ -8,7 +8,7 @@
 //! rebase that stops on a conflict before the `exec` still rewords once it is continued.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::{Error, Repo};
 
@@ -176,7 +176,7 @@ impl Repo {
         }
         let todo = write("todo", &todo)?;
 
-        let out = Command::new("git")
+        let out = crate::config::git_command()
             .arg("-C")
             .arg(self.root())
             .args(["-c", "rebase.abbreviateCommands=false", "-c", "rebase.missingCommitsCheck=ignore"])
