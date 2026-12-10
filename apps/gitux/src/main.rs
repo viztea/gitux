@@ -1039,6 +1039,9 @@ fn main() {
     // On Linux the desktop draws the window's frame and title bar. On macOS the toolbar is the
     // title bar, the traffic lights at its start. On Windows gitux draws a band that moves the
     // window and holds square window buttons.
+    // Windows say they are `gitux`, matching the installed `gitux.desktop`, so the desktop
+    // shows its name and icon for them.
+    rune::set_app_id("gitux");
     // The window's icon, where the desktop has no entry for gitux to take one from.
     if let Err(e) = rune::set_app_icon(LOGO) {
         eprintln!("gitux: no window icon: {e}");

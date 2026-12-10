@@ -4,3 +4,9 @@
 *.log
 .DS_Store
 .claude/worktrees/
+!packaging/linux/icons/*.png
+# makepkg's work folders and packages
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/gitux/
+/packaging/arch/*.pkg.tar.*

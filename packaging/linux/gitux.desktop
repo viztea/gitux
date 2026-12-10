@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=gitux
+GenericName=Git Client
+Comment=Browse history, stage changes and work with branches
+Exec=gitux %f
+Icon=gitux
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=git;version;control;commit;branch;diff;
+StartupWMClass=gitux
+StartupNotify=true

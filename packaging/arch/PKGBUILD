@@ -1,0 +1,57 @@
+# gitux, built from this checkout's committed HEAD.
+#
+#   cd packaging/arch && makepkg -si      # build, then install with pacman
+#
+# Uncommitted changes are not packaged: commit first. Rebuild the same way to upgrade.
+
+pkgname=gitux
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A fast, Fork-like Git client for Linux'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('git' 'glibc' 'gcc-libs' 'fontconfig' 'vulkan-icd-loader' 'wayland' 'libxkbcommon')
+makedepends=('cargo')
+optdepends=(
+  'libx11: run under X11'
+  'libxcursor: cursors under X11'
+  'libxi: input under X11'
+  'github-cli: GitHub pull requests and checks (gh auth login)'
+  'glab: GitLab merge requests and pipelines (glab auth login)'
+  'git-lfs: Git LFS files'
+)
+options=('!lto' '!debug')
+source=("gitux::git+file://$(realpath "$startdir/../..")")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd gitux
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd gitux
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd gitux
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --profile dist -p gitux
+}
+
+package() {
+  cd gitux
+  install -Dm755 target/dist/gitux "$pkgdir/usr/bin/gitux"
+  install -Dm644 packaging/linux/gitux.desktop "$pkgdir/usr/share/applications/gitux.desktop"
+  install -Dm644 packaging/linux/icons/gitux.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/gitux.svg"
+  for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "packaging/linux/icons/gitux-$size.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/gitux.png"
+  done
+}
