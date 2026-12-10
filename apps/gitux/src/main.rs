@@ -731,19 +731,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     // empty stretches move the window.
     let mac = cfg!(target_os = "macos");
     let lead = if mac { cx.chrome_insets().leading } else { 0.0 };
-    let mut repo_row = row()
+    let repo_row = row()
         .key("repo-row")
         .w_full()
-        .pl(GAP + lead)
-        .pr(GAP)
-        .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
+        .px(GAP)
+        .pt(2.0)
         .gap(GAP)
         .items_start()
         .min_h(style::BAR_H)
         .child(col().grow(1.0).min_w(0.0).child(toolbar::view(s, &k, &t, &mut overlays)));
-    if mac {
-        repo_row = repo_row.window_drag();
-    }
     let mut top = col().w_full();
     // On Windows, a drawn title band that moves the window and ends in its buttons.
     if cfg!(target_os = "windows") {
@@ -758,7 +754,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(window_controls(cx.is_maximized())),
         );
     }
-    let top = top.child(repo_row);
+    // The open repositories, on a row of their own across the window.
+    let mut tab_row = row()
+        .key("tab-row-strip")
+        .w_full()
+        .pl(GAP + lead)
+        .pr(GAP)
+        .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
+        .child(tabs::strip(s, &k, &mut overlays));
+    if mac {
+        tab_row = tab_row.window_drag();
+    }
+    let top = top.child(tab_row).child(repo_row);
     let panes = row().key("panes").w_full().grow(1.0).min_h(0.0).px(GAP).pb(GAP);
     // No repository: the landing screen takes the whole window below the toolbar.
     let panes = if s.repo.is_none() {
@@ -2162,8 +2169,11 @@ mod tests {
         };
         let view_r = rect(&rt, "tab-scroll");
         assert!(view_r[0] + view_r[2] <= 1100.0, "the strip stays inside the window");
+        assert!(view_r[2] > 900.0, "the tabs have a row of their own");
         let fetch = rect(&rt, "op:fetch");
-        assert!(fetch[0] >= 0.0 && fetch[0] + fetch[2] < view_r[0], "the toolbar's buttons keep their room");
+        assert!(fetch[1] >= view_r[1] + view_r[3], "the toolbar sits under the tabs");
+        let widths: Vec<f32> = (0..15).map(|i| rect(&rt, &format!("tab:{i}"))[2]).collect();
+        assert!(widths.iter().all(|w| (w - 120.0).abs() < 0.5), "crowded tabs stop at their minimum: {widths:?}");
         let inside = |r: [f32; 4]| r[0] >= view_r[0] - 0.5 && r[0] + r[2] <= view_r[0] + view_r[2] + 0.5;
         assert!(inside(rect(&rt, "tab:14")), "the active tab at the end is scrolled into view");
         assert!(!inside(rect(&rt, "tab:0")), "the first tabs are scrolled off");
@@ -2172,6 +2182,23 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(inside(rect(&rt, "tab:0")), "switching to the first tab scrolls back to it");
+    }
+
+    #[test]
+    fn a_few_tabs_share_the_row_equally() {
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = here();
+        s.tabs = (0..2).map(|i| tabs::Tab::new(Path::new(&format!("/tmp/gitux-few-{i}-with-a-long-name")))).collect();
+        s.active_tab = 0;
+        s.adopt_current_tab();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key);
+        let strip = rect("tab-scroll");
+        let w: Vec<f32> = (0..3).map(|i| rect(&format!("tab:{i}"))[2]).collect();
+        assert!(w.iter().all(|x| (x - w[0]).abs() < 0.5), "equal widths: {w:?}");
+        let used = w.iter().sum::<f32>() + 2.0 * 2.0;
+        assert!((used - strip[2]).abs() < 1.0, "together they fill the row: {used} of {}", strip[2]);
     }
 
     #[test]

@@ -183,8 +183,6 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     } else {
         bar = bar.child(el().grow(1.0));
     }
-    // The open repositories, at the toolbar's end.
-    let bar = bar.child(crate::tabs::strip(s, k, layer));
     if let Some(edit) = &s.new_branch {
         return col().w_full().gap(style::GAP).child(bar).child(style::island(new_branch_bar(edit, k, t)));
     }

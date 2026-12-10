@@ -268,10 +268,10 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
     }
 }
 
-/// A tab's width bounds: wide enough to read as a tab, narrow enough that a long name
-/// truncates rather than crowding the others out.
-const TAB_MIN_W: f32 = 72.0;
-const TAB_MAX_W: f32 = 160.0;
+/// The narrowest a tab gets: tabs share the row equally down to this, then the row scrolls.
+const TAB_MIN_W: f32 = 120.0;
+/// The tab row's height, on its own row under the title bar.
+pub const STRIP_H: f32 = 28.0;
 
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
@@ -305,8 +305,10 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
     let tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
+        // Every tab starts from nothing and takes an equal share, never under the minimum.
+        .w(0.0)
+        .grow(1.0)
         .min_w(TAB_MIN_W)
-        .max_w(TAB_MAX_W)
         .pl(8.0)
         .pr(4.0)
         .gap(4.0)
@@ -342,22 +344,23 @@ impl State {
 /// The tab row: one tab per open repository, scrolling sideways when they don't fit, and a
 /// + after them that opens another.
 pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut tabs = row().key("tabs").h(TAB_H).gap(2.0).items_end();
-    for (i, t) in s.tabs.iter().enumerate() {
-        tabs = tabs.child(tab(s, i, t));
-    }
+    // The tabs sit straight in the scroller: they share its width, and once they're at their
+    // minimum they run on past its end and it scrolls.
+    let tabs = s.tabs.iter().enumerate().map(|(i, t)| tab(s, i, t));
     // As wide as the tabs, down to nothing when the toolbar is short of room; the wheel turns
     // it, and its ends fade where tabs run on past them.
     let scroller = row()
         .key("tab-scroll")
-        .h(TAB_H)
+        .h(STRIP_H)
+        .grow(1.0)
         .min_w(0.0)
-        .shrink()
+        .gap(2.0)
+        .items_end()
         .scroll_x()
         .scroll_x_wheel(true)
         .scroll_edge_fade(24.0)
-        .scroll_margin(24.0)
-        .child(tabs);
+        .scroll_margin(24.0);
+    let scroller = tabs.fold(scroller, El::child);
     let plus = style::icon_button(&rune_kit::glyphs::PLUS, "Open a repository in a new tab")
         .on_press(|s: &mut State| s.tab_menu = !s.tab_menu)
         .build(k)
@@ -375,12 +378,11 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     row()
         .key("tab-strip")
-        .h(TAB_H)
-        .pl(style::GAP)
+        .w_full()
+        .h(STRIP_H)
         .gap(4.0)
         .items_center()
         .min_w(0.0)
-        .shrink()
         .child(scroller)
         .child(col().child(pop.build(k, layer)))
 }
