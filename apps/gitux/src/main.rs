@@ -964,12 +964,17 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
   let revealed = s.reveal_tab(tx);
   let fetched = s.auto_fetch();
+  let rechecked = s.recheck_ci();
   let gitlab = s.poll_gitlab();
-  s.poll() | s.poll_clone() | s.poll_signature() | s.poll_publish() || revealed || fetched || gitlab
+  s.poll() | s.poll_clone() | s.poll_signature() | s.poll_publish() ||
+    revealed ||
+    fetched ||
+    gitlab ||
+    rechecked
 }
 
-/// Wakes the window every half minute, so fetching in the background runs while
-/// it is idle.
+/// Wakes the window every half minute, so fetching in the background and
+/// rereading running CI happen while it is idle.
 fn tick(waker: Waker) {
   std::thread::spawn(move || {
     loop {

@@ -308,6 +308,28 @@ impl State {
     }
   }
 
+  /// Sets the status of the pipeline for commit `id` from its jobs' rollup.
+  pub(crate) fn gitlab_set_commit_status(
+    &mut self, id: &str, state: gitux_forge_github::CheckState
+  ) {
+    use gitux_forge_github::CheckState;
+    let Some(p) = self
+      .gitlab
+      .overview
+      .pipelines
+      .iter_mut()
+      .find(|p| p.sha == id)
+    else {
+      return;
+    };
+    p.status = match state {
+      CheckState::Success => Status::Success,
+      CheckState::Failure => Status::Failed,
+      CheckState::Pending if p.status.active() => p.status,
+      CheckState::Pending => Status::Running
+    };
+  }
+
   /// The pipeline GitLab ran for commit `id`, once the project is loaded.
   pub(crate) fn gitlab_pipeline_for(&self, id: &str) -> Option<u64> {
     if !self.gitlab.ready() {

@@ -968,7 +968,7 @@ pub(crate) mod tests {
       r#"{{"data":{{"repository":{{"object":{{"history":{{"nodes":[{{"oid":"{head}","statusCheckRollup":{{"state":"PENDING"}}}}]}}}}}}}}}}"#
     );
     let r = "/repos/anomalyco/gitux";
-    let (s, _) = with_fixtures(
+    let (s, client) = with_fixtures(
       &repo.work(),
       FixtureTransport::new()
         .route("POST graphql CommitChecks", &checks)
@@ -1003,6 +1003,25 @@ pub(crate) mod tests {
     assert_eq!(
       rt.state.forge.opened.last().map(String::as_str),
       Some("https://github.com/anomalyco/gitux/actions/runs/1/job/4")
+    );
+    // Still running: nothing again right away, then read again after a while.
+    assert!(!rt.state.recheck_ci());
+    let asked = |c: &GitHub<FixtureTransport>| {
+      c.transport()
+        .sent()
+        .iter()
+        .filter(|(l, _)| l.contains("/check-runs"))
+        .count()
+    };
+    let before = asked(&client);
+    if let Some(ci) = &mut rt.state.ci {
+      ci.asked -= crate::ci::RECHECK;
+    }
+    assert!(rt.state.recheck_ci());
+    assert_eq!(asked(&client), before + 1);
+    assert!(
+      rt.state.ci_runs(&head).is_some(),
+      "the rows stay while it rereads"
     );
   }
 

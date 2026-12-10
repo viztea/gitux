@@ -68,7 +68,26 @@ pub(crate) enum Source {
 pub(crate) struct CommitCi {
   pub id: String,
   pub source: Source,
-  pub runs: Option<Result<Vec<Run>, String>>
+  pub runs: Option<Result<Vec<Run>, String>>,
+  /// When the runs were last asked for; a reload keeps the old ones on show
+  /// until the answer comes.
+  pub asked: std::time::Instant
+}
+
+/// How often running checks are read again.
+pub(crate) const RECHECK: std::time::Duration = std::time::Duration::from_secs(25);
+
+impl CommitCi {
+  fn new(id: String, source: Source, old: Option<CommitCi>) -> CommitCi {
+    // Reading the same commit again keeps what it showed.
+    let runs = old.filter(|o| o.id == id).and_then(|o| o.runs);
+    CommitCi { id, source, runs, asked: std::time::Instant::now() }
+  }
+
+  /// Whether anything is still queued or running.
+  pub(crate) fn running(&self) -> bool {
+    matches!(&self.runs, Some(Ok(runs)) if runs.iter().any(|r| r.state == CheckState::Pending))
+  }
 }
 
 /// "3 passed, 1 failed, 2 running", worst first; empty with no runs.
@@ -123,7 +142,7 @@ impl State {
     if self.forge.checks.contains_key(&id) &&
       let Some(c) = self.forge.client().cloned()
     {
-      self.ci = Some(CommitCi { id: id.clone(), source: Source::GitHub, runs: None });
+      self.ci = Some(CommitCi::new(id.clone(), Source::GitHub, self.ci.take()));
       self.forge_job(move || {
         let runs = c
           .commit_runs(&id)
@@ -134,7 +153,7 @@ impl State {
       return;
     }
     if let Some(pipeline) = self.gitlab_pipeline_for(&id) {
-      self.ci = Some(CommitCi { id: id.clone(), source: Source::GitLab, runs: None });
+      self.ci = Some(CommitCi::new(id.clone(), Source::GitLab, self.ci.take()));
       self.gitlab_load_jobs(id, pipeline);
       return;
     }
@@ -143,9 +162,39 @@ impl State {
 
   /// A forge's answer for commit `id`; dropped when another is selected now.
   pub(crate) fn ci_loaded(&mut self, id: &str, runs: Result<Vec<Run>, String>) {
-    if let Some(ci) = self.ci.as_mut().filter(|c| c.id == id) {
+    let Some(source) = self.ci.as_ref().filter(|c| c.id == id).map(|c| c.source) else {
+      return;
+    };
+    // The history's mark follows what the runs say now.
+    if let Ok(list) = &runs &&
+      let Some(state) = CheckState::rollup(list.iter().map(|r| r.state))
+    {
+      match source {
+        Source::GitHub => {
+          if let Some(mark) = self.forge.checks.get_mut(id) {
+            *mark = state;
+          }
+        }
+        Source::GitLab => self.gitlab_set_commit_status(id, state)
+      }
+    }
+    if let Some(ci) = self.ci.as_mut() {
       ci.runs = Some(runs);
     }
+  }
+
+  /// Reads the shown commit's runs again when some were still running a
+  /// while ago; whether it did. Called on the window's half-minute tick.
+  pub(crate) fn recheck_ci(&mut self) -> bool {
+    let Some(ci) = self.ci.as_ref() else {
+      return false;
+    };
+    if !ci.running() || ci.asked.elapsed() < RECHECK {
+      return false;
+    }
+    let id = ci.id.clone();
+    self.reload_ci(id);
+    true
   }
 
   /// The selected commit's runs, when they are commit `id`'s and loaded.
