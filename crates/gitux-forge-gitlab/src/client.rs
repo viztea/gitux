@@ -22,7 +22,8 @@ pub trait Transport: Send + Sync {
   fn request(&self, method: Method, path: &str, body: Option<&str>) -> Result<String, Error>;
 }
 
-/// The real thing: HTTPS to `host/api/v4` with the token in `PRIVATE-TOKEN`.
+/// The real thing: HTTPS to `host/api/v4` with the token as `Authorization:
+/// Bearer`, which GitLab takes for personal access and OAuth tokens alike.
 pub struct HttpTransport {
   base: String,
   token: Token,
@@ -56,12 +57,12 @@ impl Transport for HttpTransport {
       Method::Get => self
         .agent
         .get(&url)
-        .header("PRIVATE-TOKEN", self.token.expose())
+        .header("Authorization", format!("Bearer {}", self.token.expose()))
         .call(),
       Method::Post => self
         .agent
         .post(&url)
-        .header("PRIVATE-TOKEN", self.token.expose())
+        .header("Authorization", format!("Bearer {}", self.token.expose()))
         .header("Content-Type", "application/json")
         .send(body.unwrap_or("{}"))
     };

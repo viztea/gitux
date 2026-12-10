@@ -16,7 +16,7 @@ impl Token {
     Token(s.into())
   }
 
-  /// The secret itself, for the `PRIVATE-TOKEN` header.
+  /// The secret itself, for the `Authorization` header.
   pub fn expose(&self) -> &str {
     &self.0
   }
