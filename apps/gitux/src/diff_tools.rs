@@ -315,7 +315,7 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .width(200.0)
         .padding(0.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.diff_context_menu = false);
     if s.diff_context_menu {
         let mut list = col().w_full().padding(4.0);

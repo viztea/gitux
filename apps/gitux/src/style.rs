@@ -163,7 +163,8 @@ pub fn kit(dark: bool) -> Kit {
     // Kit's info role is blue; diff selections and gaps tint with it.
     k.c.info = rune_kit::StateColors { bg: raised(), fg: text(), border: line(), icon: accent() };
     // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
-    k.c.surface_raised = panel();
+    // Menus and popovers sit on the dialogs' surface, a step above the islands.
+    k.c.surface_raised = surface();
     // Controls' resting edges are quiet: a tonal fill does the work a bright outline did.
     k.c.std_border = oklch(0.34, 0.0, 0.0);
     k.c.surface_weak = field();
@@ -185,15 +186,16 @@ pub fn kit(dark: bool) -> Kit {
     k.c.scrim = oklch(0.0, 0.0, 0.0).alpha(0.62);
     k.metrics.dialog = Some(rune_kit::DialogMetrics { radius: 8.0, padding: 16.0, title: Some(TextStyle::new(14.0, 600.0)) });
     k.metrics.menu = Some(rune_kit::MenuMetrics {
-        padding: 4.0,
-        standard_padding: 4.0,
-        separator_above: 4.0,
-        separator_below: 4.0,
-        standard_separator_above: 4.0,
-        standard_separator_below: 4.0,
+        padding: 6.0,
+        standard_padding: 6.0,
+        separator_above: 6.0,
+        separator_below: 6.0,
+        standard_separator_above: 6.0,
+        standard_separator_below: 6.0,
         standard_inner_border: 1.0,
     });
-    k.metrics.popup_backdrop = None;
+    // Every menu, select and popover fills with the dialogs' surface, opaque and unblurred.
+    k.metrics.popup_backdrop = Some(rune_kit::PopupBackdrop { sigma: 0.0, fill_alpha: 1.0, fill: Some(surface()) });
     // No animation anywhere: overlays, controls and hover/press snap.
     let still = rune::tok::motion::INSTANT;
     k.motion.control = still;

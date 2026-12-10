@@ -438,7 +438,7 @@ pub(crate) fn remotes_add(s: &State, k: &Kit, layer: &mut Vec<El>, add_remote: f
         .width(240.0)
         .padding(4.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.tools.publish_menu = false);
     if s.tools.publish_menu {
         pop = pop
@@ -488,7 +488,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .current_label(current.clone())
             .width(220.0)
             .open(d.owner_open)
-            .surface_fill(style::panel())
+            .surface_fill(style::surface())
             .on_toggle(|s: &mut State| {
                 if let Some(d) = &mut s.tools.publish {
                     d.owner_open = !d.owner_open;

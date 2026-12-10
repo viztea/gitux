@@ -167,7 +167,7 @@ pub fn view(s: &State, button: El, k: &Kit, layer: &mut Vec<El>) -> El {
         .width(300.0)
         .padding(0.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.branch_picker = None);
     if let Some(edit) = &s.branch_picker {
         let field = text_input(edit, style::BODY)

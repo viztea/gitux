@@ -737,9 +737,10 @@ pub fn tag_row(s: &State, tag: &str, k: &Kit, t: &tok::Theme, layer: &mut Vec<El
 fn field(label: &str, input: El) -> El {
     col()
         .w_full()
-        .gap(4.0)
+        .gap(6.0)
         .child(style::label(label))
-        .child(style::field_box(row(), false).w_full().h(ROW_H + 2.0).px(6.0).items_center().child(input.grow(1.0)))
+        // A sunken well on the raised surface, as in the dialogs.
+        .child(row().w_full().h(ROW_H + 4.0).px(8.0).items_center().radius(style::CONTROL_R).fill(style::bg()).border(1.0, style::edge()).child(input.grow(1.0)))
 }
 
 /// The open [`RefDialog`], if any.
@@ -791,16 +792,46 @@ fn pick_row(key: String, label: &str, on: bool, f: impl Fn(&mut State) + 'static
         .key(key)
         .w_full()
         .h(ROW_H)
-        .px(GUTTER)
+        .px(POP_ROW_PX)
         .gap(ICON_GAP)
         .items_center()
+        .radius(style::ROW_R)
+        .hover(style::raised())
         .on_press(f)
         .child(mark)
         .child(text(label.to_string()).font(style::BODY).color(if on { style::text() } else { style::dim() }))
 }
 
+/// How far a popover's body sits in from its edges, and its rows' text in from theirs: rows
+/// are rounded and inset like the lists', with the text on the same line as the headings.
+const POP_PAD: f32 = 6.0;
+const POP_ROW_PX: f32 = GUTTER - POP_PAD;
+
 fn section(label: &str) -> El {
-    row().w_full().h(ROW_H).px(GUTTER).items_center().child(style::label(label))
+    row().w_full().h(ROW_H).px(POP_ROW_PX).pt(4.0).items_center().child(style::label(label))
+}
+
+/// A popover's title: what it does, and a line saying to what.
+fn popover_head(icon: &'static rune::Icon, title: &str, detail: String) -> El {
+    col()
+        .w_full()
+        .px(GUTTER)
+        .pt(12.0)
+        .pb(6.0)
+        .gap(2.0)
+        .child(
+            row()
+                .gap(ICON_GAP)
+                .items_center()
+                .child(rune::icon(icon, ICON).color(style::text()))
+                .child(text(title.to_string()).font(style::STRONG).color(style::text())),
+        )
+        .child(text(detail).font(style::SMALL).color(style::dim()).truncate().pl(ICON + ICON_GAP))
+}
+
+/// A popover's body between its title and footer.
+fn popover_body(key: &str) -> El {
+    col().key(key.to_string()).w_full().px(POP_PAD).pb(8.0)
 }
 
 fn popover_actions(go_key: &str, go: &str, k: &Kit) -> El {
@@ -810,17 +841,26 @@ fn popover_actions(go_key: &str, go: &str, k: &Kit) -> El {
         .py(10.0)
         .gap(8.0)
         .justify_end()
+        .fill(style::panel())
         .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.refs_ui.popover = None).build(k).key("op-cancel"))
         .child(Button::new(go).variant(ButtonVariant::Submit).on_press(|s: &mut State| s.run_popover()).build(k).key(go_key.to_string()))
 }
 
 fn check(key: &str, label: &str, on: bool, k: &Kit, f: fn(&mut State)) -> El {
-    row().w_full().h(ROW_H + 2.0).px(GUTTER).items_center().child(Checkbox::new(on).label(label).on_toggle(f).build(k).key(key.to_string()))
+    row()
+        .w_full()
+        .h(ROW_H + 2.0)
+        .px(POP_ROW_PX)
+        .items_center()
+        .radius(style::ROW_R)
+        .hover(style::raised())
+        .child(Checkbox::new(on).label(label).on_toggle(f).build(k).key(key.to_string()))
 }
 
 fn fetch_body(s: &State, k: &Kit) -> El {
     let f = &s.refs_ui.fetch;
-    let mut body = col().key("fetch-options").w_full().py(4.0).child(check("fetch-all", "Fetch all remotes", f.all, k, |s| {
+    let what = if f.all { "Every remote".to_string() } else { f.remote.clone().map_or_else(|| "Pick a remote".into(), |r| format!("From {r}")) };
+    let mut body = popover_body("fetch-options").child(check("fetch-all", "Fetch all remotes", f.all, k, |s| {
         s.refs_ui.fetch.all = !s.refs_ui.fetch.all;
     }));
     if !f.all {
@@ -832,9 +872,8 @@ fn fetch_body(s: &State, k: &Kit) -> El {
             }));
         }
     }
-    body.child(check("fetch-prune", "Prune deleted remote branches", f.prune, k, |s| s.refs_ui.fetch.prune = !s.refs_ui.fetch.prune))
-        .child(style::hline())
-        .child(popover_actions("fetch-go", "Fetch", k))
+    let body = body.child(check("fetch-prune", "Prune deleted remote branches", f.prune, k, |s| s.refs_ui.fetch.prune = !s.refs_ui.fetch.prune));
+    col().w_full().child(popover_head(&icons::FETCH, "Fetch", what)).child(body).child(popover_actions("fetch-go", "Fetch", k))
 }
 
 fn pull_body(s: &State, k: &Kit) -> El {
@@ -848,22 +887,18 @@ fn pull_body(s: &State, k: &Kit) -> El {
         .on_pick(|s: &mut State, i, _| s.refs_ui.pull.rebase = i == 1)
         .build(k)
         .key("pull-mode");
-    col()
-        .key("pull-options")
-        .w_full()
-        .py(4.0)
-        .child(row().w_full().h(ROW_H).px(GUTTER).items_center().child(text(from).font(style::MONO_SMALL).color(style::dim()).truncate()))
-        .child(row().w_full().px(GUTTER).py(4.0).child(mode))
-        .child(check("pull-autostash", "Stash and reapply local changes", p.autostash, k, |s| s.refs_ui.pull.autostash = !s.refs_ui.pull.autostash))
-        .child(style::hline())
-        .child(popover_actions("pull-go", "Pull", k))
+    let body = popover_body("pull-options")
+        .child(section("Integrate by"))
+        .child(row().w_full().px(POP_ROW_PX).py(4.0).child(mode))
+        .child(check("pull-autostash", "Stash and reapply local changes", p.autostash, k, |s| s.refs_ui.pull.autostash = !s.refs_ui.pull.autostash));
+    col().w_full().child(popover_head(&icons::PULL, "Pull", from)).child(body).child(popover_actions("pull-go", "Pull", k))
 }
 
 fn push_body(s: &State, k: &Kit) -> El {
     let p = &s.refs_ui.push;
-    let mut body = col().key("push-options").w_full().py(4.0).child(section("Remote"));
+    let mut body = popover_body("push-options").child(section("Remote"));
     if s.refs_info.remotes.is_empty() {
-        body = body.child(row().h(ROW_H).pl(style::INDENT).items_center().child(text("No remotes").font(style::BODY).color(style::faint())));
+        body = body.child(row().h(ROW_H).px(POP_ROW_PX).items_center().child(text("No remotes").font(style::BODY).color(style::faint())));
     }
     for r in &s.refs_info.remotes {
         let name = r.name.clone();
@@ -878,12 +913,17 @@ fn push_body(s: &State, k: &Kit) -> El {
         .color(style::text())
         .on_edit(|s: &mut State| &mut s.refs_ui.push.target)
         .on_submit(|s: &mut State, _| s.run_popover());
-    body.child(col().w_full().px(GUTTER).py(4.0).child(field(&format!("Push {head} to branch"), input)))
+    let to = format!("{head} to {}/{}", p.remote.as_deref().unwrap_or("?"), p.target.text.trim());
+    let body = body
+        .child(col().w_full().px(POP_ROW_PX).pt(8.0).pb(4.0).child(field("Remote branch", input)))
         .child(check("push-tags", "Push all tags", p.tags, k, |s| s.refs_ui.push.tags = !s.refs_ui.push.tags))
         .child(check("push-force", "Force with lease", p.force_with_lease, k, |s| {
             s.refs_ui.push.force_with_lease = !s.refs_ui.push.force_with_lease;
-        }))
-        .child(style::hline())
+        }));
+    col()
+        .w_full()
+        .child(popover_head(&icons::PUSH, "Push", to))
+        .child(body)
         .child(popover_actions("push-go", if p.force_with_lease { "Force Push…" } else { "Push" }, k))
 }
 
@@ -909,7 +949,7 @@ pub fn op_trigger(s: &State, op: RemoteOp, button: El, k: &Kit, layer: &mut Vec<
         .width(280.0)
         .padding(0.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.refs_ui.popover = None);
     if open {
         pop = pop.child(match which {

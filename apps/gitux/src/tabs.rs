@@ -399,7 +399,7 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .width(320.0)
         .padding(0.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.tab_menu = false);
     if s.tab_menu {
         pop = pop.child(repos::body(s));

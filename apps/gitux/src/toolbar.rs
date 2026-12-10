@@ -217,7 +217,7 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .width(240.0)
         .padding(0.0)
         .arrow(false)
-        .surface_fill(style::panel())
+        .surface_fill(style::surface())
         .on_close(|s: &mut State| s.actions_menu = false);
     if s.actions_menu {
         let item = |key: &str, icon: &'static rune::Icon, label: &str, enabled: bool| {

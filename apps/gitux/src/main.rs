@@ -867,6 +867,12 @@ fn main() {
                 }
             }),
             ("publish", |s| s.open_publish(Some(publish::Service::GitHub))),
+            ("push", |s| s.toggle_popover(refs_menu::popover_for(gitux_git::RemoteOp::Push))),
+            ("context-menu", |s| {
+                if let Some(id) = s.commits.get(2).map(|c| c.id.clone()) {
+                    s.commit_menu = Some((id, rune::PointerPress { x: 640.0, y: 160.0 }));
+                }
+            }),
             ("reword", |s| {
                 if let Some(id) = s.commits.get(1).map(|c| c.id.clone()) {
                     s.open_reword(&id);
