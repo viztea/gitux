@@ -379,6 +379,9 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
             Some(cell.child(id))
         }
     })
+    // Inset in the list like the sidebar's rows, so the text stays under the header's.
+    .px(style::GUTTER - style::LIST_INSET)
+    .radius(style::ROW_R)
     .key(row_key(&c.id))
     .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.click_commit(i, tx.mods()));
     let r = if selected {
@@ -417,7 +420,7 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
     let head_id = s.commits.iter().find(|c| c.labels.iter().any(|l| l.kind == LabelKind::Branch { head: true }));
     let head_id = head_id.map(|c| c.id.clone());
 
-    let mut list = col().key("history-rows").w_full();
+    let mut list = col().key("history-rows").w_full().px(style::LIST_INSET);
     if shown.is_empty() {
         list = list.child(row().h(row_h).px(12.0).items_center().child(text("No matching commits").font(style::BODY).color(style::faint())));
     }
