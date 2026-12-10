@@ -340,6 +340,10 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
                 Sync::Pushed => None,
             };
             let mut cell = row().gap(4.0).items_center();
+            // Its CI on GitHub, when the forge reported it.
+            if let Some(&ci) = s.forge.checks.get(&c.id) {
+                cell = cell.child(crate::forge::check_icon(ci, 12.0).key(format!("ci:{}", c.id)));
+            }
             if let Some((icon, help, ink)) = arrow {
                 cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
             }

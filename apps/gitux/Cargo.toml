@@ -13,3 +13,4 @@ rune-kit.workspace = true
 gitux-git.workspace = true
 jiff.workspace = true
 notify = "8"
+gitux-forge-github.workspace = true

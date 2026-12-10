@@ -84,7 +84,12 @@ impl FixtureTransport {
         Self::default()
     }
 
-    /// Answers `route` with `body`.
+    /// The routes and their bodies, in the order added.
+    pub fn routes(&self) -> Vec<(String, String)> {
+        self.routes.clone()
+    }
+
+    /// Answers `route` with `body`; a later route for the same request wins.
     pub fn route(mut self, route: &str, body: &str) -> Self {
         self.routes.push((route.to_string(), body.to_string()));
         self
@@ -126,6 +131,7 @@ impl Transport for FixtureTransport {
         }
         self.routes
             .iter()
+            .rev()
             .find(|(r, _)| *r == line)
             .map(|(_, b)| b.clone())
             .ok_or(Error::Http { status: 404, message: format!("no fixture for {line}") })

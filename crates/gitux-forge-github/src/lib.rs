@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 pub use auth::{Token, TokenSource, find_token};
 pub use checkout::checkout_pull_request;
-pub use github::GitHub;
+pub use github::{GitHub, web_url};
 pub use remote::{ForgeRemote, detect, gh_hosts, parse_remote};
 pub use transport::{FixtureTransport, HttpTransport, Method, Transport};
 pub use types::*;

@@ -1296,6 +1296,7 @@ dependencies = [
 name = "gitux"
 version = "0.1.0"
 dependencies = [
+ "gitux-forge-github",
  "gitux-git",
  "jiff 0.2.46",
  "notify",

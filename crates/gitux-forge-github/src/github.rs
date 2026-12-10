@@ -154,19 +154,24 @@ impl<T: Transport> Forge for GitHub<T> {
     }
 
     fn web_url(&self, target: &WebTarget) -> String {
-        let base = self.remote.web_url();
-        match target {
-            WebTarget::Repository => base,
-            WebTarget::Commit(id) => format!("{base}/commit/{id}"),
-            WebTarget::Branch(b) => format!("{base}/tree/{}", encode_path(b)),
-            WebTarget::File { rev, path } => format!("{base}/blob/{}/{}", encode_path(rev), encode_path(path)),
-            WebTarget::PullRequest(n) => format!("{base}/pull/{n}"),
-            WebTarget::Compare { base: b, head } => format!("{base}/compare/{}...{}?expand=1", encode_path(b), encode_path(head)),
-        }
+        web_url(&self.remote, target)
     }
 
     fn head_ref(&self, number: u64) -> String {
         format!("pull/{number}/head")
+    }
+}
+
+/// `target`'s page on `remote`'s website. Needs no token, so it works signed out.
+pub fn web_url(remote: &ForgeRemote, target: &WebTarget) -> String {
+    let base = remote.web_url();
+    match target {
+        WebTarget::Repository => base,
+        WebTarget::Commit(id) => format!("{base}/commit/{id}"),
+        WebTarget::Branch(b) => format!("{base}/tree/{}", encode_path(b)),
+        WebTarget::File { rev, path } => format!("{base}/blob/{}/{}", encode_path(rev), encode_path(path)),
+        WebTarget::PullRequest(n) => format!("{base}/pull/{n}"),
+        WebTarget::Compare { base: b, head } => format!("{base}/compare/{}...{}?expand=1", encode_path(b), encode_path(head)),
     }
 }
 

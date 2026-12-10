@@ -501,6 +501,9 @@ pub fn branch_menu(s: &State, name: &str, is_head: bool, item: El, point: Option
         s.close_menus();
         s.refs_ui.renaming = Some((b.clone(), focused(&b)));
     }));
+    if let Some(web) = crate::forge::branch_web_item(s, name) {
+        menu = menu.item(web);
+    }
     if !is_head {
         let b = n();
         menu = menu.item(MenuItem::new(format!("Delete {name}")).key("menu:delete").danger_glyph(&crate::icons::TRASH).on_select(move |s: &mut State| {
