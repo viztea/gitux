@@ -12,7 +12,7 @@ mod watch_filter;
 pub mod rebase;
 pub mod blame;
 pub mod refs_ops;
-pub mod config;
+pub mod git_config;
 pub mod bisect;
 pub mod reflog;
 pub mod patches;

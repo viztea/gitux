@@ -14,7 +14,7 @@
 //! out shows through again.
 //!
 //! ```no_run
-//! # use gitux_git::config::{Config, Scope, PullRebase};
+//! # use gitux_git::git_config::{Config, Scope, PullRebase};
 //! # fn demo(repo: &gitux_git::Repo) -> Result<(), gitux_git::Error> {
 //! let cfg = Config::for_repo(repo);
 //! cfg.set_user_email(Scope::Local, Some("me@work.example"))?;
@@ -305,7 +305,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("gitux-config-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("gitux-git-config-{name}-{}", std::process::id()));
             std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(dir.join("repo")).unwrap();
             let ok = Command::new("git").args(["init", "-q", "-b", "main"]).current_dir(dir.join("repo")).status().unwrap();
