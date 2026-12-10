@@ -273,7 +273,8 @@ impl State {
     /// Pushes `branch` to its upstream, or sets one on the default remote.
     pub(crate) fn push_branch(&mut self, branch: &str) {
         let Some(remote) = self.refs_info.push_remote(branch) else {
-            self.notice = Some("This repository has no remote to push to.".into());
+            // Nowhere to push yet: offer to make somewhere.
+            self.open_publish(None);
             return;
         };
         let tracking = self.refs_info.tracking.get(branch);
@@ -333,7 +334,8 @@ impl State {
                 };
                 let p = &self.refs_ui.push;
                 let Some(remote) = p.remote.clone() else {
-                    self.notice = Some("This repository has no remote to push to.".into());
+                    self.refs_ui.popover = None;
+                    self.open_publish(None);
                     return;
                 };
                 let target = p.target.text.trim().to_string();
@@ -555,12 +557,9 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
     })
 }
 
-/// A "Remotes" heading with a trailing add button.
-fn remotes_heading(s: &State, n: usize, k: &Kit) -> El {
-    let add = style::icon_button(&rune_kit::glyphs::PLUS, "Add remote")
-        .on_press(|s: &mut State| s.refs_ui.dialog = Some(RefDialog::AddRemote { name: focused(""), url: TextEdit::default() }))
-        .build(k)
-        .key("remote-add");
+/// A "Remotes" heading with a trailing + that adds a remote or creates one on GitHub or GitLab.
+fn remotes_heading(s: &State, n: usize, k: &Kit, layer: &mut Vec<El>) -> El {
+    let add = crate::publish::remotes_add(s, k, layer, |s| s.refs_ui.dialog = Some(RefDialog::AddRemote { name: focused(""), url: TextEdit::default() }));
     sidebar::heading(s, "Remotes", n, Some(add)).0
 }
 
@@ -630,7 +629,7 @@ pub fn remotes_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if filtering && hits == 0 {
         return col().key("remotes");
     }
-    let mut out = col().key("remotes").w_full().child(remotes_heading(s, s.refs_info.remotes.len(), k));
+    let mut out = col().key("remotes").w_full().child(remotes_heading(s, s.refs_info.remotes.len(), k, layer));
     if s.folded.contains("section:Remotes") && !filtering {
         return out;
     }
@@ -1228,6 +1227,7 @@ mod tests {
         press(&mut rt, "remote-group:origin");
         assert!(rt.find("remote:origin/main").is_some());
 
+        press(&mut rt, "remote-add-menu");
         press(&mut rt, "remote-add");
         type_text(&mut rt, "mirror");
         press(&mut rt, "ref-dialog-field:1");

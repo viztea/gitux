@@ -44,6 +44,12 @@ pub struct Tools {
     pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.
     pub submenu: Option<String>,
+    /// The Create GitHub/GitLab Repository dialog, while it is open.
+    pub publish: Option<crate::publish::Publish>,
+    /// The Remotes heading's + menu is open.
+    pub publish_menu: bool,
+    /// A stand-in account for the dialog (tests): requests run inline and nothing goes out.
+    pub publish_host: Option<std::sync::Arc<dyn crate::publish::Host>>,
 }
 
 /// A hook's refusal, as its dialog shows it.

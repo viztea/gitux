@@ -12,6 +12,7 @@
 //! `Forge` becomes the one trait both implement (a pull request is GitLab's merge request,
 //! a check run its pipeline job, `pull/N/head` its `merge-requests/N/head`).
 
+pub mod account;
 pub mod auth;
 pub mod checkout;
 pub mod fixtures;
@@ -22,6 +23,7 @@ pub mod types;
 
 use std::sync::Arc;
 
+pub use account::{Account, CreatedRepository, NewRepository, Owner, account, prefers_ssh};
 pub use auth::{Token, TokenSource, find_token};
 pub use checkout::checkout_pull_request;
 pub use github::{GitHub, web_url};

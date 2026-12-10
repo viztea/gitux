@@ -26,6 +26,7 @@ mod modal;
 mod commit_tree;
 mod ignore;
 mod landing;
+mod publish;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
@@ -774,6 +775,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     settings::view::view(s, &k, &mut overlays);
     tools::view(s, &k, &mut overlays);
     forge_create::view(s, &k, &mut overlays);
+    publish::view(s, &k, &mut overlays);
     gitlab_view::create_dialog(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
@@ -815,7 +817,7 @@ fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
     let fetched = s.auto_fetch();
     let gitlab = s.poll_gitlab();
-    s.poll() | s.poll_clone() | s.poll_signature() || revealed || fetched || gitlab
+    s.poll() | s.poll_clone() | s.poll_signature() | s.poll_publish() || revealed || fetched || gitlab
 }
 
 /// Wakes the window every half minute, so fetching in the background runs while it is idle.
@@ -847,6 +849,7 @@ fn main() {
                     d.url = TextEdit::new("git@example.com:team/app.git");
                 }
             }),
+            ("publish", |s| s.open_publish(Some(publish::Service::GitHub))),
             ("reflog", |s| {
                 s.open_reflog("HEAD");
                 if let Some(d) = &mut s.tools.reflog {

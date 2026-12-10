@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account;
 pub mod auth;
 mod client;
 pub mod draft;
@@ -23,6 +24,7 @@ pub mod fake;
 pub mod remote;
 pub mod types;
 
+pub use account::{Account, CreatedProject, Namespace, NewProject, Visibility, path_from_name};
 pub use client::{Client, HttpTransport, Method, Transport};
 pub use remote::Project;
 pub use types::*;
