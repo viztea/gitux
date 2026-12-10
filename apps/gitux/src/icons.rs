@@ -89,3 +89,10 @@ glyph!(SUBMODULE,"submodule", r#"<rect x="2.5" y="2.5" width="11" height="11" rx
 glyph!(BISECT, "bisect", r#"<path d="M8.5 2.5v12"/><path d="M2.5 8.5h3"/><path d="M11.5 8.5h3"/><path d="M4 6.5l2 2-2 2"/><path d="M13 6.5l-2 2 2 2"/>"#);
 glyph!(PATCH, "patch", r#"<path d="M3.5 1.5h6l4 4v9h-10z"/><path d="M9.5 1.5v4h4"/><path d="M6 9.5h5"/><path d="M8.5 7v5"/><path d="M6 13.5h5"/>"#);
 glyph!(SIGNED, "signed", r#"<path d="M8.5 1.5l5 2v4.5c0 3-2.2 5-5 6.5-2.8-1.5-5-3.5-5-6.5V3.5z"/><path d="M6 8.5l2 2 3-3.5"/>"#);
+// Forge glyphs: a pull request (its branch's lane turning into the base's), CI outcomes, a
+// review's speech bubble.
+glyph!(PULL_REQUEST, "pull-request", r#"<circle cx="4.5" cy="3.5" r="2"/><circle cx="4.5" cy="12.5" r="2"/><circle cx="11.5" cy="12.5" r="2"/><path d="M4.5 5.5v5"/><path d="M11.5 10.5v-7h-4"/><path d="M9.5 1.5l-2 2 2 2"/>"#);
+glyph!(CI_PASS, "ci-pass", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M5.5 8.5l2 2 4-4"/>"#);
+glyph!(CI_FAIL, "ci-fail", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M6.5 6.5l4 4M10.5 6.5l-4 4"/>"#);
+glyph!(CI_PENDING, "ci-pending", r#"<circle cx="8.5" cy="8.5" r="6"/><circle cx="8.5" cy="8.5" r="1.5"/>"#);
+glyph!(REVIEW, "review", r#"<path d="M2.5 3.5h12v8h-7l-3 3v-3h-2z"/>"#);

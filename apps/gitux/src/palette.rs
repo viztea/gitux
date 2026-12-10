@@ -380,6 +380,8 @@ impl State {
         } else if self.new_branch.is_some() || self.stash_message.is_some() {
             self.new_branch = None;
             self.stash_message = None;
+        } else if self.forge.close_top() {
+            // A pull request's menu, then its panel.
         } else if self.commit_shown() {
             // The commit panel closes before the file view does.
             self.close_commit();

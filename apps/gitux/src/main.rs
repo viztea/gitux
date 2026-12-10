@@ -10,6 +10,9 @@ mod commit_menu;
 mod confirm;
 mod detail;
 mod file_view;
+mod forge;
+mod forge_create;
+mod forge_detail;
 mod history;
 mod icons;
 mod lines;
@@ -257,6 +260,8 @@ struct State {
     last_fetch: Option<std::time::Instant>,
     /// Reflog, bisect, patches, clone and the other git tools (`tools`).
     tools: tools::Tools,
+    /// GitHub: the pull requests, CI and the pull request panel.
+    forge: forge::ForgeUi,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -309,6 +314,7 @@ impl State {
         // A diff shown before the window was up (a scene) gets its images now.
         self.load_diff_images(diff_tools::Which::Commit);
         self.load_diff_images(diff_tools::Which::File);
+        self.forge_online();
         if !self.settings.advanced.watch {
             return;
         }
@@ -355,8 +361,11 @@ impl State {
             self.op = None;
             self.notice = result.err();
             self.refresh();
+            // A push or fetch may have moved what the pull requests show.
+            self.forge_refresh();
             return true;
         }
+        let forge = self.forge_poll();
         let mut changed = false;
         if let Some(setup) = &self.watch_setup
             && let Ok(w) = setup.try_recv()
@@ -391,7 +400,7 @@ impl State {
                 self.notice = Some(e);
                 true
             }
-            None => false,
+            None => forge,
         }
     }
 
@@ -471,6 +480,7 @@ impl State {
         self.commits = snap.commits;
         self.repo = Some(snap.repo);
         self.apply_operation(snap.operation);
+        self.forge_detect();
 
         self.selected = None;
         self.detail = None;
@@ -560,6 +570,8 @@ impl State {
             return;
         }
         self.selected = Some(i);
+        self.forge.open = None;
+        self.forge.detail = None;
         self.shown_stash = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.check_signature();
@@ -685,7 +697,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             // The history takes what the details, at their dragged height, leave.
             let mut split = col().key("history-split").w_full().grow(1.0).min_h(0.0)
                 .child(island(history::view(s, &k, &t, &mut overlays).grow(1.0).min_h(80.0)));
-            if s.detail.is_some() {
+            if s.forge.open.is_some() {
+                split = forge_detail::panel(split, s, &k);
+            } else if s.detail.is_some() {
                 split = detail::panel(split, s, cx, &t, &mut overlays);
             }
             main = main.child(split);
@@ -747,6 +761,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     rebase::view(s, &k, &mut overlays);
     settings::view::view(s, &k, &mut overlays);
     tools::view(s, &k, &mut overlays);
+    forge_create::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -914,6 +929,11 @@ fn main() {
                         rb.set_action(id, a);
                     }
                 }
+            }),
+            ("pull-request", forge::scene),
+            ("create-pull-request", |s| {
+                s.forge_use("origin", std::sync::Arc::new(gitux_forge_github::fixtures::client()));
+                s.open_create_pr();
             }),
             ("blame", |s| file_view::scene(s, file_view::FileTab::Blame)),
             ("file-history", |s| file_view::scene(s, file_view::FileTab::History)),

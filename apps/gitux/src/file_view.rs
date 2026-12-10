@@ -268,7 +268,7 @@ pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option
             .separator();
     }
     let (c, o) = (path.to_owned(), path.to_owned());
-    menu.item(history)
+    let menu = menu.item(history)
         .item(blame)
         .separator()
         .item(MenuItem::new("Copy Path").key("menu:copy-path").glyph(&crate::icons::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
@@ -278,8 +278,12 @@ pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option
         .item(MenuItem::new("Open").key("menu:open").glyph(&crate::icons::OPEN).on_select(move |s: &mut State| {
             s.file_view.menu = None;
             s.open_in_app(&o);
-        }))
-        .on_close(|s: &mut State| s.file_view.menu = None)
+        }));
+    let menu = match crate::forge::file_web_item(s, path) {
+        Some(w) => menu.item(w),
+        None => menu,
+    };
+    menu.on_close(|s: &mut State| s.file_view.menu = None)
         .build(k, layer)
 }
 

@@ -366,6 +366,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     if shown.remotes {
         refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
     }
+    refs = refs.child(crate::forge::sidebar_section(s, k, layer));
     let stashes: Vec<_> = s.stashes.iter().filter(|st| shows(s, &st.message)).collect();
     if shown.stashes
         && !s.stashes.is_empty()

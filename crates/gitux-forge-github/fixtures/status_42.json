@@ -1,0 +1,8 @@
+{
+  "state": "success",
+  "sha": "4242424242424242424242424242424242424242",
+  "total_count": 1,
+  "statuses": [
+    { "context": "ci/circleci: test", "state": "success", "description": "Your tests passed on CircleCI!", "target_url": "https://circleci.com/gh/anomalyco/gitux/1234" }
+  ]
+}

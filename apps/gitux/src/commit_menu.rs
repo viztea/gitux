@@ -181,7 +181,8 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
     let (a, b, d) = (c.id.clone(), c.id.clone(), c.id.clone());
     let (g, h, i, j) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let rebase_base = c.id.clone();
-    context_menu(format!("commit-menu:{}", c.id), item, point)
+    let web = crate::forge::web_item(s, gitux_forge_github::WebTarget::Commit(&c.id), "menu:commit-open-web");
+    let menu = context_menu(format!("commit-menu:{}", c.id), item, point)
         .item(
             MenuItem::new(format!("Check out {sid} (detached)"))
                 .key("menu:commit-checkout").glyph(&crate::icons::CHECKOUT)
@@ -223,7 +224,12 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
             MenuItem::new("Copy message")
                 .key("menu:commit-copy-message").glyph(&crate::icons::COPY)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.copy_message(&i, tx)),
-        )
+        );
+    let menu = match web {
+        Some(w) => menu.separator().item(w),
+        None => menu,
+    };
+    menu
         .on_close(move |s: &mut State| {
             if s.commit_menu.as_ref().is_some_and(|(m, _)| *m == j) {
                 s.commit_menu = None;
