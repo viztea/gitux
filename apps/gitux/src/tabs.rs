@@ -12,7 +12,7 @@ use crate::{State, icons, repos, style};
 
 /// The tab row's height: the window's title bar.
 pub const TAB_H: f32 = 34.0;
-const TAB_ROW_H: f32 = 30.0;
+const TAB_ROW_H: f32 = 24.0;
 
 /// One open repository. The active tab's state is the app's `State` itself, so its `parked`
 /// is empty; a background tab keeps its state here once it has been shown.
@@ -258,8 +258,8 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
 
 /// A tab's width bounds: wide enough to read as a tab, narrow enough that a long name
 /// truncates rather than crowding the others out.
-const TAB_MIN_W: f32 = 112.0;
-const TAB_MAX_W: f32 = 200.0;
+const TAB_MIN_W: f32 = 72.0;
+const TAB_MAX_W: f32 = 160.0;
 
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
@@ -289,16 +289,16 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .min_w(0.0);
     // A tab's box: rounded at the top, square where it stands on the bar's floor, the same
     // size whether or not it is the active one. Only the fill, ink and top rule change.
-    let rule = el().absolute(0.0, 0.0).w_full().h(2.0).corners([5.0, 5.0, 0.0, 0.0]);
+    let rule = el().absolute(0.0, 0.0).w_full().h(1.5).corners([4.0, 4.0, 0.0, 0.0]);
     let tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
         .min_w(TAB_MIN_W)
         .max_w(TAB_MAX_W)
-        .pl(10.0)
-        .pr(5.0)
-        .gap(6.0)
-        .corners([5.0, 5.0, 0.0, 0.0])
+        .pl(8.0)
+        .pr(4.0)
+        .gap(4.0)
+        .corners([4.0, 4.0, 0.0, 0.0])
         .items_center()
         .hover_group()
         .help(t.root.display().to_string())
