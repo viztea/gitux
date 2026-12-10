@@ -57,6 +57,8 @@ pub enum Pending {
     Checkout(String),
     /// Hard-reset the current branch to this commit.
     ResetHard(String),
+    /// Take these commits out of the current branch.
+    Drop(Vec<String>),
 }
 
 fn short(id: &str) -> &str {
@@ -68,6 +70,8 @@ impl Pending {
         match self {
             Pending::Checkout(id) => format!("Check out {} with local changes?", short(id)),
             Pending::ResetHard(id) => format!("Hard reset {} to {}?", s.head_name(), short(id)),
+            Pending::Drop(ids) if ids.len() == 1 => format!("Drop {} from {}?", short(&ids[0]), s.head_name()),
+            Pending::Drop(ids) => format!("Drop {} commits from {}?", ids.len(), s.head_name()),
         }
     }
 
@@ -75,6 +79,7 @@ impl Pending {
         match self {
             Pending::Checkout(_) => "HEAD will be detached. Local changes come along; git refuses, changing nothing, if the checkout would overwrite them.".into(),
             Pending::ResetHard(_) => "Commits after it leave the branch, and every staged and unstaged change is lost. This cannot be undone.".into(),
+            Pending::Drop(_) => "Their changes leave the branch and later commits are rebased without them; a conflict stops the rebase for the merge view. The old commits stay in the reflog.".into(),
         }
     }
 
@@ -82,6 +87,7 @@ impl Pending {
         match self {
             Pending::Checkout(_) => "Check Out",
             Pending::ResetHard(_) => "Reset",
+            Pending::Drop(_) => "Drop",
         }
     }
 }
@@ -146,6 +152,10 @@ impl State {
         match p {
             Pending::Checkout(id) => self.run(|r| r.checkout_detached(&id)),
             Pending::ResetHard(id) => self.run(|r| r.reset_to(&id, ResetMode::Hard)),
+            Pending::Drop(ids) => {
+                self.drop_confirmed(&ids);
+                true
+            }
         };
     }
 
@@ -198,6 +208,10 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
         .separator()
         .item(crate::picks::cherry_pick_item(s, c))
         .item(crate::picks::revert_item(s, c))
+        .separator();
+    let menu = crate::rewrite::menu_items(s, c).into_iter().fold(menu, |m, i| m.item(i));
+    let menu = menu
+        .separator()
         .item(
             MenuItem::new(format!("Interactive rebase {head} onto {sid}…"))
                 .key("menu:commit-rebase").glyph(&crate::icons::REBASE)

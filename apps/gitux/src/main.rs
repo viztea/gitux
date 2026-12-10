@@ -27,6 +27,7 @@ mod commit_tree;
 mod ignore;
 mod landing;
 mod publish;
+mod rewrite;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
@@ -791,6 +792,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     tools::view(s, &k, &mut overlays);
     forge_create::view(s, &k, &mut overlays);
     publish::view(s, &k, &mut overlays);
+    rewrite::view(s, &k, &mut overlays);
     gitlab_view::create_dialog(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
@@ -865,6 +867,16 @@ fn main() {
                 }
             }),
             ("publish", |s| s.open_publish(Some(publish::Service::GitHub))),
+            ("reword", |s| {
+                if let Some(id) = s.commits.get(1).map(|c| c.id.clone()) {
+                    s.open_reword(&id);
+                }
+            }),
+            ("commit-menu", |s| {
+                if let Some(id) = s.commits.get(1).map(|c| c.id.clone()) {
+                    s.commit_menu = Some((id, rune::PointerPress { x: 700.0, y: 120.0 }));
+                }
+            }),
             ("reflog", |s| {
                 s.open_reflog("HEAD");
                 if let Some(d) = &mut s.tools.reflog {

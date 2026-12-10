@@ -78,6 +78,15 @@ pub(crate) fn field(label: &str, input: El) -> El {
         )
 }
 
+/// A labelled field for several lines: the box grows with what's typed in it.
+pub(crate) fn area(label: &str, input: El) -> El {
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(style::label(label))
+        .child(col().w_full().px(8.0).py(6.0).radius(5.0).fill(style::bg()).border(1.0, style::edge()).child(input))
+}
+
 /// A dialog in gitux's look; see the module.
 pub(crate) struct Modal {
     key: String,

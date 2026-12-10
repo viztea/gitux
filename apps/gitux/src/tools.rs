@@ -24,6 +24,8 @@ use crate::style;
 /// The tools' state, one field of [`State`].
 #[derive(Default)]
 pub struct Tools {
+    /// The Edit Message / Squash dialog, while open.
+    pub reword: Option<crate::rewrite::Reword>,
     /// The hook that refused the last commit, and what it printed.
     pub hook_failure: Option<HookFailure>,
     /// The bisect in progress, read with each snapshot.

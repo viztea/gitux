@@ -10,6 +10,7 @@ pub mod operation;
 pub mod partial;
 mod watch_filter;
 pub mod rebase;
+mod rewrite;
 pub mod blame;
 pub mod refs_ops;
 pub mod git_config;
