@@ -79,7 +79,7 @@ pub fn danger() -> Color {
 // line up from the sidebar to the commit box.
 
 /// Every list row: commits, files, refs.
-pub const ROW_H: f32 = 22.0;
+pub const ROW_H: f32 = 24.0;
 /// Header strips over lists and panes.
 pub const STRIP_H: f32 = 28.0;
 /// The toolbar and the sidebar's title, so their bottom rules meet.

@@ -17,6 +17,9 @@ use crate::style::{self, GUTTER, ICON, ICON_GAP, ROW_H};
 use crate::icons;
 use crate::{Page, State};
 
+/// The height of Local Changes and All Commits: roomier than the lists below.
+const NAV_H: f32 = 30.0;
+
 fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme) -> El {
     let on = s.page == page;
     let key = match page {
@@ -30,7 +33,7 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
     let mut item = row()
         .key(key)
         .w_full()
-        .h(ROW_H)
+        .h(NAV_H)
         .pl(INSET)
         .pr(GUTTER)
         .hover(style::raised())
