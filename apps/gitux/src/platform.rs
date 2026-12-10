@@ -54,6 +54,66 @@ pub fn tilde(path: &Path) -> String {
   }
 }
 
+/// Folders per-user tool managers put programs in, which a desktop launcher's
+/// `PATH` often lacks because only an interactive shell adds them: mise's and
+/// asdf's shims, `~/.local/bin`, Cargo's, Nix's and Homebrew's. Those that
+/// exist, in this order.
+pub fn tool_dirs() -> Vec<PathBuf> {
+  if cfg!(windows) {
+    return Vec::new();
+  }
+  let var = |k: &str| {
+    std::env::var_os(k)
+      .filter(|v| !v.is_empty())
+      .map(PathBuf::from)
+  };
+  let home = home();
+  let at = |rel: &str| home.as_ref().map(|h| h.join(rel));
+  let data = var("XDG_DATA_HOME").or_else(|| at(".local/share"));
+  let candidates = [
+    var("MISE_DATA_DIR")
+      .or_else(|| data.as_ref().map(|d| d.join("mise")))
+      .map(|d| d.join("shims")),
+    var("ASDF_DATA_DIR")
+      .or_else(|| at(".asdf"))
+      .map(|d| d.join("shims")),
+    at(".local/bin"),
+    at(".cargo/bin"),
+    at(".nix-profile/bin"),
+    Some(PathBuf::from("/nix/var/nix/profiles/default/bin")),
+    Some(PathBuf::from("/home/linuxbrew/.linuxbrew/bin")),
+    at(".linuxbrew/bin"),
+    Some(PathBuf::from("/opt/homebrew/bin")),
+    Some(PathBuf::from("/usr/local/bin"))
+  ];
+  candidates
+    .into_iter()
+    .flatten()
+    .filter(|d| d.is_dir())
+    .collect()
+}
+
+/// `path` (a `PATH` value) with each of `extra` not already on it added at the
+/// end, so what the user's own `PATH` finds still wins. `None` when nothing is
+/// added.
+pub fn extend_path(
+  path: Option<&std::ffi::OsStr>, extra: &[PathBuf]
+) -> Option<std::ffi::OsString> {
+  let mut dirs: Vec<PathBuf> = path
+    .map(|p| std::env::split_paths(p).collect())
+    .unwrap_or_default();
+  let before = dirs.len();
+  for d in extra {
+    if !dirs.contains(d) {
+      dirs.push(d.clone());
+    }
+  }
+  if dirs.len() == before {
+    return None;
+  }
+  std::env::join_paths(dirs).ok()
+}
+
 /// The program and arguments that open `target`, a link or a path, the way the
 /// desktop would: `xdg-open` on Linux, `open` on macOS, and the URL handler on
 /// Windows (which, unlike `start`, takes `&` in a link as it is).
@@ -79,6 +139,7 @@ pub fn open(target: &str) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
   use super::*;
 
@@ -96,6 +157,22 @@ mod tests {
     } else {
       assert_eq!(program, "xdg-open");
     }
+  }
+
+  #[test]
+  fn tool_folders_join_the_end_of_the_path_once() {
+    let shims = PathBuf::from("/home/me/.local/share/mise/shims");
+    let bin = PathBuf::from("/usr/bin");
+    let path = std::env::join_paths([&bin]).unwrap();
+    let out = extend_path(Some(&path), &[shims.clone(), bin.clone()]).unwrap();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&out).collect();
+    assert_eq!(
+      dirs,
+      [bin.clone(), shims.clone()],
+      "the user's own PATH comes first"
+    );
+    let again = std::env::join_paths([&bin, &shims]).unwrap();
+    assert_eq!(extend_path(Some(&again), &[shims]), None, "nothing to add");
   }
 
   #[test]

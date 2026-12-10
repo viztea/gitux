@@ -476,7 +476,11 @@ fn on_path(program: &str) -> bool {
     return Path::new(program).is_file();
   }
   std::env::var_os("PATH")
-    .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+    .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+    .unwrap_or_default()
+    .into_iter()
+    .chain(crate::platform::tool_dirs())
+    .any(|d| d.join(program).is_file())
 }
 
 /// Terminals tried, in order, when none is set and `$TERMINAL` isn't either.

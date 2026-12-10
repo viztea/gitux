@@ -236,8 +236,28 @@ fn answers_no(line: &str, code: Option<i32>) -> bool {
     .any(|w| line.contains(w))
 }
 
+static SEARCH_PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+
+/// The `PATH` every command run through this crate gets, so programs in tool
+/// managers' folders (mise, asdf, `~/.local/bin`) are found even when gitux was
+/// started from a desktop launcher. Set once, at startup; later calls are
+/// ignored.
+pub fn set_search_path(path: std::ffi::OsString) {
+  SEARCH_PATH.set(path).ok();
+}
+
+/// Gives `cmd` the search path, unless it sets its own `PATH`. On Unix the
+/// program itself is then looked up on it too.
+fn prepare(cmd: &mut Command) {
+  let own = cmd.get_envs().any(|(k, _)| k == "PATH");
+  if let (Some(p), false) = (SEARCH_PATH.get(), own) {
+    cmd.env("PATH", p);
+  }
+}
+
 /// Runs `cmd` to completion like [`Command::output`], recording it.
 pub fn output(kind: Kind, cmd: &mut Command) -> std::io::Result<Output> {
+  prepare(cmd);
   let started = Instant::now();
   let result = cmd.output();
   command(kind, cmd, started, &result);
@@ -250,6 +270,7 @@ pub fn output_with_input(
   kind: Kind, cmd: &mut Command, input: Option<&[u8]>
 ) -> std::io::Result<Output> {
   use std::io::Write;
+  prepare(cmd);
   let started = Instant::now();
   let result = cmd.spawn().and_then(|mut child| {
     if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
@@ -264,6 +285,7 @@ pub fn output_with_input(
 /// Starts `cmd` without waiting for it (an editor, a browser), recording
 /// whether it started.
 pub fn launch(kind: Kind, cmd: &mut Command) -> std::io::Result<()> {
+  prepare(cmd);
   let started = Instant::now();
   let (line, cwd) = describe(cmd);
   match cmd.spawn() {
@@ -339,6 +361,25 @@ pub fn graphql_operation(body: &str) -> Option<&str> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
   use super::*;
+
+  #[cfg(unix)]
+  #[test]
+  fn programs_in_the_search_path_are_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("gitux-log-shims-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tool = dir.join("gitux-fake-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho found\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut dirs: Vec<_> = std::env::var_os("PATH")
+      .map(|p| std::env::split_paths(&p).collect())
+      .unwrap_or_default();
+    dirs.push(dir.clone());
+    set_search_path(std::env::join_paths(dirs).unwrap());
+    let out = output(Kind::Cli, &mut Command::new("gitux-fake-tool")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "found");
+    std::fs::remove_dir_all(dir).ok();
+  }
 
   #[test]
   fn urls_lose_their_password() {

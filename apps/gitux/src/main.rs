@@ -1054,6 +1054,13 @@ fn tick(waker: Waker) {
 const LOGO: &[u8] = include_bytes!("../assets/logo.png");
 
 fn main() {
+  // Find gh, glab and editors installed with mise, asdf and the like when
+  // started from a desktop launcher, whose PATH lacks their folders.
+  if let Some(path) =
+    platform::extend_path(std::env::var_os("PATH").as_deref(), &platform::tool_dirs())
+  {
+    gitux_log::set_search_path(path);
+  }
   let spec = AppSpec::<State> {
     setup: Some(|s, waker| {
       tick(waker.clone());
