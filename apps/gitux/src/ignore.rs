@@ -293,9 +293,10 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let mut r = row()
       .key(format!("ignore-entry:{i}"))
       .w_full()
-      .h(24.0)
+      .h(28.0)
       .pl(10.0)
-      .pr(4.0)
+      // Clear of the scroll bar drawn over the list's right edge.
+      .pr(14.0)
       .gap(8.0)
       .items_center()
       .hover(style::raised())
@@ -313,15 +314,15 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
       .child(
         row()
           .key(format!("ignore-remove:{i}"))
-          .w(20.0)
-          .h(20.0)
+          .w(24.0)
+          .h(24.0)
           .justify_center()
           .items_center()
           .radius(4.0)
           .hover(style::menu_hover())
           .help(format!("Remove from {file}"))
           .on_press(move |s: &mut State| s.remove_ignore_entry(&drop))
-          .child(rune::icon(&crate::icons::TRASH, 12.0).color(style::faint()))
+          .child(rune::icon(&crate::icons::TRASH, 14.0).color(style::dim()))
       );
     if editing {
       r = r.fill(style::raised());
@@ -336,7 +337,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
       col()
         .key("ignore-entries")
         .w_full()
-        .h((current.len().max(1) as f32 * 24.0 + 8.0).min(110.0))
+        .h((current.len().max(1) as f32 * 28.0 + 8.0).min(126.0))
         .radius(5.0)
         .fill(style::bg())
         .border(1.0, style::edge())
