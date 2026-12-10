@@ -386,10 +386,19 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll_edge_fade(24.0)
         .scroll_margin(24.0);
     let scroller = tabs.fold(scroller, El::child);
-    let plus = style::icon_button(&rune_kit::glyphs::PLUS, "Open a repository in a new tab")
+    // The + is a tab-high cell of its own at the row's end, flush with the window: the whole
+    // cell is the button and lights up like a tab, and the glyph is drawn in a solid colour
+    // so its crossing strokes don't double up.
+    let plus = row()
+        .key("tab-new")
+        .w(TAB_ROW_H + 8.0)
+        .h(TAB_ROW_H)
+        .center()
+        .fill(if s.tab_menu { style::raised() } else { style::panel() })
+        .hover(style::raised().alpha(0.6))
+        .help("Open a repository in a new tab")
         .on_press(|s: &mut State| s.tab_menu = !s.tab_menu)
-        .build(k)
-        .key("tab-new");
+        .child(rune::icon(&rune_kit::glyphs::PLUS, 14.0).color(if s.tab_menu { style::text() } else { style::dim() }));
     let mut pop = Popover::new("tab-popover")
         .trigger(plus)
         .open(s.tab_menu)
@@ -409,8 +418,7 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .items_end()
         .min_w(0.0)
         .child(scroller)
-        // The + takes a tab-high cell of its own at the row's end, flush with the window.
-        .child(row().w(TAB_ROW_H + 8.0).h(TAB_ROW_H).center().fill(style::panel()).child(pop.build(k, layer)))
+        .child(pop.build(k, layer))
 }
 
 #[cfg(test)]
