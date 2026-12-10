@@ -75,7 +75,7 @@ pub fn opener(target: &str) -> (String, Vec<String>) {
 #[cfg_attr(test, allow(dead_code))]
 pub fn open(target: &str) -> std::io::Result<()> {
   let (program, args) = opener(target);
-  Command::new(program).args(args).spawn().map(|_| ())
+  gitux_log::launch(gitux_log::Kind::Cli, Command::new(program).args(args))
 }
 
 #[cfg(test)]

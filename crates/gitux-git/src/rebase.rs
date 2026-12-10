@@ -12,6 +12,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use gitux_log::Logged;
+
 use crate::{Error, Repo};
 
 /// What to do with one commit, as a line of a rebase todo says it.
@@ -219,7 +221,7 @@ impl Repo {
       .stdin(Stdio::null())
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
-      .output()
+      .logged_output(gitux_log::Kind::Git)
       .map_err(|e| Error::Git(format!("running git: {e}")))?;
     let said = |out: &std::process::Output| {
       let mut s = String::from_utf8_lossy(&out.stderr).trim().to_string();

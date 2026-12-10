@@ -47,6 +47,11 @@ impl HttpTransport {
 impl Transport for HttpTransport {
   fn request(&self, method: Method, path: &str, body: Option<&str>) -> Result<String, Error> {
     let url = format!("{}{path}", self.base);
+    let started = std::time::Instant::now();
+    let verb = match method {
+      Method::Get => "GET",
+      Method::Post => "POST"
+    };
     let result = match method {
       Method::Get => self
         .agent
@@ -61,15 +66,21 @@ impl Transport for HttpTransport {
         .send(body.unwrap_or("{}"))
     };
     // ureq's errors name the URL, never the headers.
-    let mut resp = result.map_err(|e| Error::Network(e.to_string()))?;
+    let mut resp = result.map_err(|e| {
+      gitux_log::http(verb, &url, started, Err(e.to_string()), "");
+      Error::Network(e.to_string())
+    })?;
     let status = resp.status().as_u16();
-    let text = resp
-      .body_mut()
-      .read_to_string()
-      .map_err(|e| Error::Network(e.to_string()))?;
+    let text = resp.body_mut().read_to_string().map_err(|e| {
+      gitux_log::http(verb, &url, started, Err(e.to_string()), "");
+      Error::Network(e.to_string())
+    })?;
     if !(200..300).contains(&status) {
-      return Err(Error::Http { status, message: api_message(&text) });
+      let message = api_message(&text);
+      gitux_log::http(verb, &url, started, Ok(status), &message);
+      return Err(Error::Http { status, message });
     }
+    gitux_log::http(verb, &url, started, Ok(status), "");
     Ok(text)
   }
 }

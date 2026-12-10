@@ -13,6 +13,8 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use gitux_log::Logged;
+
 use crate::{FileVersions, Repo};
 
 /// The first line of every LFS pointer file.
@@ -64,8 +66,8 @@ pub fn lfs_installed() -> bool {
       .stdin(std::process::Stdio::null())
       .stdout(std::process::Stdio::null())
       .stderr(std::process::Stdio::null())
-      .status()
-      .is_ok_and(|s| s.success())
+      .logged_output(gitux_log::Kind::Git)
+      .is_ok_and(|o| o.status.success())
   })
 }
 

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod activity;
 mod bisect;
 mod branch_picker;
 mod changes;
@@ -16,6 +17,7 @@ mod commit_tree;
 mod confirm;
 mod detail;
 mod diff_tools;
+mod errors;
 mod file_view;
 mod filetree;
 mod forge;
@@ -290,7 +292,9 @@ struct State {
   /// pipelines.
   gitlab: gitlab::GitLab,
   /// The selected commit's CI runs, from GitHub or GitLab.
-  ci: Option<ci::CommitCi>
+  ci: Option<ci::CommitCi>,
+  /// The Activity Log, while open.
+  activity: Option<activity::ActivityLog>
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read
@@ -760,28 +764,88 @@ fn startup() -> State {
   s
 }
 
-/// The last failure, in a bar across the bottom; a click dismisses it.
+/// The last failure, in a bar across the bottom: what went wrong in plain
+/// words when it's a common failure, then git's own message, with buttons to
+/// see the log or dismiss it.
 fn notice(msg: &str, t: &tok::Theme) -> El {
+  let mut words = col().grow(1.0).min_w(0.0).gap(3.0);
+  let raw_ink = match errors::explain(msg) {
+    Some(x) => {
+      words = words
+        .child(
+          text(x.title)
+            .key("notice-title")
+            .font(rune::TextStyle::new(13.0, 600.0))
+            .color(t.text)
+            .w_full()
+            .wrap()
+        )
+        .child(
+          text(x.hint)
+            .key("notice-hint")
+            .font(style::BODY)
+            .color(style::dim())
+            .w_full()
+            .wrap()
+        );
+      style::faint()
+    }
+    None => t.text
+  };
+  // Git's message, its first lines: the log holds all of it.
+  let lines: Vec<&str> = msg.trim().lines().collect();
+  let mut raw = lines.iter().take(4).copied().collect::<Vec<_>>().join("\n");
+  if lines.len() > 4 {
+    raw.push_str("\n…");
+  }
+  words = words.child(
+    text(raw)
+      .font(style::MONO_SMALL)
+      .color(raw_ink)
+      .w_full()
+      .wrap_anywhere()
+  );
+  let small_button = |key: &str, label: &str| {
+    row()
+      .key(key.to_string())
+      .h(24.0)
+      .px(10.0)
+      .radius(4.0)
+      .items_center()
+      .hover(style::danger().alpha(0.18))
+      .child(
+        text(label.to_string())
+          .font(style::SMALL)
+          .color(style::dim())
+      )
+  };
   row()
     .key("notice")
     .w_full()
     .px(12.0)
-    .py(6.0)
+    .py(8.0)
     .gap(12.0)
-    .items_center()
+    .items_start()
     .fill(style::danger().alpha(0.14))
     .border_sides([1.0, 0.0, 0.0, 0.0], style::danger().alpha(0.6))
-    .on_press(|s: &mut State| s.notice = None)
     .child(
-      col().grow(1.0).min_w(0.0).child(
-        text(msg.to_string())
-          .font(style::MONO)
-          .color(t.text)
-          .w_full()
-          .wrap_anywhere()
-      )
+      rune::icon(&icons::WARNING, 16.0)
+        .color(style::danger())
+        .mt(1.0)
     )
-    .child(text("Dismiss").font(style::SMALL).color(style::dim()))
+    .child(words)
+    .child(
+      row()
+        .gap(4.0)
+        .items_center()
+        .child(
+          small_button("notice-log", "Show Log").on_press(|s: &mut State| {
+            s.notice = None;
+            s.open_activity(activity::Show::Failed);
+          })
+        )
+        .child(small_button("notice-dismiss", "Dismiss").on_press(|s: &mut State| s.notice = None))
+    )
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -913,6 +977,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     .child(panes);
   confirm::view(s, &k, &mut overlays);
   ignore::view(s, &k, &mut overlays);
+  activity::view(s, &k, &mut overlays);
   palette::view(s, &k, &mut overlays);
   rebase::view(s, &k, &mut overlays);
   settings::view::view(s, &k, &mut overlays);
@@ -1151,6 +1216,22 @@ fn main() {
         }
       }),
       ("pull-request", forge::scene),
+      ("error", |s| {
+        s.run(|r| r.checkout("no-such-branch"));
+      }),
+      ("activity", |s| {
+        // Something that fails, to show a failure opened.
+        s.run(|r| r.checkout("no-such-branch"));
+        s.notice = None;
+        s.open_activity(activity::Show::All);
+        if let Some(a) = &mut s.activity {
+          a.open = gitux_log::entries()
+            .iter()
+            .rev()
+            .find(|e| !e.outcome.ok())
+            .map(|e| e.id);
+        }
+      }),
       ("ci", |s| {
         s.commit_tab = detail::CommitTab::Commit;
         forge::ci_scene(s);
@@ -1813,8 +1894,25 @@ mod tests {
     rt.frame(1.0 / 60.0);
     assert!(rt.state.notice.is_some());
     assert!(rt.find("notice").is_some());
-    press(&mut rt, "notice");
-    assert_eq!(rt.state.notice, None, "a click dismisses it");
+    // Explained in plain words over git's own message.
+    assert!(rt.find("notice-title").is_some());
+    // Show Log opens the failures, with the switch among them.
+    press(&mut rt, "notice-log");
+    assert_eq!(rt.state.notice, None);
+    let a = rt.state.activity.as_ref().expect("the log opens");
+    assert_eq!(a.show, activity::Show::Failed);
+    assert!(
+      activity::shown(a, gitux_log::entries())
+        .iter()
+        .any(|e| e.command.contains("no-such-branch"))
+    );
+    rt.update(|s, _| {
+      s.activity = None;
+      s.run(|r| r.checkout("no-such-branch"));
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "notice-dismiss");
+    assert_eq!(rt.state.notice, None, "Dismiss clears it");
   }
 
   #[test]

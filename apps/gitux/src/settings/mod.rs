@@ -474,13 +474,14 @@ const TERMINALS: [&str; 9] = [
 
 /// Starts `program` with `args` in `dir`, not waiting for it.
 fn spawn(program: &str, args: &[String], dir: &Path) -> Result<(), String> {
-  std::process::Command::new(program)
-    .args(args)
-    .current_dir(dir)
-    .stdin(std::process::Stdio::null())
-    .spawn()
-    .map(drop)
-    .map_err(|e| format!("Couldn't run {program}: {e}"))
+  gitux_log::launch(
+    gitux_log::Kind::Cli,
+    std::process::Command::new(program)
+      .args(args)
+      .current_dir(dir)
+      .stdin(std::process::Stdio::null())
+  )
+  .map_err(|e| format!("Couldn't run {program}: {e}"))
 }
 
 impl State {

@@ -4,6 +4,8 @@
 use std::fmt;
 use std::process::{Command, Stdio};
 
+use gitux_log::Logged;
+
 /// An API token. It never prints: `Debug` and `Display` show a placeholder, and
 /// the only way to the value is [`Token::secret`], which the transport calls to
 /// set the header.
@@ -74,7 +76,7 @@ fn gh_token(host: &str) -> Option<Token> {
     .args(["auth", "token", "--hostname", host])
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Cli)
     .ok()?;
   if !out.status.success() {
     return None;

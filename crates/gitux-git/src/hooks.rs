@@ -40,17 +40,7 @@ pub(crate) fn run_watching_hooks(
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  let mut child = cmd
-    .spawn()
-    .map_err(|e| Error::Git(format!("running git: {e}")))?;
-  if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-    use std::io::Write;
-    pipe
-      .write_all(input)
-      .map_err(|e| Error::Git(format!("writing to git: {e}")))?;
-  }
-  let out = child
-    .wait_with_output()
+  let out = gitux_log::output_with_input(gitux_log::Kind::Git, &mut cmd, stdin)
     .map_err(|e| Error::Git(format!("running git: {e}")));
   let trace = std::fs::read_to_string(&log).unwrap_or_default();
   std::fs::remove_file(&log).ok();

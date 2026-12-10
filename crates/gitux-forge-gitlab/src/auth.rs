@@ -5,6 +5,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use gitux_log::Logged;
+
 /// An API token. Read it only to put it in a request header.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Token(String);
@@ -53,7 +55,7 @@ fn run_glab(args: &[&str]) -> Option<Token> {
     .args(args)
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Cli)
     .ok()?;
   if !out.status.success() {
     return None;

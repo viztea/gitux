@@ -29,6 +29,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use gitux_log::Logged;
+
 use crate::{Error, Repo};
 
 /// Which config file a read or write goes to.
@@ -169,7 +171,7 @@ impl Config {
       .args(args)
       .env("GIT_TERMINAL_PROMPT", "0")
       .stdin(Stdio::null())
-      .output()
+      .logged_output(gitux_log::Kind::Git)
       .map_err(|e| Error::Git(format!("running git: {e}")))
   }
 

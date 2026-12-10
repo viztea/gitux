@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use gitux_log::Logged;
+
 use crate::Error;
 
 fn git(program: &Path, root: &Path, args: &[&str]) -> Result<String, Error> {
@@ -11,7 +13,7 @@ fn git(program: &Path, root: &Path, args: &[&str]) -> Result<String, Error> {
     .args(args)
     .current_dir(root)
     .env("GIT_TERMINAL_PROMPT", "0")
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .map_err(|e| Error::Git(format!("git: {e}")))?;
   if !out.status.success() {
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();

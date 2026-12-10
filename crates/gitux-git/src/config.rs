@@ -10,6 +10,8 @@ use std::process::{Command, Stdio};
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gitux_log::Logged;
+
 use crate::Error;
 
 static PROGRAM: RwLock<Option<PathBuf>> = RwLock::new(None);
@@ -85,7 +87,7 @@ pub fn config_get(scope: &ConfigScope, key: &str) -> Option<String> {
     .args(["--get", key])
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .ok()?;
   out.status.success().then(|| {
     String::from_utf8_lossy(&out.stdout)
@@ -105,7 +107,7 @@ pub fn config_set(scope: &ConfigScope, key: &str, value: &str) -> Result<(), Err
   }
   let out = cmd
     .stdin(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .map_err(|e| Error::Git(format!("running git: {e}")))?;
   // `--unset-all` of a key that isn't there exits 5: already the wanted state.
   if out.status.success() || (value.is_empty() && out.status.code() == Some(5)) {
@@ -126,7 +128,7 @@ pub fn git_version(program: &Path) -> Result<String, Error> {
   let out = Command::new(program)
     .arg("--version")
     .stdin(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .map_err(|e| Error::Git(format!("running {}: {e}", program.display())))?;
   if out.status.success() {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())

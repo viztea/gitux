@@ -6,9 +6,10 @@
 //! `.gitattributes` filters and the user's config all behave exactly as on the
 //! command line.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+
+use gitux_log::Logged;
 
 use crate::{
   ChangeKind, Error, FileChange, FileVersions, Repo, Submodule, SubmoduleState, read_err
@@ -208,7 +209,7 @@ pub(crate) fn batch_ssh(root: &Path) -> Option<String> {
     .args(["config", "--get", "core.sshCommand"])
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .ok()
     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     .filter(|c| !c.is_empty());
@@ -251,7 +252,7 @@ fn ssh_rewrites(root: &Path, args: &[&str]) -> Vec<String> {
     .args(["config", "--get-regexp", r"^remote\..*\.(push)?url$"])
     .stdin(Stdio::null())
     .stderr(Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     .unwrap_or_default();
   let urls = configured
@@ -291,16 +292,7 @@ pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Resul
   if network && let Some(ssh) = batch_ssh(root) {
     cmd.env("GIT_SSH_COMMAND", ssh);
   }
-  let mut child = cmd
-    .spawn()
-    .map_err(|e| Error::Git(format!("running git: {e}")))?;
-  if let (Some(input), Some(mut pipe)) = (stdin, child.stdin.take()) {
-    pipe
-      .write_all(input)
-      .map_err(|e| Error::Git(format!("writing to git: {e}")))?;
-  }
-  let out = child
-    .wait_with_output()
+  let out = gitux_log::output_with_input(gitux_log::Kind::Git, &mut cmd, stdin)
     .map_err(|e| Error::Git(format!("running git: {e}")))?;
   if out.status.success() {
     Ok(out.stdout)

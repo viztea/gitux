@@ -50,10 +50,12 @@ fn title_from_branch(branch: &str) -> String {
 /// body).
 fn commits_since(root: &Path, base: &str) -> Vec<(String, String)> {
   let range = format!("{base}..HEAD");
-  let out = Command::new("git")
-    .args(["log", "--reverse", "--format=%s%x1f%b%x1e", &range, "--"])
-    .current_dir(root)
-    .output();
+  let out = gitux_log::output(
+    gitux_log::Kind::Git,
+    Command::new(gitux_git::git_program())
+      .args(["log", "--reverse", "--format=%s%x1f%b%x1e", &range, "--"])
+      .current_dir(root)
+  );
   let Ok(out) = out else { return Vec::new() };
   if !out.status.success() {
     return Vec::new();

@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+gitux-log.workspace = true
 thiserror.workspace = true
 jiff.workspace = true
 serde = { version = "1", features = ["derive"] }

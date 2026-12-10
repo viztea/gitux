@@ -1299,6 +1299,7 @@ dependencies = [
  "gitux-forge-github",
  "gitux-forge-gitlab",
  "gitux-git",
+ "gitux-log",
  "jiff 0.2.46",
  "notify",
  "rune",
@@ -1311,6 +1312,8 @@ dependencies = [
 name = "gitux-forge-github"
 version = "0.1.0"
 dependencies = [
+ "gitux-log",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1321,6 +1324,7 @@ dependencies = [
 name = "gitux-forge-gitlab"
 version = "0.1.0"
 dependencies = [
+ "gitux-log",
  "jiff 0.2.46",
  "serde",
  "serde_json",
@@ -1332,9 +1336,14 @@ dependencies = [
 name = "gitux-git"
 version = "0.1.0"
 dependencies = [
+ "gitux-log",
  "gix",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "gitux-log"
+version = "0.1.0"
 
 [[package]]
 name = "gix"

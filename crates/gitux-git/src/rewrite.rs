@@ -7,7 +7,6 @@
 //! changes stay put, and nothing can conflict. Dropping changes what later
 //! commits apply onto, so it runs a real rebase.
 
-use std::io::Write;
 use std::process::Stdio;
 
 use crate::rebase::{RebaseEnd, TodoAction};
@@ -119,7 +118,7 @@ impl Repo {
     if let Some(p) = parent {
       cmd.args(["-p", p]);
     }
-    let mut child = cmd
+    cmd
       .args(["-F", "-"])
       .env("GIT_AUTHOR_NAME", &author.name)
       .env("GIT_AUTHOR_EMAIL", &author.email)
@@ -127,18 +126,10 @@ impl Repo {
       .env("GIT_TERMINAL_PROMPT", "0")
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
-      .stderr(Stdio::piped())
-      .spawn()
-      .map_err(|e| Error::Git(format!("running git: {e}")))?;
-    if let Some(mut pipe) = child.stdin.take() {
-      let mut body = message.trim_end().to_string();
-      body.push('\n');
-      pipe
-        .write_all(body.as_bytes())
-        .map_err(|e| Error::Git(format!("writing to git: {e}")))?;
-    }
-    let out = child
-      .wait_with_output()
+      .stderr(Stdio::piped());
+    let mut body = message.trim_end().to_string();
+    body.push('\n');
+    let out = gitux_log::output_with_input(gitux_log::Kind::Git, &mut cmd, Some(body.as_bytes()))
       .map_err(|e| Error::Git(format!("running git: {e}")))?;
     if !out.status.success() {
       return Err(Error::Git(

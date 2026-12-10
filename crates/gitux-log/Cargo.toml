@@ -1,0 +1,9 @@
+[package]
+name = "gitux-log"
+description = "The activity log: every git command, CLI call and HTTP request gitux makes"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true

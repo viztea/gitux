@@ -606,12 +606,14 @@ pub(crate) fn scene(s: &mut State, create: bool) {
 /// them.
 fn run_git_steps(root: &PathBuf, steps: &[Vec<String>]) -> Result<(), String> {
   for args in steps {
-    let out = std::process::Command::new(gitux_git::git_program())
-      .arg("-C")
-      .arg(root)
-      .args(args)
-      .output()
-      .map_err(|e| e.to_string())?;
+    let out = gitux_log::output(
+      gitux_log::Kind::Git,
+      std::process::Command::new(gitux_git::git_program())
+        .arg("-C")
+        .arg(root)
+        .args(args)
+    )
+    .map_err(|e| e.to_string())?;
     if !out.status.success() {
       let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
       return Err(if err.is_empty() {

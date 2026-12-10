@@ -1,6 +1,7 @@
 //! The signed-in account on a GitHub host, for what isn't tied to one
 //! repository: who can own a new repository, and creating one.
 
+use gitux_log::Logged;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -128,7 +129,7 @@ pub fn prefers_ssh(host: &str) -> bool {
     .args(["config", "get", "git_protocol", "--host", host])
     .stdin(std::process::Stdio::null())
     .stderr(std::process::Stdio::null())
-    .output()
+    .logged_output(gitux_log::Kind::Cli)
     .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "ssh")
 }
 

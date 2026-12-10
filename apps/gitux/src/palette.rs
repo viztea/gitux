@@ -112,6 +112,12 @@ pub const BUILTIN: &[Command] = &[
     run: |s, _| s.open_repo_on_web()
   },
   Command {
+    id: "repo.activity",
+    title: "Show activity log",
+    keys: Some("mod+shift+a"),
+    run: |s, _| s.open_activity(crate::activity::Show::All)
+  },
+  Command {
     id: "repo.refresh",
     title: "Refresh",
     keys: Some("f5"),
@@ -558,6 +564,8 @@ impl State {
       self.close_settings();
     } else if self.ignore.is_some() {
       self.ignore = None;
+    } else if self.activity.is_some() {
+      self.activity = None;
     } else if self.diff_context_menu {
       self.diff_context_menu = false;
     } else if self.actions_menu {

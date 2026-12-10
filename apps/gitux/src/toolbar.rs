@@ -380,6 +380,10 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
           .on_press(|s: &mut State| s.open_ignore(None))
       )
       .child(
+        item("action:activity", &icons::LIST, "Activity Log…", true)
+          .on_press(|s: &mut State| s.open_activity(crate::activity::Show::All))
+      )
+      .child(
         item("action:reflog", &icons::HISTORY, "Reflog…", true).on_press(|s: &mut State| {
           s.actions_menu = false;
           s.open_reflog("HEAD");

@@ -8,5 +8,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+gitux-log.workspace = true
 thiserror.workspace = true
 gix.workspace = true

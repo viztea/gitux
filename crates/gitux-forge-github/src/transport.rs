@@ -52,6 +52,15 @@ impl Transport for HttpTransport {
       format!("{}{path}", self.remote.api_base())
     };
     let auth = format!("Bearer {}", self.token.secret());
+    let started = std::time::Instant::now();
+    let (verb, shown) = match method {
+      Method::Get => ("GET", url.clone()),
+      // A GraphQL request reads by its operation's name.
+      Method::Post => match body.and_then(gitux_log::graphql_operation) {
+        Some(op) if path == "graphql" => ("POST", format!("{url} ({op})")),
+        _ => ("POST", url.clone())
+      }
+    };
     let response = match method {
       Method::Get => self
         .agent
@@ -71,15 +80,21 @@ impl Transport for HttpTransport {
     };
     // ureq's errors name the URL at most, never the headers, so they're safe to
     // show.
-    let mut response = response.map_err(|e| Error::Network(e.to_string()))?;
+    let mut response = response.map_err(|e| {
+      gitux_log::http(verb, &shown, started, Err(e.to_string()), "");
+      Error::Network(e.to_string())
+    })?;
     let status = response.status().as_u16();
-    let text = response
-      .body_mut()
-      .read_to_string()
-      .map_err(|e| Error::Network(e.to_string()))?;
+    let text = response.body_mut().read_to_string().map_err(|e| {
+      gitux_log::http(verb, &shown, started, Err(e.to_string()), "");
+      Error::Network(e.to_string())
+    })?;
     if !(200..300).contains(&status) {
-      return Err(Error::from_status(status, &text));
+      let err = Error::from_status(status, &text);
+      gitux_log::http(verb, &shown, started, Ok(status), &err.to_string());
+      return Err(err);
     }
+    gitux_log::http(verb, &shown, started, Ok(status), "");
     Ok(text)
   }
 }

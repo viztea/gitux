@@ -7,6 +7,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
+use gitux_log::Logged;
+
 use crate::worktree::run_git;
 use crate::{Error, Repo, read_err};
 
@@ -124,7 +126,7 @@ fn run_git_no_editor(root: &Path, args: &[&str]) -> Result<(), Error> {
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .output()
+    .logged_output(gitux_log::Kind::Git)
     .map_err(|e| Error::Git(format!("running git: {e}")))?;
   if out.status.success() {
     return Ok(());

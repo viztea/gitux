@@ -8,7 +8,6 @@
 //! again. Changing a `.gitignore` or `info/exclude` forgets what it learnt.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -173,22 +172,16 @@ pub fn watchable_dirs(root: &Path, dir: &Path) -> Vec<PathBuf> {
 /// `git check-ignore --stdin -z`: the paths git ignores, or `None` if git
 /// failed.
 fn check_ignore(root: &Path, input: &[u8]) -> Option<Vec<PathBuf>> {
-  let out = crate::config::git_command()
+  let mut cmd = crate::config::git_command();
+  cmd
     .arg("-C")
     .arg(root)
     .args(["check-ignore", "--stdin", "-z"])
     .env("GIT_OPTIONAL_LOCKS", "0")
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .and_then(|mut child| {
-      if let Some(mut pipe) = child.stdin.take() {
-        pipe.write_all(input)?;
-      }
-      child.wait_with_output()
-    })
-    .ok()?;
+    .stderr(Stdio::null());
+  let out = gitux_log::output_with_input(gitux_log::Kind::Git, &mut cmd, Some(input)).ok()?;
   // Exit status 1 means nothing was ignored; anything else but 0 is a failure.
   match out.status.code() {
     Some(0) | Some(1) => Some(
