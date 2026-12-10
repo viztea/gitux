@@ -4,7 +4,7 @@
 
 <h1 align="center">gitux</h1>
 
-<p align="center">A fast, Fork-like Git client for Linux, written in Rust.</p>
+<p align="center">A fast, <a href="https://git-fork.com">Fork</a>-like Git client for Linux, written in Rust.</p>
 
 <p align="center">
   <img src="docs/screenshot.png" alt="gitux showing a repository's commit history, with a commit's changed file and its diff below">
