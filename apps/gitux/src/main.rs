@@ -33,6 +33,7 @@ mod reflog;
 mod picks;
 mod patches;
 mod submodules;
+mod clone;
 mod tools;
 mod tabs;
 mod toolbar;
@@ -750,7 +751,7 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 /// active tab.
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
-    s.poll() || revealed
+    s.poll() | s.poll_clone() || revealed
 }
 
 /// The logo, a commit ring and its lane drawn as a g: `assets/logo.svg`, rendered at 512 px.
@@ -763,6 +764,12 @@ fn main() {
         on_key: Some(on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
+            ("clone", |s| {
+                s.open_clone();
+                if let Some(d) = &mut s.tools.clone {
+                    d.url = TextEdit::new("git@example.com:team/app.git");
+                }
+            }),
             ("reflog", |s| {
                 s.open_reflog("HEAD");
                 if let Some(d) = &mut s.tools.reflog {

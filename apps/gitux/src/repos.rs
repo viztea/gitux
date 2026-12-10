@@ -105,12 +105,11 @@ pub(crate) fn body(s: &State) -> El {
     for p in &s.recent {
         list = list.child(recent_row(s, p));
     }
-    col()
-        .key("repo-menu")
-        .w_full()
-        .py(4.0)
-        .child(open)
-        .child(style::hline())
+    let mut menu = col().key("repo-menu").w_full().py(4.0).child(open);
+    for r in crate::clone::menu_rows() {
+        menu = menu.child(r);
+    }
+    menu.child(style::hline())
         .child(row().w_full().h(style::ROW_H + 4.0).px(GUTTER).items_center().child(style::label("Recent")))
         .child(list)
 }
