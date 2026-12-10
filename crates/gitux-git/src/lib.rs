@@ -12,6 +12,7 @@ mod watch_filter;
 pub mod rebase;
 pub mod blame;
 pub mod refs_ops;
+pub mod config;
 mod worktree;
 mod commit_ops;
 
