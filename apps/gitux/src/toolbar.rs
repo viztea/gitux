@@ -154,8 +154,10 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(text(label).font(style::SMALL).color(style::dim())),
         None => el(),
     };
-    // Branch opens the branch list: switch, check out a remote branch, or start a new one.
-    let branch = tool("branch-switcher", &icons::BRANCH, "Branch", "Switch or create a branch", None, s.branch_picker.is_some() || s.new_branch.is_some(), false)
+    // Branch names the checked-out branch and opens the branch list: switch, check out a
+    // remote branch, or start a new one.
+    let (branch_label, branch_help) = branch_summary(s);
+    let branch = tool("branch-switcher", &icons::BRANCH, &branch_label, &branch_help, None, s.branch_picker.is_some() || s.new_branch.is_some(), false)
         .child(rune::icon(&rune_kit::glyphs::CHEVRON_DOWN, 10.0).color(style::faint()))
         .on_press(|s: &mut State| s.toggle_branch_picker());
     let new_branch = crate::branch_picker::view(s, branch, k, layer);
@@ -175,11 +177,18 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(op_button(s, RemoteOp::Push, k, layer))
             .child(divider())
             .child(new_branch)
+            .child(stash_button(s))
+            .child(changes_button(s))
             .child(actions(s, k, layer))
             .child(crate::forge::toolbar_item(s, t))
             .child(crate::gitlab_view::toolbar(s).unwrap_or_else(el))
             .child(el().grow(1.0).min_w(8.0))
-            .child(progress);
+            .child(progress)
+            .child(fetched(s))
+            .child(divider())
+            .child(icon_tool("toolbar-terminal", &icons::TERMINAL, "Open in Terminal").on_press(|s: &mut State| s.open_terminal()))
+            .child(icon_tool("toolbar-folder", &icons::OPEN, "Open in File Manager").on_press(|s: &mut State| s.open_in_app(".")))
+            .child(icon_tool("toolbar-settings", &icons::SETTINGS, "Settings").on_press(|s: &mut State| s.open_settings(None)));
     } else {
         bar = bar.child(el().grow(1.0));
     }
@@ -274,4 +283,92 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         pop = pop.child(list);
     }
     pop.build(k, layer)
+}
+
+/// The Branch button's label and tooltip: the checked-out branch (or the detached commit),
+/// and where it tracks and how far apart they are.
+fn branch_summary(s: &State) -> (String, String) {
+    let Some(head) = &s.head else {
+        return ("Detached".into(), format!("HEAD is detached at {}. Switch or create a branch.", s.head_name()));
+    };
+    let tracking = match s.refs_info.tracking.get(head) {
+        None => "no upstream".to_string(),
+        Some(t) if t.gone => format!("{} is gone", t.upstream),
+        Some(t) => match (t.ahead, t.behind) {
+            (0, 0) => format!("up to date with {}", t.upstream),
+            (a, 0) => format!("{a} ahead of {}", t.upstream),
+            (0, b) => format!("{b} behind {}", t.upstream),
+            (a, b) => format!("{a} ahead, {b} behind {}", t.upstream),
+        },
+    };
+    (head.clone(), format!("{head}: {tracking}. Switch or create a branch."))
+}
+
+/// An icon-only toolbar button.
+fn icon_tool(key: &str, icon: &'static rune::Icon, help: &str) -> El {
+    tool(key, icon, "", help, None, false, false)
+}
+
+/// Stash: sets the working tree's changes aside under a message; faded with nothing to stash.
+fn stash_button(s: &State) -> El {
+    let dirty = !s.status.is_clean();
+    let saved = match s.stashes.len() {
+        0 => "No stashes saved".to_string(),
+        1 => "1 stash saved".to_string(),
+        n => format!("{n} stashes saved"),
+    };
+    let help = if dirty { format!("Stash the working tree's changes ({saved})") } else { format!("Nothing to stash ({saved})") };
+    tool("toolbar-stash", &icons::STASH, "Stash", &help, None, s.stash_message.is_some(), !dirty).on_press(move |s: &mut State| {
+        if dirty {
+            let mut e = TextEdit::default();
+            e.focused = true;
+            s.new_branch = None;
+            s.commit_form = None;
+            s.stash_message = Some(e);
+        }
+    })
+}
+
+/// Local Changes, with how many files are changed; pressed on that page.
+fn changes_button(s: &State) -> El {
+    let n = s.status.staged.len() + s.status.unstaged.len();
+    let help = match n {
+        0 => "Local Changes: the working tree is clean".to_string(),
+        1 => "Local Changes: 1 file changed".to_string(),
+        n => format!("Local Changes: {n} files changed"),
+    };
+    let count = (n > 0).then_some((n, "badge:changes"));
+    tool("toolbar-changes", &icons::CHANGES, "Changes", &help, count, s.page == crate::Page::Changes && !s.file_view.is_open(), false)
+        .on_press(|s: &mut State| s.set_page(crate::Page::Changes))
+}
+
+/// When the remotes were last fetched, while the repository has any.
+fn fetched(s: &State) -> El {
+    let (Some(at), false) = (s.last_fetch, s.refs_info.remotes.is_empty()) else { return el() };
+    text(format!("Fetched {}", ago(at.elapsed().as_secs())))
+        .key("toolbar-fetched")
+        .font(style::SMALL)
+        .color(style::faint())
+        .help("The last fetch from the remotes".to_string())
+        .mx(6.0)
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86_400 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fetch_ages_read_plainly() {
+        assert_eq!(super::ago(5), "just now");
+        assert_eq!(super::ago(125), "2 min ago");
+        assert_eq!(super::ago(7300), "2 h ago");
+        assert_eq!(super::ago(200_000), "2 d ago");
+    }
 }
