@@ -4,6 +4,7 @@
 //! - Bisect (`bisect`): marks from the commit menu, chips in the history, a banner to step it.
 //! - Several commits picked in the history to cherry-pick or revert together (`picks`).
 //! - Patches (`patches`): save commits as patch files, apply a patch.
+//! - Submodule update and clone (`submodules`).
 //! - The reflog (`reflog`), to find and restore commits lost to resets and rebases.
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
@@ -25,6 +26,8 @@ pub struct Tools {
     pub bisect: Option<gitux_git::bisect::Bisect>,
     /// Commits picked together in the history (`picks`), by id; one alone means none.
     pub picked_commits: Vec<String>,
+    /// The submodule whose context menu is open, and where it was opened.
+    pub submodule_menu: Option<(String, rune::PointerPress)>,
     /// The reflog dialog, while it is open.
     pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.
@@ -41,6 +44,7 @@ pub struct HookFailure {
 /// The tools' palette commands.
 pub const COMMANDS: &[crate::palette::Command] = &[
     crate::palette::Command { id: "tools.reflog", title: "Show reflog…", keys: None, run: |s, _| s.open_reflog("HEAD") },
+    crate::palette::Command { id: "submodules.update", title: "Update all submodules", keys: None, run: |s, _| s.update_submodules(None, true) },
     crate::palette::Command { id: "tools.apply-patch", title: "Apply patch…", keys: None, run: |s, tx| s.pick_patch(tx) },
 ];
 
