@@ -6,6 +6,10 @@
 
 <p align="center">A fast, Fork-like Git client for Linux, written in Rust.</p>
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="gitux showing a repository's commit history, with a commit's changed file and its diff below">
+</p>
+
 gitux is a desktop Git client built for Linux first. It's dense and keyboard-friendly, it
 draws on the GPU with [Rune](https://github.com/anomalyco/rune), and it uses your own `git`
 for everything that changes a repository, so hooks, signing, credentials and config behave
