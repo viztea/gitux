@@ -119,6 +119,12 @@ pub fn kit(dark: bool) -> Kit {
     k.c.layer_01 = bg();
     k.c.bg_button_neutral = raised();
     k.c.bg_accent = accent();
+    // Switches: plain fills. On is the light accent track with a dark knob, so the knob stays
+    // visible; off is a raised grey track with a dimmer knob, ringed so it reads on the panel.
+    k.c.knob_on = bg();
+    k.c.knob = dim();
+    k.c.layer_04 = raised();
+    k.metrics.switch_look = Some(rune_kit::SwitchLook { track_border: 1.0, track_border_off: line(), ..rune_kit::SwitchLook::flat(&k) });
     k.c.border_muted = line();
     k.c.border_base = line();
     k.c.border_focus = accent();
