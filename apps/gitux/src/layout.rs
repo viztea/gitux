@@ -182,14 +182,19 @@ pub(crate) fn mode_button(s: &State, k: &rune_kit::Kit, key: &str) -> El {
 pub(crate) fn grip(pane: Pane) -> El {
     let e = el().key(format!("grip:{}", pane.name())).hit();
     let inline = matches!(pane, Pane::Staged | Pane::Commit);
+    // Three dots in the middle of the grip say it can be dragged.
+    let dot = || el().size(3.0, 3.0).radius(1.5).fill(style::faint().alpha(0.7));
+    let dots = |across: bool| {
+        let d = if across { rune::row() } else { rune::col() };
+        d.gap(3.0).child(dot()).child(dot()).child(dot())
+    };
     let e = if inline {
-        // Laid over the hairline between two parts of one island rather than taking room
-        // beside it, so the line stays the only edge between them.
-        e.pin(Some(0.0), Some(-3.0), Some(0.0), None).h(7.0).cursor(Cursor::ResizeNs)
+        // Laid over the seam between two parts of one island rather than taking room.
+        e.pin(Some(0.0), Some(-3.0), Some(0.0), None).h(7.0).center().cursor(Cursor::ResizeNs).child(dots(true))
     } else if pane.vertical() {
-        e.h(style::GAP).w_full().cursor(Cursor::ResizeNs)
+        e.h(style::GAP).w_full().center().cursor(Cursor::ResizeNs).child(dots(true))
     } else {
-        e.w(style::GAP).self_stretch().cursor(Cursor::ResizeEw)
+        e.w(style::GAP).self_stretch().center().cursor(Cursor::ResizeEw).child(dots(false))
     };
     let e = e
         .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| match d.phase {
