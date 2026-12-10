@@ -81,4 +81,5 @@ glyph!(MORE, "more", r#"<circle cx="4.5" cy="8.5" r=".5"/><circle cx="8.5" cy="8
 glyph!(IGNORE, "ignore", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M4.5 12.5l8-8"/>"#);
 glyph!(BISECT, "bisect", r#"<path d="M8.5 2.5v12"/><path d="M2.5 8.5h3"/><path d="M11.5 8.5h3"/><path d="M4 6.5l2 2-2 2"/><path d="M13 6.5l-2 2 2 2"/>"#);
 glyph!(PATCH, "patch", r#"<path d="M3.5 1.5h6l4 4v9h-10z"/><path d="M9.5 1.5v4h4"/><path d="M6 9.5h5"/><path d="M8.5 7v5"/><path d="M6 13.5h5"/>"#);
+glyph!(SIGNED, "signed", r#"<path d="M8.5 1.5l5 2v4.5c0 3-2.2 5-5 6.5-2.8-1.5-5-3.5-5-6.5V3.5z"/><path d="M6 8.5l2 2 3-3.5"/>"#);
 glyph!(SUBMODULE, "submodule", r#"<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5.5" y="5.5" width="5" height="5" rx="0.5"/>"#);

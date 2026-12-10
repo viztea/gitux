@@ -34,6 +34,7 @@ mod picks;
 mod patches;
 mod submodules;
 mod clone;
+mod signature;
 mod tools;
 mod tabs;
 mod toolbar;
@@ -548,6 +549,7 @@ impl State {
         self.selected = Some(i);
         self.shown_stash = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
+        self.check_signature();
         self.selected_file = None;
         self.clear_diff();
         self.open_first_change();
@@ -751,7 +753,7 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 /// active tab.
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
-    s.poll() | s.poll_clone() || revealed
+    s.poll() | s.poll_clone() | s.poll_signature() || revealed
 }
 
 /// The logo, a commit ring and its lane drawn as a g: `assets/logo.svg`, rendered at 512 px.

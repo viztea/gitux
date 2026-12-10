@@ -6,6 +6,7 @@
 //! - Patches (`patches`): save commits as patch files, apply a patch.
 //! - Clone Repository and New Repository (`clone`).
 //! - Submodule update and clone (`submodules`).
+//! - A signed commit's verification badge in its details (`signature`).
 //! - The reflog (`reflog`), to find and restore commits lost to resets and rebases.
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
@@ -31,6 +32,10 @@ pub struct Tools {
     pub submodule_menu: Option<(String, rune::PointerPress)>,
     /// The Clone Repository dialog, while it is open.
     pub clone: Option<crate::clone::CloneDialog>,
+    /// The commit whose signature was last checked, and what checking found (`None`: unsigned).
+    pub signature: Option<(String, Option<gitux_git::signature::SignatureCheck>)>,
+    /// The signature being verified off the UI thread.
+    pub verifying: crate::signature::Verifying,
     /// The reflog dialog, while it is open.
     pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.

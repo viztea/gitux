@@ -123,6 +123,9 @@ fn info(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit) -> El {
             text(format!("{} · {}", d.committer.name, long_time(d.committer.time))).font(style::BODY).color(t.text).truncate(),
         ));
     }
+    if let Some(badge) = crate::signature::badge(s, &d.id) {
+        meta = meta.child(field("Signature", badge));
+    }
     let summary = s.commits.iter().position(|c| c.id == d.id);
     if let Some(i) = summary.filter(|&i| !s.commits[i].labels.is_empty()) {
         let lane = s.graph.get(i).map_or(style::accent(), |g| crate::history::lane_color(g.color));
