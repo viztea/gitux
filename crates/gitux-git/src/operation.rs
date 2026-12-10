@@ -4,7 +4,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::worktree::run_git;
 use crate::{Error, Repo, read_err};
@@ -103,7 +103,7 @@ fn read_trimmed(path: &Path) -> Option<String> {
 /// Runs `git` like `run_git`, but with `GIT_EDITOR=true` so a step that would open an editor
 /// for a message (continuing a rebase, cherry-pick or revert) takes git's message as it is.
 fn run_git_no_editor(root: &Path, args: &[&str]) -> Result<(), Error> {
-    let out = Command::new("git")
+    let out = crate::config::git_command()
         .arg("-C")
         .arg(root)
         .args(args)
@@ -312,7 +312,7 @@ mod tests {
         }
 
         fn git(&self, args: &[&str]) -> bool {
-            Command::new("git")
+            std::process::Command::new("git")
                 .args(args)
                 .current_dir(&self.0)
                 .env("GIT_EDITOR", "true")
