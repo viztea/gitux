@@ -34,8 +34,9 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         .key(key)
         .w_full()
         .h(NAV_H)
-        .pl(INSET)
-        .pr(GUTTER)
+        .pl(INSET - style::LIST_INSET)
+        .pr(GUTTER - style::LIST_INSET)
+        .radius(style::ROW_R)
         .hover(style::raised())
         .gap(ICON_GAP)
         .items_center()
@@ -50,8 +51,7 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         item = item.child(text(n.to_string()).font(style::MONO_SMALL).color(if on { style::dim() } else { style::faint() }));
     }
     if on {
-        // Edge to edge, square: these two rows span the sidebar, flush with its sides.
-        item = item.fill(style::selection());
+        item = style::selected(item);
     }
     item
 }
@@ -422,8 +422,13 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
 
     crate::refs_menu::dialog(s, k, layer);
     shell
-        .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
-        .child(nav(s, Page::History, "All Commits", None, t))
+        .child(
+            col()
+                .w_full()
+                .padding(style::LIST_INSET)
+                .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
+                .child(nav(s, Page::History, "All Commits", None, t)),
+        )
         .child(style::hline())
         .child(filter_field(s))
         .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs)))
