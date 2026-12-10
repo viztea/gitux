@@ -2258,6 +2258,8 @@ mod tests {
         let root = rt.state.repo.as_ref().map(|r| std::fs::canonicalize(r.root()).unwrap());
         assert_eq!(root, Some(std::fs::canonicalize(&wt).unwrap()), "the worktree opened");
         assert_eq!(rt.state.page, Page::Changes, "on Local Changes");
+        assert!(!rt.state.recent.iter().any(|p| p.ends_with(&folder)), "a worktree stays out of the recent list");
+        assert!(crate::repos::is_linked_worktree(&wt) && !crate::repos::is_linked_worktree(&repo.0));
         assert!(rt.state.status.unstaged.iter().any(|f| f.path == "wip.txt"));
         std::fs::remove_dir_all(&wt).ok();
     }

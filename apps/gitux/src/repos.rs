@@ -27,14 +27,23 @@ pub fn path() -> Option<PathBuf> {
 
 pub fn load(path: &Path) -> Vec<PathBuf> {
     std::fs::read_to_string(path)
-        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).map(PathBuf::from).collect())
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).map(PathBuf::from).filter(|p| !is_linked_worktree(p)).collect())
         .unwrap_or_default()
 }
 
-/// `list` with `root` moved to the front, at most `KEEP` long.
+/// Whether `root` is a linked worktree: its `.git` is a file pointing into another
+/// repository's `.git/worktrees/`. Those open from their repository's sidebar, so they stay
+/// out of the recent list.
+pub fn is_linked_worktree(root: &Path) -> bool {
+    std::fs::read_to_string(root.join(".git")).is_ok_and(|s| {
+        s.lines().any(|l| l.strip_prefix("gitdir:").is_some_and(|d| Path::new(d.trim()).parent().is_some_and(|p| p.ends_with("worktrees"))))
+    })
+}
+
+/// `list` with `root` moved to the front, at most `KEEP` long. A linked worktree isn't added.
 pub fn remember(list: &[PathBuf], root: &Path) -> Vec<PathBuf> {
-    let mut out = vec![root.to_path_buf()];
-    out.extend(list.iter().filter(|p| p.as_path() != root).cloned());
+    let mut out = if is_linked_worktree(root) { Vec::new() } else { vec![root.to_path_buf()] };
+    out.extend(list.iter().filter(|p| p.as_path() != root && !is_linked_worktree(p)).cloned());
     out.truncate(KEEP);
     out
 }
