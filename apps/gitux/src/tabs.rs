@@ -297,6 +297,7 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .font(style::BODY)
         .color(if on { style::text() } else { style::dim() })
         .truncate()
+        .align(rune::Align::Center)
         .grow(1.0)
         .min_w(0.0);
     // A tab's box: rounded at the top, square where it stands on the bar's floor, the same
@@ -309,8 +310,7 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .w(0.0)
         .grow(1.0)
         .min_w(TAB_MIN_W)
-        .pl(8.0)
-        .pr(4.0)
+        .px(4.0)
         .gap(4.0)
         .corners([4.0, 4.0, 0.0, 0.0])
         .items_center()
@@ -318,6 +318,8 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .help(t.root.display().to_string())
         .on_middle_press(move |s: &mut State, _| s.close_tab(i))
         .child(rule.fill(if on { style::accent() } else { rune::Color::TRANSPARENT }))
+        // An empty slot as wide as the end one, so the name centres on the whole tab.
+        .child(el().size(16.0, 16.0))
         .child(words)
         .child(end);
     if on {

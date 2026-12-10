@@ -2213,6 +2213,11 @@ mod tests {
         assert!(w.iter().all(|x| (x - w[0]).abs() < 0.5), "equal widths: {w:?}");
         let used = w.iter().sum::<f32>() + 2.0 * 2.0;
         assert!((used - strip[2]).abs() < 1.0, "together they fill the row: {used} of {}", strip[2]);
+        // The name's box sits in the middle of its tab, so centred text is centred on the tab.
+        let name = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("gitux-few-1-with-a-long-name")).map(|e| e.rect).expect("tab 1's name");
+        let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
+        let tab = (0..3).map(|i| rect(&format!("tab:{i}"))).find(|t| t[0] <= name[0] && name[0] < t[0] + t[2]).expect("the name's tab");
+        assert!((mid(name) - mid(tab)).abs() < 0.5, "name centred: {name:?} in {tab:?}");
     }
 
     #[test]
