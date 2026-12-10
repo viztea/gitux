@@ -2199,6 +2199,26 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_tab_shows_the_worktree_not_the_repository() {
+        let repo = Scratch::new("wt-tab");
+        let wt = repo.0.with_file_name(format!("{}-agent-a1414848221033995", repo.0.file_name().unwrap().to_string_lossy()));
+        std::fs::remove_dir_all(&wt).ok();
+        repo.git(&["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(repo.0.clone());
+        s.tabs = vec![tabs::Tab::new(&wt)];
+        s.active_tab = 0;
+        s.adopt_current_tab();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let leaf = wt.file_name().unwrap().to_string_lossy().into_owned();
+        let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert!(texts.contains(&leaf), "the worktree's own name: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains(" · ")), "not the repository's: {texts:?}");
+        std::fs::remove_dir_all(&wt).ok();
+    }
+
+    #[test]
     fn a_few_tabs_share_the_row_equally() {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut s = here();

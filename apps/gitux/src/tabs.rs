@@ -293,10 +293,26 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .size(16.0, 16.0)
         .child(el().absolute(0.0, 0.0).size(16.0, 16.0).center().child(dot).group_opacity(1.0, 0.0))
         .child(close.absolute(0.0, 0.0).group_opacity(0.0, 1.0));
-    let words = text(t.name())
+    // A linked worktree shows its own name, which is what tells its tabs apart, marked with a
+    // branch where a plain repository's tab has an empty slot; the repository is in the help.
+    let full = t.name();
+    let (repo, label) = match full.split_once(" · ") {
+        Some((repo, leaf)) => (Some(repo.to_string()), leaf.to_string()),
+        None => (None, full.clone()),
+    };
+    let lead = match &repo {
+        Some(_) => el().size(16.0, 16.0).center().child(rune::icon(&icons::BRANCH, 12.0).color(style::faint())),
+        None => el().size(16.0, 16.0),
+    };
+    let help = match &repo {
+        Some(r) => format!("{label}, a worktree of {r}\n{}", t.root.display()),
+        None => t.root.display().to_string(),
+    };
+    let words = text(label)
         .font(style::BODY)
         .color(if on { style::text() } else { style::dim() })
-        .truncate()
+        // Cut in the middle: names that share a start still differ at the end.
+        .truncate_middle()
         .align(rune::Align::Center)
         .grow(1.0)
         .min_w(0.0);
@@ -315,11 +331,11 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .corners([4.0, 4.0, 0.0, 0.0])
         .items_center()
         .hover_group()
-        .help(t.root.display().to_string())
+        .help(help)
         .on_middle_press(move |s: &mut State, _| s.close_tab(i))
         .child(rule.fill(if on { style::accent() } else { rune::Color::TRANSPARENT }))
-        // An empty slot as wide as the end one, so the name centres on the whole tab.
-        .child(el().size(16.0, 16.0))
+        // A slot as wide as the end one, so the name centres on the whole tab.
+        .child(lead)
         .child(words)
         .child(end);
     if on {
