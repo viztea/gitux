@@ -7,7 +7,7 @@
 //! than a bare error.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Error;
@@ -17,7 +17,7 @@ use crate::Error;
 pub(crate) fn run_watching_hooks(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let log = std::env::temp_dir().join(format!("gitux-trace2-{}-{}.json", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::config::git_command();
     cmd.arg("-C")
         .arg(root)
         .args(args)
@@ -99,6 +99,7 @@ fn failed_hook(trace: &str) -> Option<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use crate::Repo;
     use std::path::PathBuf;
 

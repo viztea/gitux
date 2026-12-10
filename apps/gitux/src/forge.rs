@@ -319,7 +319,7 @@ impl State {
         self.forge.checking_out = Some(n);
         let pull_ref = c.head_ref(n);
         self.forge_job(move || {
-            Msg::CheckedOut(gh::checkout_pull_request(&root, &remote, &pull_ref, n, &pr.head).map_err(|e| e.to_string()))
+            Msg::CheckedOut(gh::checkout_pull_request(&gitux_git::git_program(), &root, &remote, &pull_ref, n, &pr.head).map_err(|e| e.to_string()))
         });
     }
 

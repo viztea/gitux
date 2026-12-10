@@ -25,7 +25,7 @@
 //! ```
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::{Error, Repo};
 
@@ -135,7 +135,7 @@ impl Config {
     }
 
     fn git(&self, args: &[&str]) -> Result<std::process::Output, Error> {
-        let mut cmd = Command::new("git");
+        let mut cmd = crate::config::git_command();
         match &self.repo {
             Some(r) => {
                 cmd.arg("-C").arg(r);
@@ -299,6 +299,7 @@ impl Config {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     /// A throwaway repository and a global file standing in for the user's; removed on drop.
     struct Scratch(PathBuf);

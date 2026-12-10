@@ -54,7 +54,7 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<LfsPointer> {
 pub fn lfs_installed() -> bool {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
     *INSTALLED.get_or_init(|| {
-        std::process::Command::new("git")
+        crate::config::git_command()
             .args(["lfs", "version"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

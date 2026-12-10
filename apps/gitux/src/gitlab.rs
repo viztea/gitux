@@ -485,7 +485,7 @@ pub(crate) fn scene(s: &mut State, create: bool) {
 /// Runs each step as `git -C root <args>`; the first failure's message stops them.
 fn run_git_steps(root: &PathBuf, steps: &[Vec<String>]) -> Result<(), String> {
     for args in steps {
-        let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().map_err(|e| e.to_string())?;
+        let out = std::process::Command::new(gitux_git::git_program()).arg("-C").arg(root).args(args).output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return Err(if err.is_empty() { format!("git {} failed", args.join(" ")) } else { err });

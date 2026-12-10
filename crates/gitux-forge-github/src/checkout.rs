@@ -6,8 +6,8 @@ use std::process::Command;
 
 use crate::Error;
 
-fn git(root: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = Command::new("git")
+fn git(program: &Path, root: &Path, args: &[&str]) -> Result<String, Error> {
+    let out = Command::new(program)
         .args(args)
         .current_dir(root)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -20,33 +20,33 @@ fn git(root: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn exists(root: &Path, branch: &str) -> bool {
-    git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok()
+fn exists(program: &Path, root: &Path, branch: &str) -> bool {
+    git(program, root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok()
 }
 
-fn fast_forwards(root: &Path, branch: &str, to: &str) -> bool {
-    git(root, &["merge-base", "--is-ancestor", &format!("refs/heads/{branch}"), to]).is_ok()
+fn fast_forwards(program: &Path, root: &Path, branch: &str, to: &str) -> bool {
+    git(program, root, &["merge-base", "--is-ancestor", &format!("refs/heads/{branch}"), to]).is_ok()
 }
 
 /// Fetches `pull_ref` (`pull/42/head`) from `remote` and checks it out on branch `head` (the
 /// pull request's branch name), or `pr-<number>` when a local `head` has gone elsewhere. An
 /// existing branch only ever moves forward. Returns the branch checked out.
-pub fn checkout_pull_request(root: &Path, remote: &str, pull_ref: &str, number: u64, head: &str) -> Result<String, Error> {
-    git(root, &["fetch", "--no-tags", remote, pull_ref])?;
-    let tip = git(root, &["rev-parse", "FETCH_HEAD"])?;
+pub fn checkout_pull_request(program: &Path, root: &Path, remote: &str, pull_ref: &str, number: u64, head: &str) -> Result<String, Error> {
+    git(program, root, &["fetch", "--no-tags", remote, pull_ref])?;
+    let tip = git(program, root, &["rev-parse", "FETCH_HEAD"])?;
     let fallback = format!("pr-{number}");
     let name = [head, fallback.as_str()]
         .into_iter()
-        .find(|b| !exists(root, b) || fast_forwards(root, b, &tip))
+        .find(|b| !exists(program, root, b) || fast_forwards(program, root, b, &tip))
         .ok_or_else(|| Error::Git(format!("Branches {head} and {fallback} both have commits the pull request doesn't")))?;
-    let current = git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
-    if !exists(root, name) {
-        git(root, &["checkout", "-b", name, &tip])?;
+    let current = git(program, root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
+    if !exists(program, root, name) {
+        git(program, root, &["checkout", "-b", name, &tip])?;
     } else if current.as_deref() == Some(name) {
-        git(root, &["merge", "--ff-only", &tip])?;
+        git(program, root, &["merge", "--ff-only", &tip])?;
     } else {
-        git(root, &["branch", "-f", name, &tip])?;
-        git(root, &["checkout", name])?;
+        git(program, root, &["branch", "-f", name, &tip])?;
+        git(program, root, &["checkout", name])?;
     }
     Ok(name.to_string())
 }
@@ -109,13 +109,13 @@ mod tests {
     #[test]
     fn a_pull_request_lands_on_its_branch_name() {
         let r = Repos::new("checkout");
-        let b = checkout_pull_request(&r.work(), "origin", "pull/7/head", 7, "feature").unwrap();
+        let b = checkout_pull_request(Path::new("git"), &r.work(), "origin", "pull/7/head", 7, "feature").unwrap();
         assert_eq!(b, "feature");
         assert_eq!(r.run("work", &["symbolic-ref", "--short", "HEAD"]), "feature");
         assert_eq!(r.run("work", &["log", "-1", "--format=%s"]), "three");
         // Again, from elsewhere: the same branch, still there.
         r.run("work", &["checkout", "-q", "main"]);
-        assert_eq!(checkout_pull_request(&r.work(), "origin", "pull/7/head", 7, "feature").unwrap(), "feature");
+        assert_eq!(checkout_pull_request(Path::new("git"), &r.work(), "origin", "pull/7/head", 7, "feature").unwrap(), "feature");
     }
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
         r.run("work", &["checkout", "-q", "-b", "feature"]);
         r.commit("work", "mine");
         r.run("work", &["checkout", "-q", "main"]);
-        let b = checkout_pull_request(&r.work(), "origin", "pull/7/head", 7, "feature").unwrap();
+        let b = checkout_pull_request(Path::new("git"), &r.work(), "origin", "pull/7/head", 7, "feature").unwrap();
         assert_eq!(b, "pr-7");
         assert_eq!(r.run("work", &["log", "-1", "--format=%s", "feature"]), "mine");
         assert_eq!(r.run("work", &["log", "-1", "--format=%s"]), "three");
@@ -133,6 +133,6 @@ mod tests {
     #[test]
     fn a_missing_pull_ref_is_an_error() {
         let r = Repos::new("missing");
-        assert!(matches!(checkout_pull_request(&r.work(), "origin", "pull/8/head", 8, "x"), Err(Error::Git(_))));
+        assert!(matches!(checkout_pull_request(Path::new("git"), &r.work(), "origin", "pull/8/head", 8, "x"), Err(Error::Git(_))));
     }
 }
