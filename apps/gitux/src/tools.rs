@@ -8,6 +8,8 @@
 //! - Submodule update and clone (`submodules`).
 //! - A signed commit's verification badge in its details (`signature`).
 //! - The reflog (`reflog`), to find and restore commits lost to resets and rebases.
+//! - Git LFS: a warning when the repository uses LFS but git-lfs isn't installed, and a
+//!   command to pull LFS objects. Diffs show LFS files' content (`gitux_git::lfs`).
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
 
@@ -36,6 +38,8 @@ pub struct Tools {
     pub signature: Option<(String, Option<gitux_git::signature::SignatureCheck>)>,
     /// The signature being verified off the UI thread.
     pub verifying: crate::signature::Verifying,
+    /// Whether the repository uses Git LFS, once checked (the warning shows once).
+    pub lfs: Option<bool>,
     /// The reflog dialog, while it is open.
     pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.
@@ -55,10 +59,38 @@ pub const COMMANDS: &[crate::palette::Command] = &[
     crate::palette::Command { id: "repo.new", title: "New repository…", keys: None, run: |s, tx| s.pick_new_repo(tx) },
     crate::palette::Command { id: "tools.reflog", title: "Show reflog…", keys: None, run: |s, _| s.open_reflog("HEAD") },
     crate::palette::Command { id: "submodules.update", title: "Update all submodules", keys: None, run: |s, _| s.update_submodules(None, true) },
+    crate::palette::Command { id: "lfs.pull", title: "Git LFS: pull objects", keys: None, run: |s, _| s.lfs_pull() },
     crate::palette::Command { id: "tools.apply-patch", title: "Apply patch…", keys: None, run: |s, tx| s.pick_patch(tx) },
 ];
 
+/// What the notice says when LFS files can't be fetched.
+pub const NO_LFS: &str = "This repository keeps large files in Git LFS, but git-lfs isn't installed: those files are pointers in the working tree. Install git-lfs, then run Git LFS: pull objects from the palette.";
+
 impl State {
+    /// Reads what the tools show from the repository; called with each snapshot, after the
+    /// operation in progress is known.
+    pub(crate) fn read_tools(&mut self) {
+        self.read_bisect();
+        if self.tools.lfs.is_none()
+            && let Some(repo) = &self.repo
+        {
+            let uses = repo.uses_lfs();
+            self.tools.lfs = Some(uses);
+            if uses && !gitux_git::lfs::lfs_installed() {
+                self.notice = Some(NO_LFS.into());
+            }
+        }
+    }
+
+    /// Downloads the LFS objects the checkout needs, in the background.
+    pub(crate) fn lfs_pull(&mut self) {
+        if !gitux_git::lfs::lfs_installed() {
+            self.notice = Some("git-lfs isn't installed. Install it to fetch Git LFS files.".into());
+            return;
+        }
+        self.start_job(gitux_git::RemoteJob::LfsPull);
+    }
+
     /// Like `run`, but a hook's refusal opens the hook dialog instead of the notice bar.
     pub(crate) fn run_catching_hooks(&mut self, f: impl FnOnce(&Repo) -> Result<(), gitux_git::Error>) -> bool {
         let mut hook = None;
@@ -222,6 +254,27 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use rune::TextEdit;
+
+    #[test]
+    fn an_lfs_repository_without_git_lfs_says_so_once() {
+        let repo = Scratch::new("lfs");
+        std::fs::write(repo.0.join(".gitattributes"), "*.psd filter=lfs diff=lfs merge=lfs -text\n").unwrap();
+        repo.commit("a.txt", "a\n", "first");
+        let mut rt = repo.open();
+        assert_eq!(rt.state.tools.lfs, Some(true));
+        let installed = gitux_git::lfs::lfs_installed();
+        assert_eq!(rt.state.notice.as_deref() == Some(super::NO_LFS), !installed);
+        rt.update(|s, _| {
+            s.notice = None;
+            s.refresh();
+        });
+        assert_eq!(rt.state.notice, None, "only once");
+        if !installed {
+            rt.update(|s, _| s.lfs_pull());
+            assert!(rt.state.notice.as_deref().is_some_and(|n| n.contains("isn't installed")));
+            assert!(rt.state.op.is_none());
+        }
+    }
 
     #[test]
     fn a_hook_that_refuses_the_commit_opens_its_output() {

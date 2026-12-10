@@ -18,6 +18,7 @@ pub mod reflog;
 pub mod patches;
 pub mod setup;
 pub mod signature;
+pub mod lfs;
 mod worktree;
 mod commit_ops;
 mod hooks;
@@ -396,7 +397,8 @@ impl Repo {
     }
 
     /// Both sides of `change`, a file the commit `id` touched: its contents in the first parent
-    /// (at `change.from` for a rename or copy) and in the commit.
+    /// (at `change.from` for a rename or copy) and in the commit. Git LFS pointers come back as
+    /// the content they point at when it is downloaded ([`Repo::resolve_lfs`]).
     pub fn file_versions(&self, id: &str, change: &FileChange) -> Result<FileVersions, Error> {
         let commit = self.find_commit(id)?;
         let new = match change.kind {
@@ -411,7 +413,7 @@ impl Repo {
                 self.blob_at(&parent.tree().map_err(read_err)?, path)?
             }
         };
-        Ok(FileVersions { old, new })
+        Ok(self.resolve_lfs(FileVersions { old, new }))
     }
 
     /// The details of the commit with full hex id `id`.

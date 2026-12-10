@@ -145,7 +145,7 @@ fn parse_status(out: &[u8]) -> Status {
 }
 
 /// The git commands that may talk to a remote over SSH.
-const NETWORK: [&str; 7] = ["fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule"];
+const NETWORK: [&str; 8] = ["fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule", "lfs"];
 
 /// The SSH command for a network command in `root`: the one git would use anyway (from
 /// `core.sshCommand`, which per-repository and `includeIf` config use to pick an identity, else
@@ -507,7 +507,7 @@ impl Repo {
                     ChangeKind::Deleted => None,
                     _ => self.index_blob(&change.path)?,
                 };
-                Ok(FileVersions { old, new })
+                Ok(self.resolve_lfs(FileVersions { old, new }))
             }
             Side::Unstaged => {
                 let old = self.index_blob(old_path)?;
@@ -515,7 +515,7 @@ impl Repo {
                     ChangeKind::Deleted => None,
                     _ => read_file(&self.root().join(&change.path))?,
                 };
-                Ok(FileVersions { old, new })
+                Ok(self.resolve_lfs(FileVersions { old, new }))
             }
         }
     }

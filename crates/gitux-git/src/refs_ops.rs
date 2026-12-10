@@ -233,6 +233,9 @@ pub enum RemoteJob {
     /// records, fetching it if needed, and its own submodules too; `init` registers and clones
     /// those not cloned yet.
     SubmoduleUpdate { path: Option<String>, init: bool },
+    /// Downloads the Git LFS objects the checked-out commit needs and puts them in the working
+    /// tree (`git lfs pull`).
+    LfsPull,
 }
 
 impl RemoteJob {
@@ -248,6 +251,7 @@ impl RemoteJob {
             RemoteJob::Prune { remote } => format!("Pruning {remote}…"),
             RemoteJob::SubmoduleUpdate { path: Some(p), .. } => format!("Updating {p}…"),
             RemoteJob::SubmoduleUpdate { path: None, .. } => "Updating submodules…".into(),
+            RemoteJob::LfsPull => "Pulling LFS objects…".into(),
         }
     }
 
@@ -320,6 +324,10 @@ impl RemoteJob {
                     push("--");
                     push(p);
                 }
+            }
+            RemoteJob::LfsPull => {
+                push("lfs");
+                push("pull");
             }
         }
         a

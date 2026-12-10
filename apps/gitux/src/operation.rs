@@ -54,7 +54,7 @@ impl State {
             self.clear_message();
         }
         self.in_progress.op = op;
-        self.read_bisect();
+        self.read_tools();
 
         let open = self.in_progress.merge.as_ref().map(|m| m.path.clone());
         if let Some(path) = open
