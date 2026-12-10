@@ -211,7 +211,26 @@ pub struct GitPrefs {
   pub prune: bool,
   /// Reach HTTP(S) remotes over SSH (`git@host:path`), leaving their URLs as
   /// they are.
-  pub prefer_ssh: bool
+  pub prefer_ssh: bool,
+  /// Hostnames of self-hosted GitLab servers, besides the ones `glab` knows and
+  /// any with "gitlab" in their name.
+  pub gitlab_hosts: Vec<String>
+}
+
+/// The hostnames in `text`: split on commas and spaces, with any scheme, user,
+/// path or trailing slash left off, lowercased, each once.
+pub fn parse_hosts(text: &str) -> Vec<String> {
+  let mut out: Vec<String> = Vec::new();
+  for word in text.split(|c: char| c == ',' || c.is_whitespace()) {
+    let w = word.trim();
+    let w = w.split_once("://").map_or(w, |(_, rest)| rest);
+    let w = w.split('/').next().unwrap_or_default();
+    let w = w.rsplit('@').next().unwrap_or_default().to_lowercase();
+    if !w.is_empty() && !out.contains(&w) {
+      out.push(w);
+    }
+  }
+  out
 }
 
 impl Default for GitPrefs {
@@ -222,7 +241,8 @@ impl Default for GitPrefs {
       fetch_on_open: false,
       auto_fetch_minutes: 0,
       prune: true,
-      prefer_ssh: false
+      prefer_ssh: false,
+      gitlab_hosts: Vec::new()
     }
   }
 }
@@ -510,6 +530,9 @@ impl State {
     if now.advanced.git_program != before.advanced.git_program {
       gitux_git::set_git_program(now.git_program());
     }
+    if now.git.gitlab_hosts != before.git.gitlab_hosts {
+      self.retry_gitlab();
+    }
     if now.git.prefer_ssh != before.git.prefer_ssh {
       gitux_git::set_prefer_ssh(now.git.prefer_ssh);
     }
@@ -686,6 +709,20 @@ pub fn wrap_body(body: &str, width: u32) -> String {
     out.push(rest);
   }
   out.join("\n")
+}
+
+#[cfg(test)]
+mod host_tests {
+  #[test]
+  fn server_lists_take_hosts_however_they_are_written() {
+    assert_eq!(
+      super::parse_hosts(
+        "https://Lab.vzt.gay/, git@git.example.org  lab.vzt.gay,,code.example.com/team"
+      ),
+      ["lab.vzt.gay", "git.example.org", "code.example.com"]
+    );
+    assert!(super::parse_hosts(" , ").is_empty());
+  }
 }
 
 #[cfg(test)]

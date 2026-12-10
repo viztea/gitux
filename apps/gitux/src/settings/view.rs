@@ -391,6 +391,14 @@ const GIT_FIELDS: &[TextField] = &[
     }
   },
   TextField {
+    id: "git.gitlab_hosts",
+    placeholder: "lab.example.com, git.example.org",
+    get: |s| s.settings.git.gitlab_hosts.join(", "),
+    set: |s, v| {
+      s.change_settings(|st| st.git.gitlab_hosts = super::parse_hosts(&v));
+    }
+  },
+  TextField {
     id: "git.default_branch",
     placeholder: "master",
     get: |s| config_of(s).default_branch,
@@ -1011,6 +1019,14 @@ fn git(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         g.prefer_ssh,
         |st| st.git.prefer_ssh = !st.git.prefer_ssh
       )
+    ),
+    item(
+      "GitLab servers",
+      Some(
+        "Self-hosted GitLab hostnames, comma-separated. Sign in to each with `glab auth login \
+         --hostname <host>`."
+      ),
+      text_field(s, field("git.gitlab_hosts"))
     )
   ]);
   page("Git", body)

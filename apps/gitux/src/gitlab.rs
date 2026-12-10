@@ -212,11 +212,13 @@ impl State {
       return false;
     }
     self.gitlab.seen_remotes = Some(remotes.clone());
-    let known = self
+    let mut known = self
       .gitlab
       .known_hosts
       .get_or_insert_with(glab_hosts)
       .clone();
+    // The servers named in Settings › Git count too.
+    known.extend(self.settings.git.gitlab_hosts.iter().cloned());
     let found = gitux_forge_gitlab::remote::detect(
       remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
       &known
@@ -242,6 +244,13 @@ impl State {
   /// Refresh for GitLab: rereads the project, and when it wasn't signed in or
   /// found, looks again with `glab`'s hosts read afresh.
   pub(crate) fn retry_gitlab(&mut self) {
+    // A server added in Settings can turn an ordinary remote into a project.
+    if self.gitlab.project.is_none() {
+      self.gitlab.seen_remotes = None;
+      if self.detect_gitlab() {
+        return;
+      }
+    }
     if !self.gitlab.ready() && !matches!(self.gitlab.phase, Phase::Loading) {
       self.gitlab.known_hosts = None;
       self.gitlab.seen_remotes = None;
@@ -770,6 +779,19 @@ mod tests {
     s.settle_gitlab();
     assert_eq!(s.gitlab.phase, Phase::Ready);
     assert!(!s.gitlab.overview.merge_requests.is_empty());
+  }
+
+  #[test]
+  fn a_server_named_in_settings_counts_as_gitlab() {
+    let repo = Repo::new("selfhosted");
+    repo.git(&["remote", "set-url", "origin", "git@lab.vzt.gay:me/app.git"]);
+    let mut s = State::load(repo.path().to_path_buf());
+    s.settle_gitlab();
+    assert!(s.gitlab.project.is_none(), "an unknown host isn't GitLab");
+    s.change_settings(|st| st.git.gitlab_hosts = vec!["lab.vzt.gay".into()]);
+    s.settle_gitlab();
+    let p = s.gitlab.project.as_ref().expect("found once named");
+    assert_eq!((p.hostname(), p.path.as_str()), ("lab.vzt.gay", "me/app"));
   }
 
   #[test]
