@@ -759,10 +759,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut tab_row = row()
         .key("tab-row-strip")
         .w_full()
-        // Flush with the window's left edge (past the traffic lights on a Mac); the + keeps a
-        // little room at the right.
+        // Flush with the window's edges (past the traffic lights on a Mac).
         .pl(lead)
-        .pr(GAP)
         .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
         .child(tabs::strip(s, &k, &mut overlays));
     if mac {
@@ -2279,7 +2277,7 @@ mod tests {
         let strip = rect("tab-scroll");
         let w: Vec<f32> = (0..3).map(|i| rect(&format!("tab:{i}"))[2]).collect();
         assert!(w.iter().all(|x| (x - w[0]).abs() < 0.5), "equal widths: {w:?}");
-        let used = w.iter().sum::<f32>() + 2.0 * 2.0;
+        let used = w.iter().sum::<f32>() + 2.0 * 1.0;
         assert!((used - strip[2]).abs() < 1.0, "together they fill the row: {used} of {}", strip[2]);
         // The name's box sits in the middle of its tab, so centred text is centred on the tab.
         let name = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("gitux-few-1-with-a-long-name")).map(|e| e.rect).expect("tab 1's name");

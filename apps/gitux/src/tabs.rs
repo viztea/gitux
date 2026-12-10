@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rune::{El, col, el, row, text};
+use rune::{El, el, row, text};
 use rune_kit::{Kit, Popover};
 
 use crate::{State, icons, repos, style};
@@ -382,7 +382,7 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .h(STRIP_H)
         .grow(1.0)
         .min_w(0.0)
-        .gap(2.0)
+        .gap(1.0)
         .items_end()
         .scroll_x()
         .scroll_x_wheel(true)
@@ -408,11 +408,12 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .key("tab-strip")
         .w_full()
         .h(STRIP_H)
-        .gap(4.0)
-        .items_center()
+        .gap(1.0)
+        .items_end()
         .min_w(0.0)
         .child(scroller)
-        .child(col().child(pop.build(k, layer)))
+        // The + takes a tab-high cell of its own at the row's end, flush with the window.
+        .child(row().w(TAB_ROW_H + 8.0).h(TAB_ROW_H).center().corners([4.0, 4.0, 0.0, 0.0]).fill(style::panel()).child(pop.build(k, layer)))
 }
 
 #[cfg(test)]
