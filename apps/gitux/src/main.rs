@@ -2350,6 +2350,40 @@ mod tests {
   }
 
   #[test]
+  fn manage_git_ignore_lists_and_removes_existing_patterns() {
+    let repo = Scratch::new("ignorelist");
+    std::fs::write(repo.0.join(".gitignore"), "# built\n/target/\n*.log\n").unwrap();
+    std::fs::write(repo.0.join("run.log"), "x").unwrap();
+    let env = Env { system_dark: true, scale: 2.0 };
+    let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 760.0), env);
+    rt.frame(0.0);
+    rt.update(|s, _| s.open_ignore(None));
+    rt.frame(1.0 / 60.0);
+    let d = rt.state.ignore.as_ref().unwrap();
+    assert_eq!(d.current(), ["/target/", "*.log"]);
+    assert!(rt.find("ignore-entry:1").is_some());
+
+    // A click previews what the pattern hides.
+    press(&mut rt, "ignore-entry:1");
+    let d = rt.state.ignore.as_ref().unwrap();
+    assert_eq!(d.pattern.text, "*.log");
+    assert!(d.preview.borrow().1.0.iter().any(|p| p == "run.log"));
+
+    // Its bin takes it out of the file, comments kept; run.log shows again.
+    press(&mut rt, "ignore-remove:1");
+    assert_eq!(rt.state.ignore.as_ref().unwrap().current(), ["/target/"]);
+    assert_eq!(
+      std::fs::read_to_string(repo.0.join(".gitignore")).unwrap(),
+      "# built\n/target/\n"
+    );
+    assert!(rt.state.status.unstaged.iter().any(|f| f.path == "run.log"));
+
+    // The exclude side lists its own file.
+    press(&mut rt, "ignore-target:exclude");
+    assert!(rt.state.ignore.as_ref().unwrap().current().is_empty());
+  }
+
+  #[test]
   fn the_diff_bar_steps_through_changes_and_changes_how_the_diff_reads() {
     let repo = Scratch::new("diffbar");
     let body: String = (1..=60).map(|i| format!("line {i}\n")).collect();

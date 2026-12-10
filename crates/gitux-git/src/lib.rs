@@ -893,6 +893,25 @@ mod tests {
         .iter()
         .all(|f| f.path != "notes.log" && !f.path.starts_with("build"))
     );
+
+    // Listing skips comments and blanks; removing keeps the rest as it was.
+    std::fs::write(s.0.join(".gitignore"), "# logs\n*.log\n\n/target/\n*.tmp\n").unwrap();
+    assert_eq!(
+      repo.ignore_entries(false).unwrap(),
+      ["*.log", "/target/", "*.tmp"]
+    );
+    assert!(
+      repo
+        .ignore_entries(true)
+        .unwrap()
+        .iter()
+        .any(|e| e == "/build/")
+    );
+    repo.remove_ignore("/target/", false).unwrap();
+    assert_eq!(
+      std::fs::read_to_string(s.0.join(".gitignore")).unwrap(),
+      "# logs\n*.log\n\n*.tmp\n"
+    );
   }
 
   #[test]

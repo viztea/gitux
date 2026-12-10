@@ -2,7 +2,8 @@
 //! pattern. It offers the usual patterns for the path (just it, its extension,
 //! its folder, its name anywhere), lets the pattern be edited, shows which
 //! files it would hide, and adds it to `.gitignore` or to this clone's
-//! `.git/info/exclude`.
+//! `.git/info/exclude`. The patterns already in the picked file are listed
+//! below, to preview or remove.
 
 use rune::{El, TextEdit, col, el, row, text, text_input};
 use rune_kit::Kit;
@@ -27,7 +28,16 @@ pub(crate) struct IgnoreDialog {
   pub local: bool,
   /// The pattern last previewed, with the untracked files it hides and the
   /// tracked ones it matches: read again only when the pattern changes.
-  pub preview: std::cell::RefCell<Preview>
+  pub preview: std::cell::RefCell<Preview>,
+  /// The patterns already in `.gitignore` and in `info/exclude`.
+  pub entries: [Vec<String>; 2]
+}
+
+impl IgnoreDialog {
+  /// The patterns already in the file the pattern would go to.
+  pub(crate) fn current(&self) -> &[String] {
+    &self.entries[usize::from(self.local)]
+  }
 }
 
 /// The patterns worth offering for `path` (a folder when `dir`), most specific
@@ -79,8 +89,43 @@ impl State {
       choice,
       pattern,
       local: false,
-      preview: Default::default()
+      preview: Default::default(),
+      entries: Default::default()
     });
+    self.read_ignore_entries();
+  }
+
+  /// Reads the patterns already in `.gitignore` and `info/exclude`.
+  fn read_ignore_entries(&mut self) {
+    let entries = self
+      .repo
+      .as_ref()
+      .map(|r| [false, true].map(|local| r.ignore_entries(local).unwrap_or_default()));
+    if let (Some(d), Some(e)) = (&mut self.ignore, entries) {
+      d.entries = e;
+    }
+  }
+
+  /// Puts an existing pattern in the field, to see what it hides.
+  pub(crate) fn show_ignore_entry(&mut self, pattern: &str) {
+    if let Some(d) = &mut self.ignore {
+      d.pattern.replace_text(pattern.to_string());
+      d.choice = None;
+    }
+  }
+
+  /// Takes `pattern` out of the file the dialog points at.
+  pub(crate) fn remove_ignore_entry(&mut self, pattern: &str) {
+    let Some(local) = self.ignore.as_ref().map(|d| d.local) else {
+      return;
+    };
+    let pattern = pattern.to_string();
+    self.run(|r| r.remove_ignore(&pattern, local));
+    self.read_ignore_entries();
+    // What the field previews may have changed too.
+    if let Some(d) = &self.ignore {
+      d.preview.borrow_mut().0 = None;
+    }
   }
 
   pub(crate) fn pick_ignore(&mut self, i: usize) {
@@ -229,6 +274,76 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
       true
     ));
 
+  // What the picked file already ignores.
+  let file = if d.local {
+    ".git/info/exclude"
+  } else {
+    ".gitignore"
+  };
+  let current = d.current();
+  let heading = match current.len() {
+    0 => format!("Nothing in {file} yet"),
+    1 => format!("1 pattern in {file}"),
+    n => format!("{n} patterns in {file}")
+  };
+  let mut rows = col().key("ignore-entries-list").w_full().py(4.0);
+  for (i, p) in current.iter().enumerate() {
+    let (show, drop) = (p.clone(), p.clone());
+    let editing = d.pattern.text.trim() == p.as_str();
+    let mut r = row()
+      .key(format!("ignore-entry:{i}"))
+      .w_full()
+      .h(24.0)
+      .pl(10.0)
+      .pr(4.0)
+      .gap(8.0)
+      .items_center()
+      .hover(style::raised())
+      .help("Preview what it hides")
+      .on_press(move |s: &mut State| s.show_ignore_entry(&show))
+      .child(
+        text(p.clone())
+          .font(style::MONO_SMALL)
+          .color(if editing { style::text() } else { style::dim() })
+          .truncate()
+          .shrink()
+          .min_w(0.0)
+          .grow(1.0)
+      )
+      .child(
+        row()
+          .key(format!("ignore-remove:{i}"))
+          .w(20.0)
+          .h(20.0)
+          .justify_center()
+          .items_center()
+          .radius(4.0)
+          .hover(style::menu_hover())
+          .help(format!("Remove from {file}"))
+          .on_press(move |s: &mut State| s.remove_ignore_entry(&drop))
+          .child(rune::icon(&crate::icons::TRASH, 12.0).color(style::faint()))
+      );
+    if editing {
+      r = r.fill(style::raised());
+    }
+    rows = rows.child(r);
+  }
+  let existing = col()
+    .w_full()
+    .gap(6.0)
+    .child(style::label(&heading))
+    .child(style::scrolls(
+      col()
+        .key("ignore-entries")
+        .w_full()
+        .h((current.len().max(1) as f32 * 24.0 + 8.0).min(110.0))
+        .radius(5.0)
+        .fill(style::bg())
+        .border(1.0, style::edge())
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(rows)
+    ));
+
   // What it would hide.
   {
     let mut cache = d.preview.borrow_mut();
@@ -321,6 +436,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
   m = m
     .child(field("Pattern", input))
     .child(targets)
+    .child(existing)
     .child(preview);
   if let Some(n) = note {
     m = m.child(n);

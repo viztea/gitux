@@ -429,17 +429,7 @@ impl Repo {
     if pattern.is_empty() {
       return Err(Error::Git("The pattern is empty.".into()));
     }
-    let file = if local {
-      let out = self.git(&["rev-parse", "--git-path", "info/exclude"], None)?;
-      let p = std::path::PathBuf::from(String::from_utf8_lossy(&out).trim());
-      if p.is_absolute() {
-        p
-      } else {
-        self.root().join(p)
-      }
-    } else {
-      self.root().join(".gitignore")
-    };
+    let file = self.ignore_file(local)?;
     let mut text = std::fs::read_to_string(&file).unwrap_or_default();
     if text.lines().any(|l| l.trim() == pattern) {
       return Ok(());
@@ -453,6 +443,51 @@ impl Repo {
       std::fs::create_dir_all(dir).map_err(|e| Error::Git(e.to_string()))?;
     }
     std::fs::write(&file, text).map_err(|e| Error::Git(e.to_string()))
+  }
+
+  /// The repository's top `.gitignore`, or this clone's `info/exclude` when
+  /// `local`.
+  fn ignore_file(&self, local: bool) -> Result<std::path::PathBuf, Error> {
+    if !local {
+      return Ok(self.root().join(".gitignore"));
+    }
+    let out = self.git(&["rev-parse", "--git-path", "info/exclude"], None)?;
+    let p = std::path::PathBuf::from(String::from_utf8_lossy(&out).trim());
+    Ok(if p.is_absolute() {
+      p
+    } else {
+      self.root().join(p)
+    })
+  }
+
+  /// The patterns in the top `.gitignore` (or `info/exclude` when `local`), in
+  /// file order, without blank lines and comments. Empty when there is no file.
+  pub fn ignore_entries(&self, local: bool) -> Result<Vec<String>, Error> {
+    let text = std::fs::read_to_string(self.ignore_file(local)?).unwrap_or_default();
+    Ok(
+      text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+    )
+  }
+
+  /// Removes every line that is `pattern` from the top `.gitignore` (or
+  /// `info/exclude` when `local`), keeping the rest of the file as it was.
+  pub fn remove_ignore(&self, pattern: &str, local: bool) -> Result<(), Error> {
+    let pattern = pattern.trim();
+    let file = self.ignore_file(local)?;
+    let Ok(text) = std::fs::read_to_string(&file) else {
+      return Ok(());
+    };
+    let kept: Vec<&str> = text.lines().filter(|l| l.trim() != pattern).collect();
+    let mut out = kept.join("\n");
+    if !out.is_empty() {
+      out.push('\n');
+    }
+    std::fs::write(&file, out).map_err(|e| Error::Git(e.to_string()))
   }
 
   /// Creates branch `name` at HEAD, checking it out when `checkout` is set.
