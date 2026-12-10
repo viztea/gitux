@@ -15,16 +15,7 @@ const TITLE: TextStyle = TextStyle::new(20.0, 500.0);
 
 /// `path` with the home folder written `~`.
 fn tilde(path: &Path) -> String {
-  match std::env::var_os("HOME").map(PathBuf::from) {
-    Some(home) if path.starts_with(&home) => format!(
-      "~/{}",
-      path
-        .strip_prefix(&home)
-        .map(|p| p.display().to_string())
-        .unwrap_or_default()
-    ),
-    _ => path.display().to_string()
-  }
+  crate::platform::tilde(path)
 }
 
 /// One of the three actions: an icon, a label and its shortcut, as a wide quiet

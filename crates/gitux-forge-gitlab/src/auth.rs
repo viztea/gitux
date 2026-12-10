@@ -65,14 +65,20 @@ fn run_glab(args: &[&str]) -> Option<Token> {
 }
 
 /// Where `glab` keeps its configuration: `$GLAB_CONFIG_DIR`, else
-/// `$XDG_CONFIG_HOME/glab-cli`, else `~/.config/glab-cli`.
+/// `$XDG_CONFIG_HOME/glab-cli`, else `~/.config/glab-cli` (`%APPDATA%\glab-cli`
+/// on Windows).
 pub fn glab_config_path() -> Option<PathBuf> {
   if let Some(d) = std::env::var_os("GLAB_CONFIG_DIR") {
     return Some(PathBuf::from(d).join("config.yml"));
   }
-  let base = std::env::var_os("XDG_CONFIG_HOME")
-    .map(PathBuf::from)
-    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+  // glab uses the system's config folder: `%AppData%` on Windows.
+  let base = if cfg!(windows) {
+    std::env::var_os("APPDATA").map(PathBuf::from)?
+  } else {
+    std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::home_dir().map(|h| h.join(".config")))?
+  };
   Some(base.join("glab-cli").join("config.yml"))
 }
 

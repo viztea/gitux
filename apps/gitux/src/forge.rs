@@ -405,7 +405,7 @@ impl State {
     #[cfg(test)]
     self.forge.opened.push(url.to_string());
     #[cfg(not(test))]
-    if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
+    if let Err(e) = crate::platform::open(url) {
       self.notice = Some(format!("Couldn't open the browser: {e}"));
     }
   }
@@ -753,7 +753,8 @@ pub(crate) mod tests {
 
   /// A repository on `main` with a branch `graph-lanes` (pull request #42's
   /// head) checked out and pushed to `origin`, a bare repository standing in
-  /// for GitHub that also has #42's head at `refs/pull/42/head`; removed on drop.
+  /// for GitHub that also has #42's head at `refs/pull/42/head`; removed on
+  /// drop.
   pub(crate) struct Forge(pub PathBuf);
 
   impl Forge {

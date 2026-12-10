@@ -365,7 +365,7 @@ impl State {
       self.gitlab.opened.push(url.to_string());
     }
     #[cfg(not(test))]
-    if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
+    if let Err(e) = crate::platform::open(url) {
       self.notice = Some(format!("Couldn't open the browser: {e}"));
     }
   }

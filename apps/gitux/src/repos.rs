@@ -13,17 +13,12 @@ use crate::style::{self, GUTTER, ICON_GAP};
 /// How many repositories the recent list keeps.
 const KEEP: usize = 12;
 
-/// `$XDG_CONFIG_HOME/gitux/recent`, or `~/.config/gitux/recent`.
-/// `GITUX_CONFIG_DIR` names another folder for every file gitux keeps (a
-/// portable setup, or a run that mustn't touch the real ones).
+/// `recent` in gitux's config folder ([`crate::platform::config_dir`]):
+/// `~/.config/gitux` on Linux, `%APPDATA%\gitux` on Windows, or wherever
+/// `GITUX_CONFIG_DIR` says (a portable setup, or a run that mustn't touch the
+/// real ones).
 pub fn path() -> Option<PathBuf> {
-  if let Some(dir) = std::env::var_os("GITUX_CONFIG_DIR").filter(|d| !d.is_empty()) {
-    return Some(PathBuf::from(dir).join("recent"));
-  }
-  let base = std::env::var_os("XDG_CONFIG_HOME")
-    .map(PathBuf::from)
-    .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-  Some(base.join("gitux").join("recent"))
+  crate::platform::config_dir().map(|d| d.join("recent"))
 }
 
 pub fn load(path: &Path) -> Vec<PathBuf> {
@@ -101,16 +96,7 @@ impl State {
 
 /// `path` with the home directory written `~`.
 fn display(path: &Path) -> String {
-  match std::env::var_os("HOME").map(PathBuf::from) {
-    Some(home) if path.starts_with(&home) => format!(
-      "~/{}",
-      path
-        .strip_prefix(&home)
-        .map(|p| p.display().to_string())
-        .unwrap_or_default()
-    ),
-    _ => path.display().to_string()
-  }
+  crate::platform::tilde(path)
 }
 
 fn recent_row(s: &State, path: &Path) -> El {

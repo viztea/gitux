@@ -35,7 +35,7 @@ impl Tab {
   }
 }
 
-/// `$XDG_CONFIG_HOME/gitux/tabs`, or `~/.config/gitux/tabs`.
+/// `tabs` in gitux's config folder, beside `recent`.
 pub fn path() -> Option<PathBuf> {
   repos::path().and_then(|p| p.parent().map(|d| d.join("tabs")))
 }

@@ -142,11 +142,13 @@ pub fn gh_hosts() -> Vec<String> {
   let dir = std::env::var_os("GH_CONFIG_DIR")
     .map(std::path::PathBuf::from)
     .or_else(|| {
+      // gh keeps its files in `%AppData%\GitHub CLI` on Windows.
+      if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("GitHub CLI"));
+      }
       let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-          std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
-        })?;
+        .or_else(|| std::env::home_dir().map(|h| h.join(".config")))?;
       Some(base.join("gh"))
     });
   let Some(text) = dir.and_then(|d| std::fs::read_to_string(d.join("hosts.yml")).ok()) else {

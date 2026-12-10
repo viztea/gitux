@@ -34,6 +34,7 @@ mod operation;
 mod palette;
 mod patches;
 mod picks;
+mod platform;
 mod publish;
 mod rebase;
 mod reflog;
@@ -2483,6 +2484,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(unix)]
   fn an_unreadable_folder_does_not_stop_watching() {
     use std::os::unix::fs::PermissionsExt;
 

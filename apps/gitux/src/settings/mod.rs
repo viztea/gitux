@@ -38,7 +38,8 @@ use crate::State;
 pub const ZOOM_MIN: u32 = 70;
 pub const ZOOM_MAX: u32 = 200;
 
-/// `$XDG_CONFIG_HOME/gitux/settings.toml`, or `~/.config/gitux/settings.toml`.
+/// `settings.toml` in gitux's config folder (`~/.config/gitux` on Linux,
+/// `%APPDATA%\gitux` on Windows).
 pub fn path() -> Option<PathBuf> {
   crate::repos::path().and_then(|p| p.parent().map(|d| d.join("settings.toml")))
 }
@@ -599,7 +600,7 @@ impl State {
       &g.editor
     };
     let (program, args) = command_for(line, &full, true)
-      .unwrap_or_else(|| ("xdg-open".into(), vec![full.display().to_string()]));
+      .unwrap_or_else(|| crate::platform::opener(&full.display().to_string()));
     if let Err(e) = spawn(&program, &args, &root) {
       self.notice = Some(e);
     }
@@ -640,9 +641,11 @@ impl State {
 
 /// `path` with a leading `~` written out as the home folder.
 pub fn expand_home(path: &str) -> PathBuf {
-  match (path.strip_prefix("~"), std::env::var_os("HOME")) {
-    (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-      PathBuf::from(home).join(rest.trim_start_matches('/'))
+  match (path.strip_prefix("~"), crate::platform::home()) {
+    (Some(rest), Some(home))
+      if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') =>
+    {
+      home.join(rest.trim_start_matches(['/', '\\']))
     }
     _ => PathBuf::from(path)
   }
