@@ -11,6 +11,12 @@ draws on the GPU with [Rune](https://github.com/anomalyco/rune), and it uses you
 for everything that changes a repository, so hooks, signing, credentials and config behave
 as they do on the command line.
 
+> [!NOTE]
+> **Built with AI.** Most of gitux's code, tests and docs were written by an AI coding
+> assistant (Anthropic's Claude), working from its maintainer's direction and feedback. It's
+> tested, but it's young software: keep backups of anything important, and report what
+> breaks.
+
 ## Features
 
 **Local changes**
