@@ -761,7 +761,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         // Flush with the window's edges (past the traffic lights on a Mac).
         .pl(lead)
-        .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
         .child(tabs::strip(s, &k, &mut overlays));
     if mac {
         tab_row = tab_row.window_drag();

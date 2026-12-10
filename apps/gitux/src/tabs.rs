@@ -280,8 +280,6 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
 
 /// The narrowest a tab gets: tabs share the row equally down to this, then the row scrolls.
 const TAB_MIN_W: f32 = 120.0;
-/// The tab row's height, on its own row under the title bar.
-pub const STRIP_H: f32 = 28.0;
 
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
@@ -326,9 +324,9 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .align(rune::Align::Center)
         .grow(1.0)
         .min_w(0.0);
-    // A tab's box: rounded at the top, square where it stands on the bar's floor, the same
-    // size whether or not it is the active one. Only the fill, ink and top rule change.
-    let rule = el().absolute(0.0, 0.0).w_full().h(1.5).corners([4.0, 4.0, 0.0, 0.0]);
+    // A tab's box: square, flush with the window's top, the same size whether or not it is
+    // the active one. Only the fill, ink and top rule change.
+    let rule = el().absolute(0.0, 0.0).w_full().h(1.5);
     let tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
@@ -338,7 +336,6 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .min_w(TAB_MIN_W)
         .px(4.0)
         .gap(4.0)
-        .corners([4.0, 4.0, 0.0, 0.0])
         .items_center()
         .hover_group()
         .help(help)
@@ -379,7 +376,7 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     // it, and its ends fade where tabs run on past them.
     let scroller = row()
         .key("tab-scroll")
-        .h(STRIP_H)
+        .h(TAB_ROW_H)
         .grow(1.0)
         .min_w(0.0)
         .gap(1.0)
@@ -407,13 +404,13 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     row()
         .key("tab-strip")
         .w_full()
-        .h(STRIP_H)
+        .h(TAB_ROW_H)
         .gap(1.0)
         .items_end()
         .min_w(0.0)
         .child(scroller)
         // The + takes a tab-high cell of its own at the row's end, flush with the window.
-        .child(row().w(TAB_ROW_H + 8.0).h(TAB_ROW_H).center().corners([4.0, 4.0, 0.0, 0.0]).fill(style::panel()).child(pop.build(k, layer)))
+        .child(row().w(TAB_ROW_H + 8.0).h(TAB_ROW_H).center().fill(style::panel()).child(pop.build(k, layer)))
 }
 
 #[cfg(test)]
