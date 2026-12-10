@@ -2185,6 +2185,20 @@ mod tests {
     }
 
     #[test]
+    fn refresh_picks_up_what_changed_outside_gitux() {
+        let repo = Scratch::new("refresh");
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let before = rt.state.status.unstaged.len();
+        // Written behind gitux's back, with no watcher running.
+        std::fs::write(repo.0.join("from-the-cli.txt"), "hi\n").unwrap();
+        assert_eq!(rt.state.status.unstaged.len(), before);
+        press(&mut rt, "toolbar-refresh");
+        assert!(rt.state.status.unstaged.iter().any(|f| f.path == "from-the-cli.txt"));
+    }
+
+    #[test]
     fn a_few_tabs_share_the_row_equally() {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut s = here();

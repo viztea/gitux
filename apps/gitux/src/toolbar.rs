@@ -185,6 +185,10 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(el().grow(1.0).min_w(8.0))
             .child(progress)
             .child(fetched(s))
+            .child(icon_tool("toolbar-refresh", &icons::REFRESH, "Refresh: reread the repository (F5)").on_press(|s: &mut State| {
+                s.refresh();
+                s.forge_refresh();
+            }))
             .child(divider())
             .child(icon_tool("toolbar-terminal", &icons::TERMINAL, "Open in Terminal").on_press(|s: &mut State| s.open_terminal()))
             .child(icon_tool("toolbar-folder", &icons::OPEN, "Open in File Manager").on_press(|s: &mut State| s.open_in_app(".")))
