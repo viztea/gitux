@@ -80,7 +80,12 @@ jobs:
           cd /home/builder/target/dist
           rm -f gitux gitux.d
           rm -rf incremental
-          find deps .fingerprint build -maxdepth 1 \( -name 'gitux*' -o -name 'libgitux*' \) -exec rm -rf {} +
+          # Older Cargo keeps crates in deps and .fingerprint; newer Cargo gives
+          # each its own folder under build. Trim whichever there are.
+          for dir in deps .fingerprint build; do
+            [ -d "$dir" ] || continue
+            find "$dir" -mindepth 1 -maxdepth 1 \( -name 'gitux*' -o -name 'libgitux*' \) -exec rm -rf {} +
+          done
           du -sh /home/builder/target
 
       - name: Check the package
