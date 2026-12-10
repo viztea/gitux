@@ -229,6 +229,8 @@ struct State {
     widths: layout::Widths,
     /// Folded sidebar sections (`section:Branches`) and branch folders (`folder:feature`).
     folded: std::collections::HashSet<String>,
+    /// The tab last scrolled into view, and how many tabs there were then.
+    revealed_tab: Option<(usize, usize)>,
     /// The Local Changes trees last laid out, by list, with a fingerprint of what they were
     /// made from: a big working tree's folders are worked out again only when it changes.
     change_trees: std::cell::RefCell<Vec<ChangeTree>>,
@@ -719,10 +721,17 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// Each frame's poll: background results, the watcher, and the tab strip following the
+/// active tab.
+fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    let revealed = s.reveal_tab(tx);
+    s.poll() || revealed
+}
+
 fn main() {
     let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
-        poll: Some(|s: &mut State, _, _: &mut Tx| s.poll()),
+        poll: Some(poll_app),
         on_key: Some(on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
@@ -780,7 +789,7 @@ fn main() {
             }),
             ("tabs", |s| {
                 s.adopt_current_tab();
-                for name in ["rune", "site", "dotfiles"] {
+                for name in ["rune", "site", "dotfiles", "pulse", "3knock", "continuum", "kit", "coffer"] {
                     s.tabs.push(tabs::Tab::new(Path::new(&format!("/tmp/{name}"))));
                 }
             }),
@@ -1895,6 +1904,36 @@ mod tests {
             assert_eq!(rt.state.active_tab, i);
             assert_eq!(rects(&rt), before, "tab {i} active moves no tab");
         }
+    }
+
+    #[test]
+    fn too_many_tabs_scroll_and_keep_the_active_one_in_view() {
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = here();
+        s.tabs = (0..14).map(|i| tabs::Tab::new(Path::new(&format!("/tmp/gitux-many-{i}")))).collect();
+        s.active_tab = 13;
+        s.adopt_current_tab();
+        assert_eq!(s.active_tab, 14, "this repository is the last tab");
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.poll = Some(poll_app);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rect = |rt: &Runtime<State>, key: &str| {
+            rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect).expect(key)
+        };
+        let view_r = rect(&rt, "tab-scroll");
+        assert!(view_r[0] + view_r[2] <= 1100.0, "the strip stays inside the window");
+        let fetch = rect(&rt, "op:fetch");
+        assert!(fetch[0] >= 0.0 && fetch[0] + fetch[2] < view_r[0], "the toolbar's buttons keep their room");
+        let inside = |r: [f32; 4]| r[0] >= view_r[0] - 0.5 && r[0] + r[2] <= view_r[0] + view_r[2] + 0.5;
+        assert!(inside(rect(&rt, "tab:14")), "the active tab at the end is scrolled into view");
+        assert!(!inside(rect(&rt, "tab:0")), "the first tabs are scrolled off");
+        rt.update(|s, _| s.active_tab = 0);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(inside(rect(&rt, "tab:0")), "switching to the first tab scrolls back to it");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::{State, icons, repos, style};
 
 /// The tab row's height: the window's title bar.
 pub const TAB_H: f32 = 34.0;
-const TAB_ROW_H: f32 = 26.0;
+const TAB_ROW_H: f32 = 30.0;
 
 /// One open repository. The active tab's state is the app's `State` itself, so its `parked`
 /// is empty; a background tab keeps its state here once it has been shown.
@@ -76,6 +76,7 @@ impl State {
         self.waker = from.waker.take();
         self.widths = from.widths.clone();
         self.folded = from.folded.clone();
+        self.revealed_tab = from.revealed_tab;
     }
 
     /// Makes `next` the visible repository, parking the current one in tab `park` (when it
@@ -132,7 +133,6 @@ impl State {
     /// in a new tab after the current one (or in place of an empty window). A path that isn't
     /// in a repository leaves everything as it is and says why.
     pub(crate) fn open_repo(&mut self, path: &Path) {
-        self.tab_menu = false;
         self.tab_menu = false;
         let next = match Self::try_load(path) {
             Ok(s) => s,
@@ -256,6 +256,11 @@ fn summary(s: &State, i: usize, t: &Tab) -> (Option<String>, bool) {
     }
 }
 
+/// A tab's width bounds: wide enough to read as a tab, narrow enough that a long name
+/// truncates rather than crowding the others out.
+const TAB_MIN_W: f32 = 112.0;
+const TAB_MAX_W: f32 = 200.0;
+
 fn tab(s: &State, i: usize, t: &Tab) -> El {
     let on = i == s.active_tab;
     let (_, dirty) = summary(s, i, t);
@@ -280,39 +285,67 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .font(style::BODY)
         .color(if on { style::text() } else { style::dim() })
         .truncate()
-        .shrink()
-        .min_w(0.0)
-        .max_w(220.0);
-    // As wide as its name, whether or not it is the active one: only the fill and ink change.
+        .grow(1.0)
+        .min_w(0.0);
+    // A tab's box: rounded at the top, square where it stands on the bar's floor, the same
+    // size whether or not it is the active one. Only the fill, ink and top rule change.
+    let rule = el().absolute(0.0, 0.0).w_full().h(2.0).corners([5.0, 5.0, 0.0, 0.0]);
     let tab = row()
         .key(format!("tab:{i}"))
         .h(TAB_ROW_H)
-        .min_w(0.0)
-        .shrink()
+        .min_w(TAB_MIN_W)
+        .max_w(TAB_MAX_W)
         .pl(10.0)
-        .pr(4.0)
+        .pr(5.0)
         .gap(6.0)
-        .radius(4.0)
+        .corners([5.0, 5.0, 0.0, 0.0])
         .items_center()
         .hover_group()
         .help(t.root.display().to_string())
         .on_middle_press(move |s: &mut State, _| s.close_tab(i))
+        .child(rule.fill(if on { style::accent() } else { rune::Color::TRANSPARENT }))
         .child(words)
         .child(end);
     if on {
         tab.fill(style::raised())
     } else {
-        tab.hover(style::panel()).on_press(move |s: &mut State| s.switch_tab(i))
+        tab.fill(style::panel()).hover(style::raised().alpha(0.6)).on_press(move |s: &mut State| s.switch_tab(i))
     }
 }
 
-/// The tab row: one tab per open repository and a + that opens another. The row moves the
-/// window; `window_controls` sit at its right end.
+impl State {
+    /// Scrolls the tab strip to the active tab when it changed or tabs came or went, so a
+    /// tab opened or switched to off the strip's end comes into view. True when it scrolled.
+    pub(crate) fn reveal_tab(&mut self, tx: &mut rune::Tx) -> bool {
+        let now = (self.active_tab, self.tabs.len());
+        if self.tabs.is_empty() || self.revealed_tab == Some(now) {
+            return false;
+        }
+        self.revealed_tab = Some(now);
+        tx.scroll_into_view_in("tab-scroll", format!("tab:{}", self.active_tab));
+        true
+    }
+}
+
+/// The tab row: one tab per open repository, scrolling sideways when they don't fit, and a
+/// + after them that opens another.
 pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut tabs = row().key("tabs").h(TAB_H).pl(style::GAP).gap(2.0).items_center().min_w(0.0).shrink();
+    let mut tabs = row().key("tabs").h(TAB_H).gap(2.0).items_end();
     for (i, t) in s.tabs.iter().enumerate() {
         tabs = tabs.child(tab(s, i, t));
     }
+    // As wide as the tabs, down to nothing when the toolbar is short of room; the wheel turns
+    // it, and its ends fade where tabs run on past them.
+    let scroller = row()
+        .key("tab-scroll")
+        .h(TAB_H)
+        .min_w(0.0)
+        .shrink()
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(24.0)
+        .scroll_margin(24.0)
+        .child(tabs);
     let plus = style::icon_button(&rune_kit::glyphs::PLUS, "Open a repository in a new tab")
         .on_press(|s: &mut State| s.tab_menu = !s.tab_menu)
         .build(k)
@@ -328,7 +361,16 @@ pub fn strip(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.tab_menu {
         pop = pop.child(repos::body(s));
     }
-    tabs.child(col().child(pop.build(k, layer)))
+    row()
+        .key("tab-strip")
+        .h(TAB_H)
+        .pl(style::GAP)
+        .gap(4.0)
+        .items_center()
+        .min_w(0.0)
+        .shrink()
+        .child(scroller)
+        .child(col().child(pop.build(k, layer)))
 }
 
 #[cfg(test)]
