@@ -33,9 +33,8 @@ impl Column {
 use crate::style;
 use crate::{State, icons};
 
-/// Horizontal space per graph lane. Rows are all `ROW_H` tall, so the graph's slices meet edge
-/// to edge.
-const LANE_W: f32 = 14.0;
+// Horizontal space per graph lane comes from the settings (Appearance › Graph lane width).
+// Rows are all one height, so the graph's slices meet edge to edge.
 const DOT_R: f32 = 4.0;
 const MERGE_R: f32 = 3.0;
 const LINE_W: f32 = 2.0;
@@ -70,10 +69,11 @@ impl Sync {
     }
 }
 
-fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, row_h: f32) -> El {
+#[allow(clippy::too_many_arguments)]
+fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, row_h: f32, lane_w: f32) -> El {
     let g = g.clone();
     canvas_with(move |[_, h], _| {
-        let x = |col: usize| col as f32 * LANE_W + LANE_W / 2.0;
+        let x = |col: usize| col as f32 * lane_w + lane_w / 2.0;
         let mid = (h / 2.0).round();
         // An edge between two rows' centres is one cubic S-curve with its control points on the
         // row boundary; each row draws its half of it, split at the curve's midpoint.
@@ -121,7 +121,7 @@ fn graph_cell(g: &GraphRow, width: usize, head: bool, merge: bool, sync: Sync, r
             Sync::Pushed => disc(s, r, c),
         }
     })
-    .w(width.max(1) as f32 * LANE_W)
+    .w(width.max(1) as f32 * lane_w)
     .h(row_h)
 }
 
@@ -205,8 +205,30 @@ pub(crate) fn short_time(seconds: i64, now: &jiff::Zoned) -> String {
     t.to_zoned(now.time_zone().clone()).strftime("%-d %b %Y, %H:%M").to_string()
 }
 
-/// A commit's row: denser than the app's other lists, as Fork's history is.
-const ROW_H: f32 = 18.0;
+/// How long ago `seconds` was, as the list shows it with relative dates: `just now`,
+/// `5 minutes ago`, `3 hours ago`, `yesterday`, `4 days ago`, `2 months ago`, `3 years ago`.
+pub(crate) fn relative_time(seconds: i64, now: &jiff::Zoned) -> String {
+    let ago = now.timestamp().as_second() - seconds;
+    let plural = |n: i64, unit: &str| if n == 1 { format!("1 {unit} ago") } else { format!("{n} {unit}s ago") };
+    match ago {
+        i64::MIN..60 => "just now".into(),
+        60..3600 => plural(ago / 60, "minute"),
+        3600..86_400 => plural(ago / 3600, "hour"),
+        86_400..172_800 => "yesterday".into(),
+        172_800..2_592_000 => plural(ago / 86_400, "day"),
+        2_592_000..31_536_000 => plural(ago / 2_592_000, "month"),
+        _ => plural(ago / 31_536_000, "year"),
+    }
+}
+
+/// When a commit was made, in the format the settings pick.
+pub(crate) fn commit_time(s: &State, seconds: i64, now: &jiff::Zoned) -> String {
+    match s.settings.appearance.date_format {
+        crate::settings::DateFormat::Absolute => short_time(seconds, now),
+        crate::settings::DateFormat::Relative => relative_time(seconds, now),
+    }
+}
+
 
 /// Column widths; the description column takes the rest.
 const AUTHOR_W: f32 = 150.0;
@@ -298,7 +320,8 @@ fn row_key(id: &str) -> String {
 
 /// Commit `i`'s row, the `n`th shown.
 fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&str>, now: &jiff::Zoned, t: &tok::Theme) -> El {
-    let row_h = ROW_H;
+    let row_h = s.settings.appearance.density.row_height();
+    let lane_w = s.settings.appearance.lane_width;
     let c = &s.commits[i];
     let selected = s.selected == Some(i);
     let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
@@ -320,17 +343,17 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
     let r = table_row(row_h, |col| match col {
         // The graph only joins up when every row shows.
         Column::Graph => {
-            s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, sync, row_h))
+            s.graph.get(i).filter(|_| !filtered).map(|g| graph_cell(g, s.graph_width, is_head, merge, sync, row_h, lane_w))
         }
         Column::Description => desc.take(),
-        Column::Author => Some(
-            row()
-                .gap(style::ICON_GAP)
-                .items_center()
-                .child(avatar(&c.author, 14.0))
-                .child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()),
-        ),
-        Column::Date => Some(text(short_time(c.time, now)).font(style::BODY).color(dim).truncate()),
+        Column::Author => {
+            let mut cell = row().gap(style::ICON_GAP).items_center();
+            if s.settings.appearance.avatars {
+                cell = cell.child(avatar(&c.author, 14.0).key(format!("avatar:{}", c.id)));
+            }
+            Some(cell.child(text(c.author.clone()).font(style::BODY).color(dim).truncate().min_w(0.0).shrink()))
+        }
+        Column::Date => Some(text(commit_time(s, c.time, now)).key(format!("date:{}", c.id)).font(style::BODY).color(dim).truncate()),
         Column::Commit => {
             let id = text(c.short_id().to_string()).font(style::MONO).color(if selected { t.text } else { style::faint() }).truncate();
             // An arrow before the id says which way the commit has yet to travel.
@@ -379,8 +402,8 @@ pub fn view(s: &State, k: &rune_kit::Kit, t: &tok::Theme, layer: &mut Vec<El>) -
     let shown = s.visible();
     let filtered = shown.len() != s.commits.len();
     // A filtered list has no graph, so its column shrinks to a sliver.
-    let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * LANE_W };
-    let row_h = ROW_H;
+    let graph_w = if filtered { 0.0 } else { s.graph_width.max(1) as f32 * s.settings.appearance.lane_width };
+    let row_h = s.settings.appearance.density.row_height();
     let header = table_row(style::STRIP_H, |c| match c {
         Column::Graph => (!filtered).then(|| el().w(graph_w)),
         c => Some(head(c.name())),
@@ -465,6 +488,19 @@ mod tests {
         let at = |y, m, d, h| jiff::civil::datetime(y, m, d, h, 30, 0, 0).to_zoned(tz.clone()).expect("valid date").timestamp().as_second();
         assert_eq!(short_time(at(2026, 12, 8, 9), &now), "8 Dec 2026, 09:30");
         assert_eq!(short_time(at(2025, 3, 4, 10), &now), "4 Mar 2025, 10:30");
+    }
+
+    #[test]
+    fn relative_dates_count_back_from_now() {
+        let now = jiff::civil::datetime(2026, 12, 8, 15, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).expect("valid date");
+        let ago = |s: i64| relative_time(now.timestamp().as_second() - s, &now);
+        assert_eq!(ago(10), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(3 * 3600 + 5), "3 hours ago");
+        assert_eq!(ago(90_000), "yesterday");
+        assert_eq!(ago(5 * 86_400), "5 days ago");
+        assert_eq!(ago(65 * 86_400), "2 months ago");
+        assert_eq!(ago(800 * 86_400), "2 years ago");
     }
 
     #[test]

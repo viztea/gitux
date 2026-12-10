@@ -13,3 +13,5 @@ rune-kit.workspace = true
 gitux-git.workspace = true
 jiff.workspace = true
 notify = "8"
+serde = { version = "1", features = ["derive"] }
+toml = "1"

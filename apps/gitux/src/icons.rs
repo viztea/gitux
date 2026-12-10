@@ -79,4 +79,10 @@ glyph!(UNIFIED, "unified", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M4.5 5.5h8
 glyph!(SPLIT, "split", r#"<path d="M2.5 2.5h12v12h-12z"/><path d="M8.5 2.5v12"/><path d="M4.5 5.5h2"/><path d="M4.5 8.5h2"/><path d="M10.5 5.5h2"/><path d="M10.5 8.5h2"/><path d="M10.5 11.5h2"/>"#);
 glyph!(MORE, "more", r#"<circle cx="4.5" cy="8.5" r=".5"/><circle cx="8.5" cy="8.5" r=".5"/><circle cx="12.5" cy="8.5" r=".5"/>"#);
 glyph!(IGNORE, "ignore", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M4.5 12.5l8-8"/>"#);
-glyph!(SUBMODULE, "submodule", r#"<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5.5" y="5.5" width="5" height="5" rx="0.5"/>"#);
+glyph!(SETTINGS, "settings", r#"<path d="M2.5 4.5h3"/><path d="M8.5 4.5h5"/><circle cx="7" cy="4.5" r="1.5"/><path d="M2.5 8.5h7"/><path d="M12.5 8.5h1"/><circle cx="11" cy="8.5" r="1.5"/><path d="M2.5 12.5h1"/><path d="M6.5 12.5h7"/><circle cx="5" cy="12.5" r="1.5"/>"#);
+glyph!(APPEARANCE, "appearance", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M8.5 2.5v12"/><path d="M8.5 4.5h3.5"/><path d="M8.5 6.5h5"/><path d="M8.5 8.5h6"/><path d="M8.5 10.5h5"/><path d="M8.5 12.5h3.5"/>"#);
+glyph!(COMMIT, "commit", r#"<circle cx="8.5" cy="8.5" r="2.5"/><path d="M1.5 8.5h4.5"/><path d="M11 8.5h4.5"/>"#);
+glyph!(KEYBOARD, "keyboard", r#"<rect x="1.5" y="4.5" width="14" height="8" rx="1"/><path d="M4.5 7.5h.01"/><path d="M6.5 7.5h.01"/><path d="M8.5 7.5h.01"/><path d="M10.5 7.5h.01"/><path d="M12.5 7.5h.01"/><path d="M5.5 10.5h6"/>"#);
+glyph!(TERMINAL, "terminal", r#"<path d="M1.5 2.5h14v12h-14z"/><path d="M4.5 6.5l2 2-2 2"/><path d="M8.5 10.5h3.5"/>"#);
+glyph!(ADVANCED, "advanced", r#"<path d="M5.5 4.5l-4 4 4 4"/><path d="M11.5 4.5l4 4-4 4"/><path d="M9.5 3.5l-2 10"/>"#);
+glyph!(SUBMODULE,"submodule", r#"<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5.5" y="5.5" width="5" height="5" rx="0.5"/>"#);

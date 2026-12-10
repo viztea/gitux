@@ -339,7 +339,7 @@ impl State {
                 let target = if target.is_empty() { branch.clone() } else { target };
                 let set_upstream = !self.refs_info.tracking.contains_key(&branch);
                 let job = RemoteJob::Push { remote, branch, target, set_upstream, tags: p.tags, force_with_lease: p.force_with_lease };
-                if p.force_with_lease {
+                if p.force_with_lease && self.settings.general.confirm_force_push {
                     self.refs_ui.popover = None;
                     self.confirm = Some(Confirm::Refs(RefConfirm::ForcePush(job)));
                     return;

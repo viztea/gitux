@@ -208,6 +208,9 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .item(MenuItem::new("Drop Stash…").key("menu:stash-drop").danger_glyph(&crate::icons::TRASH).on_select(move |s: &mut State| {
             s.stash_menu = None;
             s.confirm = Some(Confirm::DropStash(dropped.clone()));
+            if !s.settings.general.confirm_drop_stash {
+                s.confirmed();
+            }
         }))
         .on_close(|s: &mut State| s.stash_menu = None)
         .build(k, layer)
@@ -358,9 +361,14 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             refs = branches(s, refs, k, t, layer);
         }
     }
-    refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
+    // Which sections show at all is a setting (Appearance › Sidebar).
+    let shown = &s.settings.appearance.sidebar;
+    if shown.remotes {
+        refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
+    }
     let stashes: Vec<_> = s.stashes.iter().filter(|st| shows(s, &st.message)).collect();
-    if !s.stashes.is_empty()
+    if shown.stashes
+        && !s.stashes.is_empty()
         && let Some((head, open)) = section("Stashes", stashes.len())
     {
         refs = refs.child(head);
@@ -374,7 +382,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         .iter()
         .filter(|w| shows(s, &w.path.to_string_lossy()) || w.branch.as_deref().is_some_and(|b| shows(s, b)))
         .collect();
-    if s.worktrees.len() > 1
+    if shown.worktrees
+        && s.worktrees.len() > 1
         && let Some((head, open)) = section("Worktrees", worktrees.len())
     {
         refs = refs.child(head);
@@ -383,7 +392,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         }
     }
     let submodules: Vec<_> = s.submodules.iter().filter(|m| shows(s, &m.path)).collect();
-    if !s.submodules.is_empty()
+    if shown.submodules
+        && !s.submodules.is_empty()
         && let Some((head, open)) = section("Submodules", submodules.len())
     {
         refs = refs.child(head);
@@ -392,7 +402,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         }
     }
     let tags: Vec<_> = s.tags.iter().filter(|t| shows(s, t)).collect();
-    if !s.tags.is_empty()
+    if shown.tags
+        && !s.tags.is_empty()
         && let Some((head, open)) = section("Tags", tags.len())
     {
         refs = refs.child(head);

@@ -76,12 +76,6 @@ pub(crate) struct Widths {
     commit: f32,
     /// File lists show folders as a tree rather than a flat list.
     pub(crate) tree: bool,
-    /// Diffs wrap long lines.
-    pub(crate) wrap: bool,
-    /// Diffs ignore changes in leading and trailing whitespace.
-    pub(crate) ignore_ws: bool,
-    /// Unchanged lines diffs keep around each change.
-    pub(crate) context: u32,
     path: Option<PathBuf>,
 }
 
@@ -95,9 +89,6 @@ impl Default for Widths {
             staged: Pane::Staged.default_width(),
             commit: Pane::Commit.default_width(),
             tree: false,
-            wrap: false,
-            ignore_ws: false,
-            context: 3,
             path: None,
         }
     }
@@ -140,26 +131,11 @@ impl Widths {
     fn parse(&mut self, body: &str) {
         for line in body.lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
-            match name.trim() {
-                "tree" => {
-                    self.tree = value.trim() == "1";
-                    continue;
-                }
-                "wrap" => {
-                    self.wrap = value.trim() == "1";
-                    continue;
-                }
-                "ws" => {
-                    self.ignore_ws = value.trim() == "1";
-                    continue;
-                }
-                "context" => {
-                    if let Ok(n) = value.trim().parse::<u32>() {
-                        self.context = n.min(1000);
-                    }
-                    continue;
-                }
-                _ => {}
+            // The diff's wrap, whitespace and context used to be kept here too; they live in
+            // the settings now, and old lines for them are skipped.
+            if name.trim() == "tree" {
+                self.tree = value.trim() == "1";
+                continue;
             }
             let Some(p) = Pane::ALL.into_iter().find(|p| p.name() == name.trim()) else { continue };
             if let Ok(v) = value.trim().parse::<f32>() {
@@ -171,7 +147,6 @@ impl Widths {
     fn to_text(&self) -> String {
         let mut out: String = Pane::ALL.iter().map(|p| format!("{}={}\n", p.name(), self.get(*p))).collect();
         out.push_str(if self.tree { "tree=1\n" } else { "tree=0\n" });
-        out.push_str(&format!("wrap={}\nws={}\ncontext={}\n", u8::from(self.wrap), u8::from(self.ignore_ws), self.context));
         out
     }
 

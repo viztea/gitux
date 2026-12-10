@@ -30,13 +30,17 @@ pub(crate) fn join_message(summary: &str, body: &str) -> String {
     if body.is_empty() { summary.to_string() } else { format!("{summary}\n\n{body}") }
 }
 
-/// The summary line's length past which git tools start cutting it.
-const SUMMARY_MAX: usize = 72;
-
 impl State {
     /// The commit box's whole message.
     pub(crate) fn message_text(&self) -> String {
         join_message(&self.commit_message.text, &self.commit_body.text)
+    }
+
+    /// The message to commit: the commit box's, its description wrapped at the column the
+    /// settings give (Commit › Wrap at column).
+    pub(crate) fn message_to_commit(&self) -> String {
+        let body = crate::settings::wrap_body(&self.commit_body.text, self.settings.commit.body_wrap);
+        join_message(&self.commit_message.text, &body)
     }
 
     /// Fills the commit box with `msg`.
@@ -189,7 +193,7 @@ impl State {
     /// Commits what's staged with the message in the commit box, then clears it. When amending,
     /// replaces HEAD instead, so nothing staged is fine: that just rewords it.
     pub(crate) fn commit(&mut self) {
-        let message = self.message_text();
+        let message = self.message_to_commit();
         if self.commit_message.text.trim().is_empty() {
             self.notice = Some("Write a commit message first.".into());
             return;
@@ -234,6 +238,9 @@ impl State {
             self.status.unstaged.iter().filter(|f| targets.as_ref().is_none_or(|t| t.contains(&f.path))).cloned().collect();
         if !files.is_empty() {
             self.confirm = Some(Confirm::Discard(files));
+            if !self.settings.general.confirm_discard {
+                self.confirmed();
+            }
         }
     }
 }
@@ -462,11 +469,13 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .on_edit(|s: &mut State| &mut s.commit_body)
         .on_key_preview(commit_keys);
     let used = s.commit_message.text.chars().count();
+    // The summary's length guide is a setting (Commit › Summary length).
+    let guide = s.settings.commit.summary_guide as usize;
     let length = text(if used == 0 { String::new() } else { used.to_string() })
         .key("commit-length")
         .font(style::MONO_SMALL)
-        .color(if used > SUMMARY_MAX { oklch(0.78, 0.15, 75.0) } else { style::faint() })
-        .help(format!("Summaries read best under {SUMMARY_MAX} characters"));
+        .color(if used > guide { oklch(0.78, 0.15, 75.0) } else { style::faint() })
+        .help(format!("Summaries read best under {guide} characters"));
     let staged = s.status.staged.len();
     let label = match (s.amend, staged) {
         (true, _) => "Amend Last Commit".to_string(),

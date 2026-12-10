@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use gitux_git::{RemoteOp, Side};
-use rune::{Chord, El, FileDialogOptions, Key, KeyEvent, Mods, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{Chord, El, Key, KeyEvent, Mods, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Dialog, Kit};
 
 use crate::style::{self, GUTTER, ICON_GAP, ROW_H};
@@ -51,13 +51,15 @@ pub const BUILTIN: &[Command] = &[
     Command { id: "view.history", title: "Show all commits", keys: Some("mod+2"), run: |s, _| s.set_page(Page::History) },
     Command { id: "view.search", title: "Search commits", keys: Some("mod+f"), run: focus_search },
     Command { id: "view.quick-open", title: "Go to branch, tag or commit…", keys: Some("mod+p"), run: |s, _| s.palette.open(Mode::Quick) },
-    Command { id: "repo.open", title: "Open repository…", keys: Some("mod+o"), run: |_, tx| pick_repo(tx) },
+    Command { id: "repo.open", title: "Open repository…", keys: Some("mod+o"), run: pick_repo },
     Command { id: "repo.refresh", title: "Refresh", keys: Some("f5"), run: |s, _| s.refresh() },
     Command { id: "changes.stage-all", title: "Stage all changes", keys: None, run: |s, _| on_changes(s, |s| s.stage_all(Side::Unstaged)) },
     Command { id: "changes.unstage-all", title: "Unstage all changes", keys: None, run: |s, _| on_changes(s, |s| s.stage_all(Side::Staged)) },
     Command { id: "changes.commit", title: "Commit staged changes", keys: None, run: |s, _| on_changes(s, State::commit) },
     Command { id: "changes.amend", title: "Toggle amend last commit", keys: None, run: |s, _| on_changes(s, State::toggle_amend) },
     Command { id: "help.shortcuts", title: "Keyboard shortcuts", keys: Some("?"), run: |s, _| s.palette.open(Mode::Shortcuts) },
+    Command { id: "app.settings", title: "Settings…", keys: Some("mod+comma"), run: |s, _| toggle_settings(s) },
+    Command { id: "repo.terminal", title: "Open in terminal", keys: None, run: |s, _| s.open_terminal() },
 ];
 
 /// Every command table, in palette order. Append a feature's table here.
@@ -128,9 +130,19 @@ fn on_changes(s: &mut State, f: fn(&mut State)) {
     f(s);
 }
 
-/// The system folder picker; the folder picked opens as the repository.
-pub(crate) fn pick_repo(tx: &mut Tx) {
-    tx.open_folder(FileDialogOptions::new(), |s: &mut State, picked, _| match picked {
+/// Opens the Settings dialog, or closes it when it is open.
+fn toggle_settings(s: &mut State) {
+    if s.prefs.is_some() {
+        s.close_settings();
+    } else {
+        s.open_settings(None);
+    }
+}
+
+/// The system folder picker, starting in the settings' repositories folder; the folder picked
+/// opens as the repository.
+pub(crate) fn pick_repo(s: &mut State, tx: &mut Tx) {
+    tx.open_folder(s.repo_picker_options(), |s: &mut State, picked, _| match picked {
         Ok(Some(dir)) => s.open_repo(&dir),
         Ok(None) => {}
         Err(e) => s.notice = Some(format!("Couldn't open the folder picker: {}", e.0)),
@@ -226,7 +238,7 @@ fn rank(query: &str, items: Vec<(Item, String)>) -> Vec<Item> {
     scored.into_iter().map(|(_, _, i)| i).collect()
 }
 
-fn chord_label(spec: &str) -> String {
+pub(crate) fn chord_label(spec: &str) -> String {
     Chord::parse(spec).map(|c| c.label()).unwrap_or_else(|_| spec.to_string())
 }
 
@@ -237,7 +249,7 @@ fn command_items(s: &State) -> Vec<(Item, String)> {
             let item = Item {
                 key: format!("palette:{}", c.id),
                 title: c.title.to_string(),
-                hint: c.keys.map(chord_label),
+                hint: s.settings.keys_for(c.id, c.keys).map(chord_label),
                 icon: None,
                 run: Rc::new(run),
             };
@@ -339,6 +351,8 @@ impl State {
             self.palette.close();
         } else if self.confirm.is_some() {
             self.confirm = None;
+        } else if self.prefs.is_some() {
+            self.close_settings();
         } else if self.ignore.is_some() {
             self.ignore = None;
         } else if self.diff_context_menu {
@@ -393,7 +407,11 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.confirm.is_some() {
         return false;
     }
-    let Some(c) = commands().find(|c| c.keys.is_some_and(is)) else { return false };
+    let Some(c) = commands().find(|c| s.settings.keys_for(c.id, c.keys).is_some_and(is)) else { return false };
+    // Behind the Settings dialog only its own shortcut works.
+    if s.prefs.is_some() && c.id != "app.settings" {
+        return false;
+    }
     if s.palette.mode.is_some() && c.id != "help.shortcuts" {
         s.palette.close();
     }
@@ -472,14 +490,15 @@ fn list_view(s: &State) -> El {
 }
 
 /// Every shortcut, from the tables and `OTHER_KEYS`.
-fn shortcut_rows() -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> =
-        commands().filter_map(|c| c.keys.map(|k| (c.title.trim_end_matches('…').to_string(), chord_label(k)))).collect();
+fn shortcut_rows(s: &State) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = commands()
+        .filter_map(|c| s.settings.keys_for(c.id, c.keys).map(|k| (c.title.trim_end_matches('…').to_string(), chord_label(k))))
+        .collect();
     rows.extend(OTHER_KEYS.iter().map(|(t, keys)| (t.to_string(), keys.iter().map(|k| chord_label(k)).collect::<Vec<_>>().join(" "))));
     rows
 }
 
-fn shortcuts_view(k: &Kit) -> El {
+fn shortcuts_view(s: &State, k: &Kit) -> El {
     let close = style::icon_button(&icons::CLOSE, "Close").on_press(|s: &mut State| s.palette.close()).build(k).key("shortcuts-close");
     let header = row()
         .w_full()
@@ -490,7 +509,7 @@ fn shortcuts_view(k: &Kit) -> El {
         .child(el().grow(1.0).child(style::label("Keyboard shortcuts")))
         .child(close);
     let mut list = col().key("shortcuts").w_full().py(style::GAP);
-    for (title, keys) in shortcut_rows() {
+    for (title, keys) in shortcut_rows(s) {
         list = list.child(
             row()
                 .w_full()
@@ -510,7 +529,7 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(mode) = s.palette.mode else { return };
     let dialog = match mode {
         Mode::Commands | Mode::Quick => Dialog::new("palette-dialog", "Command palette").header(false).child(list_view(s)),
-        Mode::Shortcuts => Dialog::new("shortcuts-dialog", "Keyboard shortcuts").header(false).child(shortcuts_view(k)),
+        Mode::Shortcuts => Dialog::new("shortcuts-dialog", "Keyboard shortcuts").header(false).child(shortcuts_view(s, k)),
     };
     dialog
         .width(560.0)
@@ -752,7 +771,7 @@ mod tests {
         key(&mut rt, Key::Text("?".into()));
         assert_eq!(rt.state.palette.mode, Some(Mode::Shortcuts));
         assert!(rt.find("shortcuts").is_some());
-        assert!(shortcut_rows().iter().any(|(t, k)| t == "Fetch" && k.contains('F')));
+        assert!(shortcut_rows(&rt.state).iter().any(|(t, k)| t == "Fetch" && k.contains('F')));
         key(&mut rt, Key::Escape);
         assert_eq!(rt.state.palette.mode, None);
         assert!(rt.find("shortcuts").is_none());

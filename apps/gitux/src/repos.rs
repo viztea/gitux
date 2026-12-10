@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rune::{El, FileDialogOptions, Tx, col, el, row, text};
+use rune::{El, col, el, row, text};
 
 use crate::style::{self, GUTTER, ICON_GAP};
 use crate::State;
@@ -12,8 +12,13 @@ use crate::State;
 /// How many repositories the recent list keeps.
 const KEEP: usize = 12;
 
-/// `$XDG_CONFIG_HOME/gitux/recent`, or `~/.config/gitux/recent`.
+/// `$XDG_CONFIG_HOME/gitux/recent`, or `~/.config/gitux/recent`. `GITUX_CONFIG_DIR` names
+/// another folder for every file gitux keeps (a portable setup, or a run that mustn't touch
+/// the real ones).
 pub fn path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("GITUX_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir).join("recent"));
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
@@ -89,13 +94,7 @@ pub(crate) fn body(s: &State) -> El {
         .px(GUTTER)
         .gap(ICON_GAP)
         .items_center()
-        .on_press_tx(|_: &mut State, tx: &mut Tx| {
-            tx.open_folder(FileDialogOptions::new(), |s: &mut State, picked, _| match picked {
-                Ok(Some(dir)) => s.open_repo(&dir),
-                Ok(None) => {}
-                Err(e) => s.notice = Some(format!("Couldn't open the folder picker: {}", e.0)),
-            });
-        })
+        .on_press_tx(crate::palette::pick_repo)
         .child(style::glyph(&rune_kit::glyphs::FOLDER_OPEN, style::accent()))
         .child(text("Open Repository…").font(style::BODY).color(style::text()));
     let mut list = col().key("recent-list").w_full();

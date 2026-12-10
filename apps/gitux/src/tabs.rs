@@ -77,6 +77,10 @@ impl State {
         self.widths = from.widths.clone();
         self.folded = from.folded.clone();
         self.revealed_tab = from.revealed_tab;
+        self.settings = std::mem::take(&mut from.settings);
+        self.settings_path = from.settings_path.take();
+        self.prefs = from.prefs.take();
+        self.prefs_section = from.prefs_section;
     }
 
     /// Makes `next` the visible repository, parking the current one in tab `park` (when it
@@ -107,6 +111,15 @@ impl State {
         }
         self.refresh();
         self.save_tabs();
+        // A repository opening (rather than a tab coming back) fetches when the settings say.
+        if self.last_fetch.is_none() {
+            self.seed_from_settings();
+            if self.settings.git.fetch_on_open {
+                self.fetch_in_background();
+            } else {
+                self.last_fetch = Some(std::time::Instant::now());
+            }
+        }
     }
 
     /// Switches to tab `i`, restoring it as it was left, or loading it the first time.

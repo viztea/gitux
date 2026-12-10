@@ -270,7 +270,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
     // discarded on their own.
     let picked = if s.page == crate::Page::Changes { s.selected_changes() } else { 0 };
     let side = s.selected_change.as_ref().map(|(side, _)| *side);
-    if picked > 0 && s.widths.ignore_ws {
+    if picked > 0 && s.settings.diff.ignore_whitespace {
         bar = bar.child(text("Turn off Ignore whitespace to stage lines").font(style::SMALL).color(style::faint()).truncate().min_w(0.0).shrink());
     } else if picked > 0 {
         let lines = if picked == 1 { "1 line".to_string() } else { format!("{picked} lines") };

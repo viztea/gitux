@@ -33,11 +33,35 @@ pub(crate) fn is_image(path: &str) -> bool {
 }
 
 /// The diff's colours: the kit's, with the changed words inside a changed line in a clearly
-/// stronger tint of the line's own, so a small edit in a long line stands out.
-pub(crate) fn look(k: &Kit) -> DiffLook {
-    DiffLook::from_kit(k)
-        .added(oklch(0.22, 0.045, 150.0), oklch(0.26, 0.06, 150.0), oklch(0.36, 0.10, 150.0))
-        .removed(oklch(0.215, 0.045, 25.0), oklch(0.255, 0.06, 25.0), oklch(0.35, 0.11, 25.0))
+/// stronger tint of the line's own, so a small edit in a long line stands out. Without `words`
+/// (Diff › Changed words off) the words take the line's own tint.
+pub(crate) fn look(k: &Kit, words: bool) -> DiffLook {
+    let (add, del) = (oklch(0.22, 0.045, 150.0), oklch(0.215, 0.045, 25.0));
+    let add_word = if words { oklch(0.36, 0.10, 150.0) } else { add };
+    let del_word = if words { oklch(0.35, 0.11, 25.0) } else { del };
+    DiffLook::from_kit(k).added(add, oklch(0.26, 0.06, 150.0), add_word).removed(del, oklch(0.255, 0.06, 25.0), del_word)
+}
+
+/// The byte ranges of `line` to mark when showing whitespace: each tab, and the run of spaces
+/// and tabs it ends in.
+pub(crate) fn whitespace_marks(line: &str) -> Vec<std::ops::Range<usize>> {
+    let trimmed = line.trim_end_matches([' ', '\t', '\n', '\r']).len();
+    let body = line.trim_end_matches(['\n', '\r']).len();
+    let mut out: Vec<_> = line[..trimmed].match_indices('\t').map(|(i, _)| i..i + 1).collect();
+    if trimmed < body {
+        out.push(trimmed..body);
+    }
+    out
+}
+
+/// Families named in the settings, kept for the app's life as a font family must be.
+fn family_named(name: &str) -> rune::Family {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let leaked = *names.entry(name.to_string()).or_insert_with(|| Box::leak(format!("{name}, ui-monospace").into_boxed_str()));
+    rune::Family::Named(leaked)
 }
 
 /// Folded unchanged lines draw as a quiet separator with buttons that open twenty lines toward
@@ -101,8 +125,16 @@ pub(crate) fn change_starts(d: &FileDiff) -> Vec<LineRef> {
 }
 
 impl State {
+    /// The diffs' code face: the family and size from Appearance › Code.
+    pub(crate) fn code_font(&self) -> rune::TextStyle {
+        let a = &self.settings.appearance;
+        let name = a.code_font.trim();
+        let family = if name.is_empty() { style::MONO.family } else { family_named(name) };
+        rune::TextStyle { size: a.code_size, line_height: (a.code_size * 1.565).round(), family, ..style::MONO }
+    }
+
     pub(crate) fn diff_options(&self) -> DiffOptions {
-        DiffOptions::new().context(self.widths.context).ignore_edge_whitespace(self.widths.ignore_ws)
+        DiffOptions::new().context(self.settings.diff.context).ignore_edge_whitespace(self.settings.diff.ignore_whitespace)
     }
 
     /// Builds the diff again from the file versions it was read from, with the current options.
@@ -110,7 +142,7 @@ impl State {
         let opts = self.diff_options();
         for w in [Which::Commit, Which::File] {
             let files: Vec<_> = self.source_of(w).map(|(c, v)| crate::lines::file_diff(c, v, opts)).into_iter().collect();
-            let wrap = self.widths.wrap;
+            let wrap = self.settings.diff.wrap;
             let d = self.diff_of_mut(w);
             d.set_files(files);
             d.set_wrap(wrap);
@@ -173,25 +205,16 @@ impl State {
     }
 
     pub(crate) fn toggle_wrap(&mut self) {
-        self.widths.wrap = !self.widths.wrap;
-        self.widths.save();
-        self.diff.set_wrap(self.widths.wrap);
-        self.file_view.diff.set_wrap(self.widths.wrap);
+        self.change_settings(|st| st.diff.wrap = !st.diff.wrap);
     }
 
     pub(crate) fn toggle_ignore_ws(&mut self) {
-        self.widths.ignore_ws = !self.widths.ignore_ws;
-        self.widths.save();
-        self.diff.set_selection(None);
-        self.file_view.diff.set_selection(None);
-        self.rebuild_diff();
+        self.change_settings(|st| st.diff.ignore_whitespace = !st.diff.ignore_whitespace);
     }
 
     pub(crate) fn set_context(&mut self, n: u32) {
         self.diff_context_menu = false;
-        self.widths.context = n;
-        self.widths.save();
-        self.rebuild_diff();
+        self.change_settings(|st| st.diff.context = n);
     }
 
     /// Scrolls to the next (`step` 1) or previous (-1) run of changes, wrapping round.
@@ -216,19 +239,6 @@ impl State {
     pub(crate) fn copy_selected_lines(&mut self, tx: &mut Tx) {
         if let Some(t) = self.diff_of(self.active_diff()).selected_text() {
             tx.copy(t);
-        }
-    }
-
-    /// Opens `path` (relative to the repository) in the desktop's app for it.
-    pub(crate) fn open_in_app(&mut self, path: &str) {
-        let Some(repo) = &self.repo else { return };
-        let full = repo.root().join(path);
-        if !full.exists() {
-            self.notice = Some(format!("{path} isn't in the working tree"));
-            return;
-        }
-        if let Err(e) = std::process::Command::new("xdg-open").arg(&full).spawn() {
-            self.notice = Some(format!("Couldn't open {path}: {e}"));
         }
     }
 }
@@ -282,8 +292,8 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(toggle("diff-next", &icons::NEXT_CHANGE, "Next change (F7)", false).on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(1, tx)))
             .child(divider());
     }
-    let wrap = toggle("diff-wrap", &icons::WRAP, "Wrap long lines", s.widths.wrap).on_press(|s: &mut State| s.toggle_wrap());
-    let ws = toggle("diff-ws", &icons::WHITESPACE, "Ignore whitespace at the start and end of lines", s.widths.ignore_ws)
+    let wrap = toggle("diff-wrap", &icons::WRAP, "Wrap long lines", s.settings.diff.wrap).on_press(|s: &mut State| s.toggle_wrap());
+    let ws = toggle("diff-ws", &icons::WHITESPACE, "Ignore whitespace at the start and end of lines", s.settings.diff.ignore_whitespace)
         .on_press(|s: &mut State| s.toggle_ignore_ws());
     let ctx_button = row()
         .key("diff-context")
@@ -296,7 +306,7 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .hover(style::raised())
         .paint_contained_self()
         .child(rune::icon(&icons::UNFOLD, style::ICON).color(style::dim()))
-        .child(text(s.widths.context.to_string()).font(style::MONO_SMALL).color(style::dim()))
+        .child(text(s.settings.diff.context.to_string()).font(style::MONO_SMALL).color(style::dim()))
         .on_press(|s: &mut State| s.diff_context_menu = !s.diff_context_menu);
     let ctx_button = if s.diff_context_menu { ctx_button.fill(style::raised()) } else { ctx_button };
     let mut pop = Popover::new("diff-context-popover")
@@ -311,7 +321,7 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         let mut list = col().w_full().padding(4.0);
         list = list.child(row().h(style::ROW_H).px(8.0).items_center().child(style::label("Context lines")));
         for n in CONTEXTS {
-            let on = s.widths.context == n;
+            let on = s.settings.diff.context == n;
             let mark = if on {
                 rune::icon(&rune_kit::glyphs::CHECK_SMALL, style::ICON).color(style::text())
             } else {
@@ -416,6 +426,9 @@ pub(crate) fn view(s: &State, k: &Kit, w: Which) -> El {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&c.path, &c.from).hash(&mut h);
+        // How it draws, too: rows are memoised, so a new look starts fresh.
+        let a = &s.settings.appearance;
+        (s.settings.diff.word_diff, s.settings.diff.show_whitespace, &a.code_font, a.code_size.to_bits()).hash(&mut h);
         match w {
             Which::Commit => {
                 s.selected_change.as_ref().map(|(side, _)| *side as u8).hash(&mut h);
@@ -440,9 +453,18 @@ fn diff_view(s: &State, k: &Kit, w: Which) -> El {
         Which::File => rune_kit::diff::DiffView::new(|s: &State| &s.file_view.diff, |s: &mut State| &mut s.file_view.diff)
             .file_header(|s: &State, i, c| file_header(s, Which::File, i, c)),
     };
-    v.code_font(rune::TextStyle { line_height: 18.0, ..style::MONO })
+    let v = if s.settings.diff.show_whitespace {
+        let ink = style::faint().alpha(0.30);
+        v.text_highlights(move |s: &State, file, at| {
+            let line = s.diff_of(w).line_text(file, at).unwrap_or_default();
+            whitespace_marks(line).into_iter().map(|r| rune::TextHighlight::new(r, ink)).collect()
+        })
+    } else {
+        v
+    };
+    v.code_font(s.code_font())
         .header_height(style::STRIP_H)
-        .look(look(k))
+        .look(look(k, s.settings.diff.word_diff))
         .fold_row(FOLD)
         .labels(labels(s, w))
         .scroll_bar_styled(style::scroll_bar_style())
