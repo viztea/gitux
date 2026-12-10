@@ -233,15 +233,18 @@ pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option
     }
     let [history, blame] = menu_items(path);
     let mut menu = context_menu(format!("file-menu:{key}"), item, point);
+    // On a selection of several files, the working-tree actions take them all.
+    let n = side.map_or(1, |sd| s.targets(sd, path).len());
+    let files = |verb: &str| if n > 1 { format!("{verb} {n} Files") } else { verb.to_string() };
     match side {
         Some(gitux_git::Side::Unstaged) => {
             let (a, b) = (path.to_owned(), path.to_owned());
             menu = menu
-                .item(MenuItem::new("Stage").key("menu:stage").glyph(&crate::icons::STAGE).on_select(move |s: &mut State| {
+                .item(MenuItem::new(files("Stage")).key("menu:stage").glyph(&crate::icons::STAGE).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.toggle_stage(gitux_git::Side::Unstaged, &a);
                 }))
-                .item(MenuItem::new("Discard Changes…").key("menu:discard").danger_glyph(&crate::icons::DISCARD).on_select(move |s: &mut State| {
+                .item(MenuItem::new(if n > 1 { format!("Discard {n} Files…") } else { "Discard Changes…".into() }).key("menu:discard").danger_glyph(&crate::icons::DISCARD).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.ask_discard(Some(&b));
                 }))
@@ -250,7 +253,7 @@ pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option
         Some(gitux_git::Side::Staged) => {
             let a = path.to_owned();
             menu = menu
-                .item(MenuItem::new("Unstage").key("menu:unstage").glyph(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
+                .item(MenuItem::new(files("Unstage")).key("menu:unstage").glyph(&crate::icons::UNSTAGE).on_select(move |s: &mut State| {
                     s.file_view.menu = None;
                     s.toggle_stage(gitux_git::Side::Staged, &a);
                 }))

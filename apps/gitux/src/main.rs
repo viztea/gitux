@@ -160,8 +160,11 @@ struct State {
     ignore: Option<ignore::IgnoreDialog>,
     /// The working copy's changes.
     status: Status,
-    /// The change shown on the Local Changes page.
+    /// The change shown on the Local Changes page: the anchor of the selection.
     selected_change: Option<(Side, String)>,
+    /// Every file selected in `selected_change`'s list, the anchor too: Ctrl-click adds and
+    /// removes one, Shift-click takes the run from the anchor.
+    picked: Vec<String>,
     commit_message: TextEdit,
     /// The commit message's description, under the summary line in `commit_message`.
     commit_body: TextEdit,
@@ -458,11 +461,24 @@ impl State {
             }
         }
         if self.page == Page::Changes {
+            // The selection keeps the files still on its side; the anchor moves to one of
+            // them when its own file left.
             match self.selected_change.take() {
-                Some((side, path)) if self.status.side(side).iter().any(|f| f.path == path) => {
-                    self.select_change(side, &path);
+                Some((side, path)) => {
+                    let here = |p: &String| self.status.side(side).iter().any(|f| &f.path == p);
+                    let keep: Vec<String> = self.picked.iter().filter(|p| here(p)).cloned().collect();
+                    let anchor = if here(&path) { Some(path) } else { keep.first().cloned() };
+                    match anchor {
+                        Some(a) => {
+                            self.select_change(side, &a);
+                            if keep.contains(&a) {
+                                self.picked = keep;
+                            }
+                        }
+                        None => self.clear_diff(),
+                    }
                 }
-                _ => self.clear_diff(),
+                None => self.clear_diff(),
             }
         }
     }
@@ -964,7 +980,7 @@ mod tests {
     }
 
     /// Frames the window still wants after clicking `key`: with motion off, a click lands
-    /// within a frame or two instead of a 0.3 s spring.
+    /// within a few frames instead of a 0.3 s spring.
     fn frames_after_click(rt: &mut Runtime<State>, key: &str) -> usize {
         let (x, y) = rt.find(key).unwrap();
         rt.pointer_down(x, y);
@@ -1010,7 +1026,9 @@ mod tests {
         rt.frame(0.0);
         for key in ["nav:changes".to_owned(), "nav:history".to_owned(), format!("commit:{first}")] {
             let n = frames_after_click(&mut rt, &key);
-            assert!(n <= 3, "{key} kept animating for {n} frames");
+            // A spring runs ~18 frames; a virtual list mounting its rows and its scroll bar
+            // measuring them take a few, more for a longer first diff.
+            assert!(n <= 5, "{key} kept animating for {n} frames");
         }
     }
 
@@ -1123,6 +1141,68 @@ mod tests {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.0).ok();
         }
+    }
+
+    #[test]
+    fn several_working_tree_files_select_and_stage_together() {
+        let repo = Scratch::new("multi");
+        for name in ["b.txt", "c.txt", "d.txt"] {
+            std::fs::write(repo.0.join(name), "x\n").unwrap();
+        }
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(State::load(repo.0.clone()), view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        press(&mut rt, "nav:changes");
+        let names = |v: &[String]| v.join(" ");
+        let (plain, ctrl, shift) =
+            (rune::Mods::default(), rune::Mods { ctrl: true, cmd: true, ..Default::default() }, rune::Mods { shift: true, ..Default::default() });
+
+        press(&mut rt, "unstaged:a.txt");
+        rt.update(|s, _| s.click_change(Side::Unstaged, "c.txt", shift));
+        assert_eq!(names(&rt.state.targets(Side::Unstaged, "b.txt")), "a.txt b.txt c.txt", "Shift takes the run from the anchor");
+        assert_eq!(rt.state.selected_change, Some((Side::Unstaged, "a.txt".into())), "the anchor keeps its diff");
+        rt.update(|s, _| s.click_change(Side::Unstaged, "b.txt", ctrl));
+        assert_eq!(names(&rt.state.targets(Side::Unstaged, "a.txt")), "a.txt c.txt", "Ctrl takes one out");
+        rt.update(|s, _| s.click_change(Side::Unstaged, "new.txt", ctrl));
+        assert_eq!(names(&rt.state.targets(Side::Unstaged, "a.txt")), "a.txt c.txt new.txt", "Ctrl adds one");
+        assert_eq!(rt.state.selected_change, Some((Side::Unstaged, "new.txt".into())), "and shows it");
+        rt.frame(1.0 / 60.0);
+        let picked: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|k| k.starts_with("unstaged:") && rt.state.is_picked(Side::Unstaged, &k["unstaged:".len()..]))
+            .collect();
+        assert_eq!(picked.len(), 3, "three rows draw selected");
+
+        // The menu speaks for the selection; staging from one row stages them all.
+        right_click(&mut rt, "unstaged:c.txt");
+        let says = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words));
+        assert!(says(&rt, "Stage 3 Files") && says(&rt, "Discard 3 Files…"), "the menu counts the selection");
+        rt.update(|s, _| {
+            s.file_view.menu = None;
+            s.toggle_stage(Side::Unstaged, "c.txt");
+        });
+        let staged: Vec<String> = rt.state.status.staged.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(names(&staged), "a.txt c.txt new.txt");
+        assert_eq!(rt.state.status.unstaged.len(), 2, "b and d stay");
+        assert_eq!(names(&rt.state.targets(Side::Staged, "a.txt")), "a.txt c.txt new.txt", "the selection follows them across");
+
+        // A plain click on one of them narrows to it; a plain click on it again clears it.
+        rt.update(|s, _| s.click_change(Side::Staged, "c.txt", plain));
+        assert_eq!(names(&rt.state.targets(Side::Staged, "a.txt")), "a.txt");
+        assert!(rt.state.is_picked(Side::Staged, "c.txt") && !rt.state.is_picked(Side::Staged, "a.txt"));
+        rt.update(|s, _| s.click_change(Side::Staged, "c.txt", plain));
+        assert!(rt.state.selected_change.is_none());
+
+        // Discard asks about the whole selection.
+        rt.update(|s, _| {
+            s.click_change(Side::Unstaged, "b.txt", plain);
+            s.click_change(Side::Unstaged, "d.txt", ctrl);
+            s.ask_discard(Some("b.txt"));
+        });
+        let Some(crate::confirm::Confirm::Discard(files)) = &rt.state.confirm else { panic!("asks to discard") };
+        assert_eq!(files.len(), 2);
     }
 
     #[test]

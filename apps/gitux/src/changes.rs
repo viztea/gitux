@@ -1,6 +1,8 @@
 //! The Local Changes page: unstaged and staged files on the left with the commit box under
 //! them, the selected file's diff on the right. Click a file to see its diff; double-click it,
-//! or use its Stage/Unstage button, to move it across. Right-click an unstaged file to
+//! or use its Stage/Unstage button, to move it across. Ctrl-click adds files to the selection
+//! and Shift-click takes a run of them; staging, unstaging and discarding any selected file
+//! then act on them all. Right-click an unstaged file to
 //! discard it; Discard All throws away every unstaged change. Both ask first.
 
 use gitux_git::{FileChange, Side};
@@ -55,8 +57,79 @@ impl State {
         let Some(change) = self.status.side(side).iter().find(|f| f.path == path).cloned() else { return };
         let versions = repo.working_versions(side, &change);
         self.selected_change = Some((side, path.to_string()));
+        self.picked = vec![path.to_string()];
         self.in_progress.merge = None;
         self.show_diff(versions, &change);
+    }
+
+    /// Whether the file at `path` on `side` is in the selection.
+    pub(crate) fn is_picked(&self, side: Side, path: &str) -> bool {
+        self.selected_change.as_ref().is_some_and(|(sd, a)| *sd == side && (a == path || self.picked.iter().any(|p| p == path)))
+    }
+
+    /// What an action on the file at `path` covers: the whole selection when that file is in
+    /// it, in the list's order, otherwise just that file.
+    pub(crate) fn targets(&self, side: Side, path: &str) -> Vec<String> {
+        if !self.is_picked(side, path) || self.picked.len() < 2 {
+            return vec![path.to_string()];
+        }
+        self.order(side).into_iter().filter(|p| self.picked.contains(p)).collect()
+    }
+
+    /// The files on `side` top to bottom as the list shows them: the tree's order in tree
+    /// mode (its folded folders' files included), the status's otherwise.
+    fn order(&self, side: Side) -> Vec<String> {
+        let files = self.status.side(side);
+        if self.widths.tree {
+            let all = crate::filetree::rows(files.iter().map(|f| f.path.as_str()), |_| false);
+            return all
+                .iter()
+                .filter_map(|r| match r {
+                    crate::filetree::Row::File { index, .. } => files.get(*index).map(|f| f.path.clone()),
+                    crate::filetree::Row::Folder { .. } => None,
+                })
+                .collect();
+        }
+        files.iter().map(|f| f.path.clone()).collect()
+    }
+
+    /// A click on the file at `path`: alone it selects just that file (or clears the selection
+    /// when it is the only one picked); with Ctrl it joins or leaves the selection; with Shift
+    /// the selection becomes the run from the anchor to it.
+    pub(crate) fn click_change(&mut self, side: Side, path: &str, mods: rune::Mods) {
+        let same_side = self.selected_change.as_ref().is_some_and(|(sd, _)| *sd == side);
+        if mods.shift && same_side {
+            let Some((_, anchor)) = self.selected_change.clone() else { return };
+            let order = self.order(side);
+            let (Some(a), Some(b)) = (order.iter().position(|p| *p == anchor), order.iter().position(|p| p == path)) else { return };
+            self.picked = order[a.min(b)..=a.max(b)].to_vec();
+        } else if (mods.cmd || mods.ctrl) && same_side {
+            if self.is_picked(side, path) {
+                let rest: Vec<String> = self.picked.iter().filter(|p| *p != path).cloned().collect();
+                match rest.last().cloned() {
+                    Some(anchor) => {
+                        self.select_change(side, &anchor);
+                        self.picked = rest;
+                    }
+                    None => self.clear_selection(),
+                }
+            } else {
+                let mut picked = std::mem::take(&mut self.picked);
+                picked.push(path.to_string());
+                self.select_change(side, path);
+                self.picked = picked;
+            }
+        } else if self.is_picked(side, path) && self.picked.len() < 2 {
+            self.clear_selection();
+        } else {
+            self.select_change(side, path);
+        }
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected_change = None;
+        self.picked.clear();
+        self.clear_diff();
     }
 
     /// The paths a change covers in the index: a rename's old path too, so unstaging it puts
@@ -67,22 +140,33 @@ impl State {
         paths
     }
 
-    /// Stages (from the unstaged list) or unstages (from the staged list) the change at `path`.
+    /// Stages (from the unstaged list) or unstages (from the staged list) the change at `path`,
+    /// or the whole selection when `path` is in it.
     pub(crate) fn toggle_stage(&mut self, side: Side, path: &str) {
-        let Some(change) = self.status.side(side).iter().find(|f| f.path == path).cloned() else { return };
-        let paths = Self::paths_of(&change);
+        let targets = self.targets(side, path);
+        let changes: Vec<FileChange> = self.status.side(side).iter().filter(|f| targets.contains(&f.path)).cloned().collect();
+        if changes.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = changes.iter().flat_map(Self::paths_of).collect();
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let followed = self.is_picked(side, path);
         let moved = self.run(|r| match side {
             Side::Unstaged => r.stage(&refs),
             Side::Staged => r.unstage(&refs),
         });
-        // Follow the file to the other list when it now lives there.
+        // Follow the selection (or the one file) to the other list when it now lives there.
         let other = match side {
             Side::Unstaged => Side::Staged,
             Side::Staged => Side::Unstaged,
         };
-        if moved && self.status.side(other).iter().any(|f| f.path == path) {
-            self.select_change(other, path);
+        let there: Vec<String> = targets.into_iter().filter(|p| self.status.side(other).iter().any(|f| &f.path == p)).collect();
+        if moved && (followed || there.len() == 1) {
+            let anchor = if there.iter().any(|p| p == path) { Some(path.to_string()) } else { there.first().cloned() };
+            if let Some(a) = anchor {
+                self.select_change(other, &a);
+                self.picked = there;
+            }
         }
     }
 
@@ -142,10 +226,12 @@ impl State {
         }
     }
 
-    /// Asks to discard the unstaged change at `path`, or all of them when `None`.
+    /// Asks to discard the unstaged change at `path` (the whole selection when `path` is in
+    /// it), or all of them when `None`.
     pub(crate) fn ask_discard(&mut self, path: Option<&str>) {
+        let targets = path.map(|p| self.targets(Side::Unstaged, p));
         let files: Vec<FileChange> =
-            self.status.unstaged.iter().filter(|f| path.is_none_or(|p| f.path == p)).cloned().collect();
+            self.status.unstaged.iter().filter(|f| targets.as_ref().is_none_or(|t| t.contains(&f.path))).cloned().collect();
         if !files.is_empty() {
             self.confirm = Some(Confirm::Discard(files));
         }
@@ -167,7 +253,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
         (None, None) => dir,
     };
     let indent = depth.map_or(0.0, |d| d as f32 * crate::filetree::STEP + 16.0);
-    let selected = s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == f.path);
+    let selected = s.is_picked(side, &f.path);
     let (p1, p2, p3) = (f.path.clone(), f.path.clone(), f.path.clone());
     let (action, icon) = match side {
         Side::Unstaged => ("Stage", &icons::STAGE),
@@ -192,14 +278,7 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
         .pr(EDGE)
         .items_center()
         .hover_group()
-        .on_press(move |s: &mut State| {
-            if s.selected_change.as_ref().is_some_and(|(sd, p)| *sd == side && *p == p1) {
-                s.selected_change = None;
-                s.clear_diff();
-            } else {
-                s.select_change(side, &p1);
-            }
-        })
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.click_change(side, &p1, tx.mods()))
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
         .child(detail::badge_el(letter, color))
         .child(text(name).font(style::BODY).color(t.text).truncate())
