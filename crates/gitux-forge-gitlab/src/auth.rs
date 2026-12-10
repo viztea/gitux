@@ -28,13 +28,14 @@ impl std::fmt::Debug for Token {
   }
 }
 
-/// The token for `host` (without a port): `glab auth token`, then
-/// `glab config get token --host`, then `GITLAB_TOKEN`. Blocks while `glab`
+/// The token for `host` (without a port): `glab config get token --host`,
+/// which every glab answers (from its keyring too), then `glab auth token`,
+/// which only some versions have, then `GITLAB_TOKEN`. Blocks while `glab`
 /// runs.
 pub fn token(host: &str) -> Option<Token> {
   let tries: [&[&str]; 2] = [
-    &["auth", "token", "--hostname", host],
-    &["config", "get", "token", "--host", host]
+    &["config", "get", "token", "--host", host],
+    &["auth", "token", "--hostname", host]
   ];
   for args in tries {
     if let Some(t) = run_glab(args) {
@@ -94,6 +95,54 @@ pub fn glab_hosts() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// The servers whose SSH hostname `glab` was told differs from their own
+/// (its per-host `ssh_host`), as (SSH host, host) pairs. Reads a file; no
+/// tokens leave this function.
+pub fn glab_ssh_hosts() -> Vec<(String, String)> {
+  glab_config_path()
+    .and_then(|p| std::fs::read_to_string(p).ok())
+    .map(|t| ssh_hosts_in_config(&t))
+    .unwrap_or_default()
+}
+
+/// The per-host `ssh_host` values under `hosts:` in a glab config.yml, as (SSH
+/// host, host); hosts that leave it empty or name themselves are skipped.
+pub fn ssh_hosts_in_config(yaml: &str) -> Vec<(String, String)> {
+  let mut out = Vec::new();
+  let mut inside = false;
+  let mut level: Option<usize> = None;
+  let mut host: Option<String> = None;
+  for line in yaml.lines() {
+    let body = line.trim_start();
+    if body.is_empty() || body.starts_with('#') {
+      continue;
+    }
+    let indent = line.len() - body.len();
+    if indent == 0 {
+      inside = body.trim_end() == "hosts:";
+      level = None;
+      host = None;
+      continue;
+    }
+    if !inside {
+      continue;
+    }
+    let at = *level.get_or_insert(indent);
+    let unquote = |s: &str| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+    if indent == at {
+      host = body.trim_end().strip_suffix(':').map(unquote);
+    } else if indent > at &&
+      let (Some(h), Some(v)) = (&host, body.strip_prefix("ssh_host:"))
+    {
+      let v = unquote(v.split(" #").next().unwrap_or_default());
+      if !v.is_empty() && !v.eq_ignore_ascii_case(h) {
+        out.push((v.to_lowercase(), h.to_lowercase()));
+      }
+    }
+  }
+  out
+}
+
 /// The keys under `hosts:` in a `glab` config.yml, read without a YAML parser:
 /// the lines one level in under `hosts:` that end in a colon.
 pub fn hosts_in_config(yaml: &str) -> Vec<String> {
@@ -130,6 +179,17 @@ pub fn hosts_in_config(yaml: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn ssh_hosts_come_from_glab_s_config() {
+    let yaml = "git_protocol: ssh\nhosts:\n    gitlab.com:\n        api_host: gitlab.com\n        \
+                # Alternate hostname\n        ssh_host:\n    lab.vzt.gay:\n        ssh_host: \
+                git.vzt.gay\n        user: me\n    self.example:\n        ssh_host: self.example\n";
+    assert_eq!(
+      ssh_hosts_in_config(yaml),
+      [("git.vzt.gay".to_string(), "lab.vzt.gay".to_string())]
+    );
+  }
 
   #[test]
   fn tokens_never_print() {

@@ -75,6 +75,8 @@ pub(crate) struct GitLab {
   seen_remotes: Option<Vec<(String, String)>>,
   /// Hosts `glab` is configured for; read once.
   known_hosts: Option<Vec<String>>,
+  /// SSH hostnames `glab` maps to its hosts (SSH host, host); read once.
+  ssh_hosts: Option<Vec<(String, String)>>,
   pub(crate) connector: Connector,
   client: Option<Client>,
   /// Which overview load is the newest; older answers are dropped.
@@ -104,6 +106,7 @@ impl Default for GitLab {
       checking_out: false,
       seen_remotes: None,
       known_hosts: None,
+      ssh_hosts: None,
       connector: default_connector(),
       client: None,
       generation: 0,
@@ -218,7 +221,16 @@ impl State {
       .get_or_insert_with(glab_hosts)
       .clone();
     // The servers named in Settings › Git count too.
-    let (web, aliases) = crate::settings::gitlab_servers(&self.settings.git.gitlab_hosts);
+    let (web, mut aliases) = crate::settings::gitlab_servers(&self.settings.git.gitlab_hosts);
+    // And SSH hostnames glab was told about (its per-host ssh_host).
+    aliases.extend(
+      self
+        .gitlab
+        .ssh_hosts
+        .get_or_insert_with(gitux_forge_gitlab::auth::glab_ssh_hosts)
+        .iter()
+        .cloned()
+    );
     known.extend(web);
     let found = gitux_forge_gitlab::remote::detect_aliased(
       remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
@@ -249,12 +261,16 @@ impl State {
     // A server added in Settings can turn an ordinary remote into a project.
     if self.gitlab.project.is_none() {
       self.gitlab.seen_remotes = None;
+      // A `glab auth login` since may have named new servers.
+      self.gitlab.known_hosts = None;
+      self.gitlab.ssh_hosts = None;
       if self.detect_gitlab() {
         return;
       }
     }
     if !self.gitlab.ready() && !matches!(self.gitlab.phase, Phase::Loading) {
       self.gitlab.known_hosts = None;
+      self.gitlab.ssh_hosts = None;
       self.gitlab.seen_remotes = None;
       if self.detect_gitlab() {
         return;
