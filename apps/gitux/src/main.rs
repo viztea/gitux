@@ -759,7 +759,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut tab_row = row()
         .key("tab-row-strip")
         .w_full()
-        .pl(GAP + lead)
+        // Flush with the window's left edge (past the traffic lights on a Mac); the + keeps a
+        // little room at the right.
+        .pl(lead)
         .pr(GAP)
         .pt(if cfg!(target_os = "windows") { 0.0 } else { 4.0 })
         .child(tabs::strip(s, &k, &mut overlays));
