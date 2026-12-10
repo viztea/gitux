@@ -192,7 +192,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(divider())
             .child(web_button(s))
             .child(icon_tool("toolbar-terminal", &icons::TERMINAL, "Open in Terminal").on_press(|s: &mut State| s.open_terminal()))
-            .child(icon_tool("toolbar-folder", &icons::OPEN, "Open in File Manager").on_press(|s: &mut State| s.open_in_app(".")))
+            .child(icon_tool("toolbar-folder", &icons::FOLDER, "Open in File Manager").on_press(|s: &mut State| s.open_in_app(".")))
             .child(icon_tool("toolbar-settings", &icons::SETTINGS, "Settings").on_press(|s: &mut State| s.open_settings(None)));
     } else {
         bar = bar.child(el().grow(1.0));
@@ -270,12 +270,12 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(item("action:apply-patch", &icons::PATCH, "Apply Patch…", true).on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.pick_patch(tx)))
             .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
             .child(match repo_web(s) {
-                Some((name, url)) => item("action:open-web", &icons::EXTERNAL, &format!("Open on {name}"), true).on_press(move |s: &mut State| {
+                Some((name, url)) => item("action:open-web", &icons::OPEN, &format!("Open on {name}"), true).on_press(move |s: &mut State| {
                     s.open_repo_web(name, &url);
                 }),
                 None => el(),
             })
-            .child(item("action:open-folder", &icons::OPEN, "Open in File Manager", true).on_press(|s: &mut State| {
+            .child(item("action:open-folder", &icons::FOLDER, "Open in File Manager", true).on_press(|s: &mut State| {
                 s.actions_menu = false;
                 s.open_in_app(".");
             }))
@@ -342,7 +342,7 @@ impl State {
 /// Open on GitHub or GitLab, while the repository has a remote there.
 fn web_button(s: &State) -> El {
     match repo_web(s) {
-        Some((name, url)) => icon_tool("toolbar-web", &icons::EXTERNAL, &format!("Open on {name}")).on_press(move |s: &mut State| s.open_repo_web(name, &url)),
+        Some((name, url)) => icon_tool("toolbar-web", &icons::OPEN, &format!("Open on {name}")).on_press(move |s: &mut State| s.open_repo_web(name, &url)),
         None => el(),
     }
 }
