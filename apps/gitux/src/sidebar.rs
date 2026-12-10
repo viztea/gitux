@@ -445,8 +445,8 @@ impl State {
     }
 }
 
-/// A working tree: its folder and branch; the one this tab shows is ticked, the others open
-/// in their own tab on a click.
+/// A working tree: its folder, a dot when it has uncommitted changes, and its branch; the one
+/// this tab shows is ticked, the others open in their own tab, on Local Changes, on a click.
 fn worktree_row(s: &State, w: &gitux_git::Worktree) -> El {
     let here = s.repo.as_ref().is_some_and(|r| same_dir(r.root(), &w.path));
     let folder = w.path.file_name().map_or_else(|| w.path.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -456,14 +456,17 @@ fn worktree_row(s: &State, w: &gitux_git::Worktree) -> El {
         rune::icon(&crate::icons::FOLDER, style::ICON).color(style::faint())
     };
     let path = w.path.clone();
-    let mut r = line(format!("worktree:{folder}"), 0, None, Some(icon))
-        .help(w.path.display().to_string())
-        .child(name(folder, here));
+    let dirty = if here { !s.status.is_clean() } else { w.dirty };
+    let help = if dirty { format!("{}\nUncommitted changes", w.path.display()) } else { w.path.display().to_string() };
+    let mut r = line(format!("worktree:{folder}"), 0, None, Some(icon)).help(help).child(name(folder.clone(), here));
+    if dirty {
+        r = r.child(el().key(format!("worktree-dirty:{folder}")).size(6.0, 6.0).radius(3.0).fill(style::dim()));
+    }
     if let Some(b) = &w.branch {
         r = r.child(text(b.clone()).font(style::MONO_SMALL).color(style::faint()).truncate().max_w(110.0));
     }
     if !here {
-        r = r.on_press(move |s: &mut State| s.open_repo(&path));
+        r = r.on_press(move |s: &mut State| s.open_worktree(&path));
     }
     r
 }

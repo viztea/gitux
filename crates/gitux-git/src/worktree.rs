@@ -29,6 +29,9 @@ pub struct Worktree {
     pub branch: Option<String>,
     /// The repository's main working tree, rather than a linked one.
     pub main: bool,
+    /// It has uncommitted changes, untracked files included. Not read for the working tree
+    /// the repository was opened from: its own status says.
+    pub dirty: bool,
 }
 
 /// What a tab calls the repository at `root`: its folder's name, or for a linked worktree
@@ -435,7 +438,7 @@ impl Repo {
         let out = self.git(&["worktree", "list", "--porcelain"], None)?;
         let mut list = Vec::new();
         for block in String::from_utf8_lossy(&out).split("\n\n") {
-            let mut w = Worktree { path: Default::default(), branch: None, main: list.is_empty() };
+            let mut w = Worktree { path: Default::default(), branch: None, main: list.is_empty(), dirty: false };
             let mut bare = false;
             for line in block.lines() {
                 if let Some(p) = line.strip_prefix("worktree ") {
@@ -450,6 +453,18 @@ impl Repo {
                 list.push(w);
             }
         }
+        // Each other worktree's status, all at once: one `git status` apiece, side by side.
+        let here = std::fs::canonicalize(self.root()).unwrap_or_else(|_| self.root().to_path_buf());
+        std::thread::scope(|scope| {
+            for w in list.iter_mut() {
+                if std::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) == here || !w.path.exists() {
+                    continue;
+                }
+                scope.spawn(move || {
+                    w.dirty = run_git(&w.path, &["status", "--porcelain", "--untracked-files=normal"], None).is_ok_and(|out| !out.is_empty());
+                });
+            }
+        });
         Ok(list)
     }
 

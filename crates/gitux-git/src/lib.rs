@@ -775,6 +775,13 @@ mod tests {
         let wt_name = wt.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(display_name(&wt), format!("{main_name} · {wt_name}"));
         assert_eq!(display_name(s.0.as_path()), main_name);
+        assert!(!list[1].dirty, "a fresh worktree is clean");
+        // A change in the linked worktree shows from the main one, untracked files too.
+        std::fs::write(wt.join("new.txt"), "hi").unwrap();
+        std::fs::write(s.0.as_path().join("f"), "changed").unwrap();
+        let list = repo.worktrees().unwrap();
+        assert!(list[1].dirty);
+        assert!(!list[0].dirty, "the one opened isn't read: its own status says");
         std::fs::remove_dir_all(&wt).ok();
     }
 

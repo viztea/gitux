@@ -2228,6 +2228,29 @@ mod tests {
     }
 
     #[test]
+    fn a_dirty_worktree_is_marked_and_opens_on_local_changes() {
+        let repo = Scratch::new("wt-dirty");
+        let wt = repo.0.with_file_name(format!("{}-side", repo.0.file_name().unwrap().to_string_lossy()));
+        std::fs::remove_dir_all(&wt).ok();
+        repo.git(&["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
+        std::fs::write(wt.join("wip.txt"), "wip\n").unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(repo.0.clone());
+        s.adopt_current_tab();
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let folder = wt.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(rt.state.page, Page::History);
+        assert!(rt.find(&format!("worktree-dirty:{folder}")).is_some(), "the dirty worktree has its dot");
+        press(&mut rt, &format!("worktree:{folder}"));
+        let root = rt.state.repo.as_ref().map(|r| std::fs::canonicalize(r.root()).unwrap());
+        assert_eq!(root, Some(std::fs::canonicalize(&wt).unwrap()), "the worktree opened");
+        assert_eq!(rt.state.page, Page::Changes, "on Local Changes");
+        assert!(rt.state.status.unstaged.iter().any(|f| f.path == "wip.txt"));
+        std::fs::remove_dir_all(&wt).ok();
+    }
+
+    #[test]
     fn a_few_tabs_share_the_row_equally() {
         let env = Env { system_dark: true, scale: 2.0 };
         let mut s = here();

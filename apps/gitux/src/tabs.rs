@@ -142,6 +142,16 @@ impl State {
         self.show(next, Some(park));
     }
 
+    /// Opens a worktree from the sidebar in its tab, on Local Changes: a worktree is opened to
+    /// work in.
+    pub(crate) fn open_worktree(&mut self, path: &Path) {
+        let before = self.repo.as_ref().map(|r| r.root().to_path_buf());
+        self.open_repo(path);
+        if self.repo.as_ref().map(|r| r.root().to_path_buf()) != before {
+            self.set_page(crate::Page::Changes);
+        }
+    }
+
     /// Opens the repository at `path`: switches to its tab if it has one, otherwise opens it
     /// in a new tab after the current one (or in place of an empty window). A path that isn't
     /// in a repository leaves everything as it is and says why.
