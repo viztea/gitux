@@ -796,7 +796,7 @@ fn pick_row(key: String, label: &str, on: bool, f: impl Fn(&mut State) + 'static
         .gap(ICON_GAP)
         .items_center()
         .radius(style::ROW_R)
-        .hover(style::raised())
+        .hover(style::menu_hover())
         .on_press(f)
         .child(mark)
         .child(text(label.to_string()).font(style::BODY).color(if on { style::text() } else { style::dim() }))
@@ -853,7 +853,7 @@ fn check(key: &str, label: &str, on: bool, k: &Kit, f: fn(&mut State)) -> El {
         .px(POP_ROW_PX)
         .items_center()
         .radius(style::ROW_R)
-        .hover(style::raised())
+        .hover(style::menu_hover())
         .child(Checkbox::new(on).label(label).on_toggle(f).build(k).key(key.to_string()))
 }
 

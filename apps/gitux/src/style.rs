@@ -23,6 +23,10 @@ pub fn panel() -> Color {
 pub fn raised() -> Color {
     oklch(0.26, 0.0, 0.0)
 }
+/// A hovered row on a menu or popover: a clear step above their lighter surface.
+pub fn menu_hover() -> Color {
+    oklch(0.30, 0.0, 0.0)
+}
 /// One-pixel rules between panes and under headers.
 pub fn line() -> Color {
     oklch(0.31, 0.0, 0.0)
@@ -165,6 +169,8 @@ pub fn kit(dark: bool) -> Kit {
     // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
     // Menus and popovers sit on the dialogs' surface, a step above the islands.
     k.c.surface_raised = surface();
+    k.c.hover = menu_hover();
+    k.c.surface_raised_hover = menu_hover();
     // Controls' resting edges are quiet: a tonal fill does the work a bright outline did.
     k.c.std_border = oklch(0.34, 0.0, 0.0);
     k.c.surface_weak = field();
