@@ -183,7 +183,7 @@ pub(crate) fn grip(pane: Pane) -> El {
     let e = el().key(format!("grip:{}", pane.name())).hit();
     let inline = matches!(pane, Pane::Staged | Pane::Commit);
     // Three dots in the middle of the grip say it can be dragged.
-    let dot = || el().size(3.0, 3.0).radius(1.5).fill(style::faint().alpha(0.7));
+    let dot = || el().size(2.0, 2.0).radius(1.0).fill(style::faint().alpha(0.4));
     let dots = |across: bool| {
         let d = if across { rune::row() } else { rune::col() };
         d.gap(3.0).child(dot()).child(dot()).child(dot())
