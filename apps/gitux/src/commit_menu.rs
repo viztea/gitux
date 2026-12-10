@@ -178,8 +178,8 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
     let head = s.head_name();
     // Picking HEAD's own commit onto it does nothing.
     let is_head = c.labels.iter().any(|l| l.kind == gitux_git::LabelKind::Branch { head: true });
-    let (a, b, d, e) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
-    let (f, g, h, i, j) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
+    let (a, b, d) = (c.id.clone(), c.id.clone(), c.id.clone());
+    let (g, h, i, j) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let rebase_base = c.id.clone();
     context_menu(format!("commit-menu:{}", c.id), item, point)
         .item(
@@ -195,19 +195,8 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
             s.open_form(&d, FormKind::Tag)
         }))
         .separator()
-        .item(
-            MenuItem::new(format!("Cherry-pick {sid} onto {head}"))
-                .key("menu:commit-cherry-pick").glyph(&crate::icons::CHERRY_PICK)
-                .disabled(is_head)
-                .on_select(move |s: &mut State| {
-                    s.commit_menu = None;
-                    s.run(|r| r.cherry_pick(&e));
-                }),
-        )
-        .item(MenuItem::new(format!("Revert {sid}")).key("menu:commit-revert").glyph(&crate::icons::REVERT).on_select(move |s: &mut State| {
-            s.commit_menu = None;
-            s.run(|r| r.revert(&f));
-        }))
+        .item(crate::picks::cherry_pick_item(s, c))
+        .item(crate::picks::revert_item(s, c))
         .item(
             MenuItem::new(format!("Interactive rebase {head} onto {sid}…"))
                 .key("menu:commit-rebase").glyph(&crate::icons::REBASE)

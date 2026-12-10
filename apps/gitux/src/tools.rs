@@ -2,6 +2,7 @@
 //! dialogs drawn by [`view`], and their palette commands in [`COMMANDS`].
 //!
 //! - Bisect (`bisect`): marks from the commit menu, chips in the history, a banner to step it.
+//! - Several commits picked in the history to cherry-pick or revert together (`picks`).
 //! - The reflog (`reflog`), to find and restore commits lost to resets and rebases.
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
@@ -21,6 +22,8 @@ pub struct Tools {
     pub hook_failure: Option<HookFailure>,
     /// The bisect in progress, read with each snapshot.
     pub bisect: Option<gitux_git::bisect::Bisect>,
+    /// Commits picked together in the history (`picks`), by id; one alone means none.
+    pub picked_commits: Vec<String>,
     /// The reflog dialog, while it is open.
     pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.

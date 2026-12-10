@@ -30,6 +30,7 @@ mod sidebar;
 mod style;
 mod bisect;
 mod reflog;
+mod picks;
 mod tools;
 mod tabs;
 mod toolbar;

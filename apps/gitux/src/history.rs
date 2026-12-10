@@ -300,7 +300,7 @@ fn row_key(id: &str) -> String {
 fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&str>, now: &jiff::Zoned, t: &tok::Theme) -> El {
     let row_h = ROW_H;
     let c = &s.commits[i];
-    let selected = s.selected == Some(i);
+    let selected = s.selected == Some(i) || s.commit_picked(&c.id);
     let (fg, dim) = if selected { (t.text, t.text) } else { (t.text, t.text_secondary) };
     let merge = c.parents.len() > 1;
     let is_head = Some(c.id.as_str()) == head_id;
@@ -350,14 +350,7 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
         }
     })
     .key(row_key(&c.id))
-    .on_press(move |s: &mut State| {
-        // Clicking the selected commit again closes its details, as in a blame.
-        if s.selected == Some(i) && s.detail.is_some() {
-            s.close_commit();
-        } else {
-            s.select(i);
-        }
-    });
+    .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.click_commit(i, tx.mods()));
     let r = if selected {
         style::selected(r)
     } else if n % 2 == 1 {
