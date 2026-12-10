@@ -258,8 +258,18 @@ pub fn rule() -> Color {
 
 /// Marks `row` as selected: a tint, and an accent bar down its left edge.
 pub fn selected(row: El) -> El {
-    row.fill(accent().alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], accent())
+    row.fill(selection()).radius(ROW_R)
 }
+
+/// A selected row's fill: a neutral step above hover, with no edge or bar.
+pub fn selection() -> Color {
+    oklch(0.29, 0.0, 0.0)
+}
+
+/// Corner radius of a list row's hover and selection, inside a list inset by [`LIST_INSET`].
+pub const ROW_R: f32 = 4.0;
+/// How far a list's rows sit in from its sides, so their rounded fills don't touch the edges.
+pub const LIST_INSET: f32 = 4.0;
 
 /// A section or field label: sentence case, small, dimmed.
 pub fn label(label: &str) -> El {

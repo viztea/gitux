@@ -26,7 +26,9 @@ pub(crate) fn badge(kind: ChangeKind) -> (&'static str, Color) {
 
 /// A change's letter, coloured, in a fixed-width monospace cell.
 pub(crate) fn badge_el(letter: &'static str, color: Color) -> El {
-    el().size(style::ICON, style::ROW_H).center().child(text(letter).font(style::MONO_SMALL).color(color))
+    el().size(style::ICON, style::ROW_H).center().child(
+        el().size(15.0, 15.0).radius(3.0).fill(color.alpha(0.16)).center().child(text(letter).font(style::MONO_SMALL).color(color)),
+    )
 }
 
 /// One metadata row: a dimmed label in a fixed column, then its value.

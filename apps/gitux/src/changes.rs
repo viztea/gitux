@@ -281,9 +281,10 @@ fn file_row(s: &State, side: Side, f: &FileChange, depth: Option<usize>, k: &Kit
         .w_full()
         .h(ROW_H)
         .gap(ICON_GAP)
-        .pl(GUTTER + indent)
-        .pr(EDGE)
+        .pl(GUTTER - style::LIST_INSET + indent)
+        .pr(EDGE - style::LIST_INSET)
         .items_center()
+        .radius(style::ROW_R)
         .hover_group()
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.click_change(side, &p1, tx.mods()))
         .on_double_press(move |s: &mut State| s.toggle_stage(side, &p2))
@@ -337,7 +338,7 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
                 .key(format!("{key}-all")),
         );
     }
-    let mut list = col().key(format!("{key}-list")).w_full().py(2.0);
+    let mut list = col().key(format!("{key}-list")).w_full().px(style::LIST_INSET).py(2.0);
     if files.is_empty() {
         let empty = match side {
             Side::Unstaged => "No unstaged changes",

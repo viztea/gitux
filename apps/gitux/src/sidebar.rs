@@ -31,8 +31,10 @@ fn nav(s: &State, page: Page, label: &str, count: Option<usize>, t: &tok::Theme)
         .key(key)
         .w_full()
         .h(ROW_H)
-        .pl(INSET)
-        .pr(GUTTER)
+        .pl(INSET - style::LIST_INSET)
+        .pr(GUTTER - style::LIST_INSET)
+        .radius(style::ROW_R)
+        .hover(style::raised())
         .gap(ICON_GAP)
         .items_center()
         .on_press(move |s: &mut State| s.set_page(page))
@@ -87,10 +89,11 @@ pub(crate) fn line(key: String, depth: usize, open: Option<bool>, icon: Option<E
         .key(key)
         .w_full()
         .h(ROW_H)
-        .pl(INSET - TWISTIE - 4.0 + depth as f32 * STEP)
+        .pl(INSET - TWISTIE - 4.0 - style::LIST_INSET + depth as f32 * STEP)
         .pr(GUTTER)
         .gap(4.0)
         .items_center()
+        .radius(style::ROW_R)
         .hover(style::raised())
         .child(twistie(open))
         .child(slot(icon))
@@ -114,7 +117,7 @@ pub(crate) fn heading(s: &State, label: &str, n: usize, trailing: Option<El>) ->
         .w_full()
         .h(ROW_H)
         .mt(6.0)
-        .pl(INSET)
+        .pl(INSET - style::LIST_INSET).radius(style::ROW_R)
         .pr(if trailing.is_some() { style::EDGE } else { GUTTER })
         .gap(ICON_GAP)
         .items_center()
@@ -350,7 +353,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         let (head, open) = heading(s, label, n, None);
         Some((head, open || filtering))
     };
-    let mut refs = col().key("refs").w_full().pb(12.0);
+    let mut refs = col().key("refs").w_full().px(style::LIST_INSET).pb(12.0);
     let branch_hits = s.branches.iter().filter(|b| shows(s, &b.name)).count();
     if let Some((head, open)) = section("Branches", if filtering { branch_hits } else { s.branches.len() }) {
         refs = refs.child(head);
@@ -416,10 +419,13 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
 
     crate::refs_menu::dialog(s, k, layer);
     shell
-        .child(el().h(4.0))
-        .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
-        .child(nav(s, Page::History, "All Commits", None, t))
-        .child(el().h(4.0))
+        .child(
+            col()
+                .w_full()
+                .px(style::LIST_INSET)
+                .child(nav(s, Page::Changes, "Local Changes", Some(changed), t))
+                .child(nav(s, Page::History, "All Commits", None, t)),
+        )
         .child(style::hline())
         .child(filter_field(s))
         .child(style::scrolls(col().grow(1.0).min_h(0.0).w_full().scroll(ScrollSpec { stick_bottom: false }).child(refs)))
