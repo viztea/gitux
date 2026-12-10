@@ -227,6 +227,15 @@ pub enum RemoteJob {
     PushTag { remote: String, tag: String },
     /// Deletes tag `tag` on `remote`.
     DeleteRemoteTag { remote: String, tag: String },
+    /// Drops `remote`'s remote-tracking branches whose branch was deleted there.
+    Prune { remote: String },
+    /// Checks submodule `path` (every submodule when `None`) out at the commit the repository
+    /// records, fetching it if needed, and its own submodules too; `init` registers and clones
+    /// those not cloned yet.
+    SubmoduleUpdate { path: Option<String>, init: bool },
+    /// Downloads the Git LFS objects the checked-out commit needs and puts them in the working
+    /// tree (`git lfs pull`).
+    LfsPull,
 }
 
 impl RemoteJob {
@@ -239,6 +248,10 @@ impl RemoteJob {
             RemoteJob::Push { remote, branch, .. } => format!("Pushing {branch} to {remote}…"),
             RemoteJob::PushTag { remote, tag } => format!("Pushing {tag} to {remote}…"),
             RemoteJob::DeleteRemoteTag { remote, tag } => format!("Deleting {tag} on {remote}…"),
+            RemoteJob::Prune { remote } => format!("Pruning {remote}…"),
+            RemoteJob::SubmoduleUpdate { path: Some(p), .. } => format!("Updating {p}…"),
+            RemoteJob::SubmoduleUpdate { path: None, .. } => "Updating submodules…".into(),
+            RemoteJob::LfsPull => "Pulling LFS objects…".into(),
         }
     }
 
@@ -294,6 +307,27 @@ impl RemoteJob {
                 for s in ["push", "--quiet", "--delete", "--", remote, &format!("refs/tags/{tag}")] {
                     push(s);
                 }
+            }
+            RemoteJob::Prune { remote } => {
+                for s in ["remote", "prune", "--", remote] {
+                    push(s);
+                }
+            }
+            RemoteJob::SubmoduleUpdate { path, init } => {
+                for s in ["submodule", "--quiet", "update", "--recursive"] {
+                    push(s);
+                }
+                if *init {
+                    push("--init");
+                }
+                if let Some(p) = path {
+                    push("--");
+                    push(p);
+                }
+            }
+            RemoteJob::LfsPull => {
+                push("lfs");
+                push("pull");
             }
         }
         a
@@ -374,6 +408,51 @@ mod tests {
                 std::fs::remove_dir_all(base).ok();
             }
         }
+    }
+
+    #[test]
+    fn prune_drops_branches_deleted_on_the_remote() {
+        let s = Scratch::new("prune");
+        s.git(&["push", "-q", "origin", "main", "main:gone"]);
+        s.git(&["fetch", "-q", "origin"]);
+        s.bare_git(&["branch", "-D", "gone"]).unwrap();
+        assert!(s.git(&["branch", "-r"]).contains("origin/gone"));
+        RemoteJob::Prune { remote: "origin".into() }.run(&s.dir).unwrap();
+        let left = s.git(&["branch", "-r"]);
+        assert!(!left.contains("origin/gone") && left.contains("origin/main"), "{left}");
+    }
+
+    #[test]
+    fn submodules_update_to_the_recorded_commit_and_init_again() {
+        let s = Scratch::new("submodule");
+        // The bare origin doubles as the submodule's source: give it two commits.
+        s.commit("sub one");
+        s.git(&["push", "-q", "origin", "main"]);
+        let first = s.rev("main");
+        s.commit("sub two");
+        s.git(&["push", "-q", "origin", "main"]);
+        let second = s.rev("main");
+        let url = s.bare.to_str().unwrap().to_string();
+        s.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", &url, "sub"]);
+        s.git(&["commit", "-q", "-m", "add sub at its tip"]);
+        let sub = s.dir.join("sub");
+        let sub_git = |args: &[&str]| {
+            let out = Command::new("git").args(args).current_dir(&sub).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        sub_git(&["checkout", "-q", &first]);
+        let state = |s: &Scratch| s.repo().submodules().unwrap()[0].state;
+        assert_eq!(state(&s), crate::SubmoduleState::Moved);
+
+        RemoteJob::SubmoduleUpdate { path: Some("sub".into()), init: false }.run(&s.dir).unwrap();
+        assert_eq!(sub_git(&["rev-parse", "HEAD"]), second);
+        assert_eq!(state(&s), crate::SubmoduleState::Current);
+
+        s.git(&["submodule", "deinit", "-q", "-f", "sub"]);
+        assert_eq!(state(&s), crate::SubmoduleState::Uninitialized);
+        RemoteJob::SubmoduleUpdate { path: None, init: true }.run(&s.dir).unwrap();
+        assert_eq!(state(&s), crate::SubmoduleState::Current);
     }
 
     #[test]

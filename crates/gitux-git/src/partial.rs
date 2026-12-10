@@ -97,7 +97,10 @@ impl Repo {
     pub fn stage_content(&self, path: &str, content: &[u8], clean: bool) -> Result<(), Error> {
         let root = self.root();
         let mut args = vec!["hash-object", "-w", "--stdin"];
-        if clean {
+        // An LFS file's sides are read as the content its pointers point at (see
+        // `Repo::resolve_lfs`), so it goes back through the filter to become a pointer again.
+        let lfs = !clean && self.index_blob(path)?.as_deref().and_then(crate::lfs::parse_pointer).is_some();
+        if clean || lfs {
             args.extend(["--path", path]);
         } else {
             args.push("--no-filters");

@@ -17,6 +17,8 @@ pub enum OperationKind {
     CherryPick,
     Revert,
     Bisect,
+    /// Applying a mailbox of patches (`git am`).
+    Am,
 }
 
 impl OperationKind {
@@ -28,12 +30,13 @@ impl OperationKind {
             OperationKind::CherryPick => "Cherry-pick",
             OperationKind::Revert => "Revert",
             OperationKind::Bisect => "Bisect",
+            OperationKind::Am => "Patch",
         }
     }
 
-    /// Whether it can skip the current step (only a rebase can).
+    /// Whether it can skip the current step (a rebase, or applying patches).
     pub fn can_skip(self) -> bool {
-        self == OperationKind::Rebase
+        matches!(self, OperationKind::Rebase | OperationKind::Am)
     }
 
     /// Whether it has a next step to continue to (a bisect is stepped with good and bad).
@@ -72,6 +75,7 @@ impl Operation {
             (OperationKind::Revert, Some(o)) => format!("Reverting {o} on {head}"),
             (OperationKind::Revert, None) => format!("Reverting on {head}"),
             (OperationKind::Bisect, _) => format!("Bisecting {head}"),
+            (OperationKind::Am, _) => format!("Applying patches to {head}"),
         };
         if let Some((n, m)) = self.step {
             line.push_str(&format!(" ({n}/{m})"));
@@ -130,9 +134,16 @@ impl Repo {
     /// The merge, rebase, cherry-pick, revert or bisect in progress, if any.
     pub fn operation(&self) -> Option<Operation> {
         let dir = self.repo.git_dir();
+        let am = dir.join("rebase-apply");
+        if am.join("applying").exists() {
+            let n = read_trimmed(&am.join("next")).and_then(|n| n.parse().ok());
+            let m = read_trimmed(&am.join("last")).and_then(|m| m.parse().ok());
+            let step = n.zip(m).filter(|&(n, m): &(usize, usize)| n >= 1 && m >= 1).map(|(n, m)| (n.min(m), m));
+            return Some(Operation { kind: OperationKind::Am, head: self.head_branch().ok().flatten(), other: None, step });
+        }
         for sub in ["rebase-merge", "rebase-apply"] {
             let d = dir.join(sub);
-            if !d.is_dir() || (sub == "rebase-apply" && d.join("applying").exists()) {
+            if !d.is_dir() {
                 continue;
             }
             let head = read_trimmed(&d.join("head-name"))
@@ -205,6 +216,7 @@ impl Repo {
             OperationKind::CherryPick => run_git_no_editor(root, &["cherry-pick", "--continue"]),
             OperationKind::Revert => run_git_no_editor(root, &["revert", "--continue"]),
             OperationKind::Bisect => Err(Error::Git("A bisect is stepped by marking commits good or bad.".into())),
+            OperationKind::Am => run_git_no_editor(root, &["am", "--continue"]),
         }
     }
 
@@ -214,6 +226,7 @@ impl Repo {
             Some(OperationKind::Rebase) => run_git_no_editor(self.root(), &["rebase", "--skip"]),
             Some(OperationKind::CherryPick) => run_git_no_editor(self.root(), &["cherry-pick", "--skip"]),
             Some(OperationKind::Revert) => run_git_no_editor(self.root(), &["revert", "--skip"]),
+            Some(OperationKind::Am) => run_git_no_editor(self.root(), &["am", "--skip"]),
             _ => Err(Error::Git("Only a rebase can skip a commit.".into())),
         }
     }
@@ -228,6 +241,7 @@ impl Repo {
             OperationKind::CherryPick => &["cherry-pick", "--abort"],
             OperationKind::Revert => &["revert", "--abort"],
             OperationKind::Bisect => &["bisect", "reset"],
+            OperationKind::Am => &["am", "--abort"],
         };
         run_git(self.root(), args, None).map(drop)
     }

@@ -6,7 +6,8 @@
 //!   merged), sets or unsets its upstream, pushes it, merges it into or rebases the current
 //!   branch onto it, branches from it, and compares it with the current branch.
 //! - Remotes are listed with their branches under them, collapsible. The heading's plus adds a
-//!   remote; a remote's context menu fetches it, edits its URL, renames or removes it.
+//!   remote; a remote's context menu fetches it, prunes branches deleted there, edits its URL,
+//!   renames or removes it.
 //! - A tag's context menu pushes it, deletes it here or on a remote, or copies its name.
 //! - The toolbar's fetch, pull and push buttons open popovers with their options.
 //!
@@ -226,7 +227,7 @@ impl State {
         }
         let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else { return };
         let kind = match job {
-            RemoteJob::Fetch { .. } => RemoteOp::Fetch,
+            RemoteJob::Fetch { .. } | RemoteJob::Prune { .. } | RemoteJob::SubmoduleUpdate { .. } => RemoteOp::Fetch,
             RemoteJob::Pull { .. } => RemoteOp::Pull,
             _ => RemoteOp::Push,
         };
@@ -576,11 +577,15 @@ fn remote_row(s: &State, name: &str, url: &str, k: &Kit, layer: &mut Vec<El>) ->
     }
     let n = || name.to_string();
     let (a, b, c, d) = (n(), n(), n(), url.to_string());
-    let e = n();
+    let (e, f) = (n(), n());
     context_menu(format!("remote-menu:{name}"), item, point)
         .item(MenuItem::new(format!("Fetch {name}")).key("menu:remote-fetch").glyph(&crate::icons::FETCH).on_select(move |s: &mut State| {
             s.close_menus();
             s.start_job(RemoteJob::Fetch { remote: Some(a.clone()), prune: s.refs_ui.fetch.prune });
+        }))
+        .item(MenuItem::new("Prune Deleted Branches").key("menu:remote-prune").glyph(&crate::icons::TRASH).on_select(move |s: &mut State| {
+            s.close_menus();
+            s.start_job(RemoteJob::Prune { remote: f.clone() });
         }))
         .separator()
         .item(MenuItem::new("Edit URL…").key("menu:remote-url").glyph(&crate::icons::LINK).on_select(move |s: &mut State| {

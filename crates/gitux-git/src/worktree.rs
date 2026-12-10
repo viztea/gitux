@@ -145,7 +145,7 @@ fn parse_status(out: &[u8]) -> Status {
 }
 
 /// The git commands that may talk to a remote over SSH.
-const NETWORK: [&str; 7] = ["fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule"];
+const NETWORK: [&str; 8] = ["fetch", "pull", "push", "ls-remote", "clone", "remote", "submodule", "lfs"];
 
 /// The SSH command for a network command in `root`: the one git would use anyway (from
 /// `core.sshCommand`, which per-repository and `includeIf` config use to pick an identity, else
@@ -367,13 +367,14 @@ impl Repo {
     }
 
     /// Commits what's staged with `message`, running hooks and signing as configured. With
-    /// `amend`, replaces the last commit instead (staged changes join it).
+    /// `amend`, replaces the last commit instead (staged changes join it). A hook that refuses
+    /// the commit fails it with [`Error::Hook`].
     pub fn create_commit(&self, message: &str, amend: bool) -> Result<(), Error> {
         let mut args = vec!["commit", "-q", "-F", "-"];
         if amend {
             args.push("--amend");
         }
-        self.git(&args, Some(message.as_bytes())).map(drop)
+        crate::hooks::run_watching_hooks(self.root(), &args, Some(message.as_bytes())).map(drop)
     }
 
     /// HEAD's full commit message, to start an amend from; `None` before the first commit.
@@ -506,7 +507,7 @@ impl Repo {
                     ChangeKind::Deleted => None,
                     _ => self.index_blob(&change.path)?,
                 };
-                Ok(FileVersions { old, new })
+                Ok(self.resolve_lfs(FileVersions { old, new }))
             }
             Side::Unstaged => {
                 let old = self.index_blob(old_path)?;
@@ -514,7 +515,7 @@ impl Repo {
                     ChangeKind::Deleted => None,
                     _ => read_file(&self.root().join(&change.path))?,
                 };
-                Ok(FileVersions { old, new })
+                Ok(self.resolve_lfs(FileVersions { old, new }))
             }
         }
     }

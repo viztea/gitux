@@ -106,22 +106,42 @@ impl Repo {
     /// Applies commit `id`'s changes onto HEAD as a new commit. A merge is picked against its
     /// first parent. Stops on conflicts, leaving them for the user to resolve.
     pub fn cherry_pick(&self, id: &str) -> Result<(), Error> {
-        self.replay(Replay::CherryPick, id)
+        self.replay(Replay::CherryPick, &[id])
     }
 
     /// Commits the inverse of commit `id` onto HEAD, with git's default message. A merge is
     /// reverted against its first parent. Stops on conflicts, leaving them for the user.
     pub fn revert(&self, id: &str) -> Result<(), Error> {
-        self.replay(Replay::Revert, id)
+        self.replay(Replay::Revert, &[id])
     }
 
-    fn replay(&self, op: Replay, id: &str) -> Result<(), Error> {
-        let merge = self.parent_count(id)? > 1;
+    /// Cherry-picks `ids` onto HEAD one after another, in the order given (oldest first keeps
+    /// them in history order). Stops at the first conflict; continuing or skipping goes on
+    /// with the rest.
+    pub fn cherry_pick_commits(&self, ids: &[&str]) -> Result<(), Error> {
+        self.replay(Replay::CherryPick, ids)
+    }
+
+    /// Reverts `ids` one after another, in the order given (newest first undoes them cleanly),
+    /// each as its own commit. Stops at the first conflict, like [`Repo::cherry_pick_commits`].
+    pub fn revert_commits(&self, ids: &[&str]) -> Result<(), Error> {
+        self.replay(Replay::Revert, ids)
+    }
+
+    fn replay(&self, op: Replay, ids: &[&str]) -> Result<(), Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut merge = false;
+        for id in ids {
+            merge |= self.parent_count(id)? > 1;
+        }
         let mut args = vec![op.command(), "--no-edit"];
+        // git takes -m on ordinary commits too, so one merge among them is enough.
         if merge {
             args.extend(["-m", "1"]);
         }
-        args.push(id);
+        args.extend_from_slice(ids);
         let Err(e) = self.run(&args, None) else { return Ok(()) };
         if !self.in_progress(op) {
             return Err(e);
@@ -132,14 +152,25 @@ impl Repo {
                 s.unstaged.into_iter().filter(|f| f.kind == crate::ChangeKind::Conflicted).map(|f| f.path).collect()
             })
             .unwrap_or_default();
-        let short = &id[..id.len().min(7)];
+        // The commit it stopped at.
+        let at = run_git(self.root(), &["rev-parse", "-q", "--verify", op.marker()], None)
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            .unwrap_or_else(|_| ids[0].to_string());
+        let short = &at[..at.len().min(7)];
         let files = match conflicted.len() {
             0 => String::new(),
             1 => format!(" in {}", conflicted[0]),
             n => format!(" in {n} files"),
         };
+        let of = match ids.len() {
+            1 => String::new(),
+            n => {
+                let k = ids.iter().position(|i| at.starts_with(i) || i.starts_with(&at)).map_or(String::new(), |k| format!("{} of ", k + 1));
+                format!(" ({k}{n})")
+            }
+        };
         Err(Error::Git(format!(
-            "{} {short} stopped on conflicts{files}. Resolve them, then continue or abort the {}.",
+            "{} {short}{of} stopped on conflicts{files}. Resolve them, then continue or abort the {}.",
             op.doing(),
             op.command()
         )))
@@ -307,6 +338,47 @@ mod tests {
         let err = s.repo().revert(&two).unwrap_err().to_string();
         assert!(err.starts_with("Reverting") && err.contains("abort the revert"), "{err}");
         assert!(s.0.join(".git/REVERT_HEAD").exists());
+    }
+
+    #[test]
+    fn several_commits_pick_in_order_and_revert_newest_first() {
+        let s = Scratch::new("pick-many");
+        s.commit("a.txt", "a\n", "base");
+        s.git(&["switch", "-q", "-c", "topic"]);
+        let one = s.commit("b.txt", "1\n", "b one");
+        let two = s.commit("b.txt", "2\n", "b two");
+        s.git(&["switch", "-q", "main"]);
+        let repo = s.repo();
+        repo.cherry_pick_commits(&[&one, &two]).unwrap();
+        assert_eq!(s.git(&["log", "-2", "--format=%s"]), "b two\nb one");
+        assert_eq!(s.read("b.txt"), "2\n");
+
+        let picked = s.git(&["rev-list", "-2", "HEAD"]);
+        let picked: Vec<&str> = picked.lines().collect();
+        repo.revert_commits(&picked).unwrap();
+        assert!(!s.0.join("b.txt").exists());
+        assert!(s.git(&["log", "-1", "--format=%s"]).starts_with("Revert \"b one\""));
+    }
+
+    #[test]
+    fn a_conflict_partway_through_says_which_commit_of_how_many() {
+        let s = Scratch::new("pick-many-conflict");
+        s.commit("a.txt", "base\n", "base");
+        s.git(&["switch", "-q", "-c", "topic"]);
+        let one = s.commit("b.txt", "b\n", "clean");
+        let two = s.commit("a.txt", "topic\n", "clash");
+        let three = s.commit("c.txt", "c\n", "after");
+        s.git(&["switch", "-q", "main"]);
+        s.commit("a.txt", "main\n", "main edit");
+        let err = s.repo().cherry_pick_commits(&[&one, &two, &three]).unwrap_err().to_string();
+        assert!(err.contains(&format!("{} (2 of 3) stopped on conflicts in a.txt", &two[..7])), "{err}");
+        assert_eq!(s.repo().operation().map(|o| o.kind), Some(crate::OperationKind::CherryPick));
+        // Taking theirs and continuing goes on to the third.
+        s.repo().take(crate::Take::Theirs, &["a.txt"]).unwrap();
+        s.repo().continue_operation(None).unwrap();
+        assert_eq!(s.read("a.txt"), "topic\n");
+        assert_eq!(s.read("c.txt"), "c\n");
+        assert_eq!(s.repo().operation(), None);
     }
 
     #[test]

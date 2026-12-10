@@ -12,9 +12,17 @@ mod watch_filter;
 pub mod rebase;
 pub mod blame;
 pub mod refs_ops;
+pub mod git_config;
+pub mod bisect;
+pub mod reflog;
+pub mod patches;
+pub mod setup;
+pub mod signature;
+pub mod lfs;
 mod worktree;
 mod commit_ops;
 mod config;
+mod hooks;
 
 pub use watch_filter::{ChangeFilter, watchable_dirs};
 pub use worktree::{RemoteOp, Side, Stash, Status, Worktree, display_name};
@@ -35,6 +43,10 @@ pub enum Error {
     /// A `git` command failed; holds what it printed to stderr.
     #[error("{0}")]
     Git(String),
+    /// A hook (`pre-commit`, `commit-msg`, ...) exited with an error and stopped the command;
+    /// `output` is everything it and git printed.
+    #[error("The {hook} hook failed.\n{output}")]
+    Hook { hook: String, output: String },
 }
 
 fn read_err(e: impl std::fmt::Display) -> Error {
@@ -387,7 +399,8 @@ impl Repo {
     }
 
     /// Both sides of `change`, a file the commit `id` touched: its contents in the first parent
-    /// (at `change.from` for a rename or copy) and in the commit.
+    /// (at `change.from` for a rename or copy) and in the commit. Git LFS pointers come back as
+    /// the content they point at when it is downloaded ([`Repo::resolve_lfs`]).
     pub fn file_versions(&self, id: &str, change: &FileChange) -> Result<FileVersions, Error> {
         let commit = self.find_commit(id)?;
         let new = match change.kind {
@@ -402,7 +415,7 @@ impl Repo {
                 self.blob_at(&parent.tree().map_err(read_err)?, path)?
             }
         };
-        Ok(FileVersions { old, new })
+        Ok(self.resolve_lfs(FileVersions { old, new }))
     }
 
     /// The details of the commit with full hex id `id`.

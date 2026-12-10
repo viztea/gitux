@@ -398,7 +398,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     {
         refs = refs.child(head);
         for m in submodules.into_iter().filter(|_| open) {
-            refs = refs.child(submodule_row(s, m));
+            refs = refs.child(crate::submodules::menu(s, m, submodule_row(s, m), k, layer));
         }
     }
     let tags: Vec<_> = s.tags.iter().filter(|t| shows(s, t)).collect();

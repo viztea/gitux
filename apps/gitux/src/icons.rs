@@ -86,3 +86,6 @@ glyph!(KEYBOARD, "keyboard", r#"<rect x="1.5" y="4.5" width="14" height="8" rx="
 glyph!(TERMINAL, "terminal", r#"<path d="M1.5 2.5h14v12h-14z"/><path d="M4.5 6.5l2 2-2 2"/><path d="M8.5 10.5h3.5"/>"#);
 glyph!(ADVANCED, "advanced", r#"<path d="M5.5 4.5l-4 4 4 4"/><path d="M11.5 4.5l4 4-4 4"/><path d="M9.5 3.5l-2 10"/>"#);
 glyph!(SUBMODULE,"submodule", r#"<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><rect x="5.5" y="5.5" width="5" height="5" rx="0.5"/>"#);
+glyph!(BISECT, "bisect", r#"<path d="M8.5 2.5v12"/><path d="M2.5 8.5h3"/><path d="M11.5 8.5h3"/><path d="M4 6.5l2 2-2 2"/><path d="M13 6.5l-2 2 2 2"/>"#);
+glyph!(PATCH, "patch", r#"<path d="M3.5 1.5h6l4 4v9h-10z"/><path d="M9.5 1.5v4h4"/><path d="M6 9.5h5"/><path d="M8.5 7v5"/><path d="M6 13.5h5"/>"#);
+glyph!(SIGNED, "signed", r#"<path d="M8.5 1.5l5 2v4.5c0 3-2.2 5-5 6.5-2.8-1.5-5-3.5-5-6.5V3.5z"/><path d="M6 8.5l2 2 3-3.5"/>"#);

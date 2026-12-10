@@ -29,6 +29,14 @@ mod repos;
 mod settings;
 mod sidebar;
 mod style;
+mod bisect;
+mod reflog;
+mod picks;
+mod patches;
+mod submodules;
+mod clone;
+mod signature;
+mod tools;
 mod tabs;
 mod toolbar;
 
@@ -247,6 +255,8 @@ struct State {
     prefs_section: Option<&'static str>,
     /// When this tab last fetched, for fetching in the background.
     last_fetch: Option<std::time::Instant>,
+    /// Reflog, bisect, patches, clone and the other git tools (`tools`).
+    tools: tools::Tools,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -552,6 +562,7 @@ impl State {
         self.selected = Some(i);
         self.shown_stash = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
+        self.check_signature();
         self.selected_file = None;
         self.clear_diff();
         self.open_first_change();
@@ -735,6 +746,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
     settings::view::view(s, &k, &mut overlays);
+    tools::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -774,7 +786,7 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
     let fetched = s.auto_fetch();
-    s.poll() || revealed || fetched
+    s.poll() | s.poll_clone() | s.poll_signature() || revealed || fetched
 }
 
 /// Wakes the window every half minute, so fetching in the background runs while it is idle.
@@ -800,6 +812,18 @@ fn main() {
         on_key: Some(on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
+            ("clone", |s| {
+                s.open_clone();
+                if let Some(d) = &mut s.tools.clone {
+                    d.url = TextEdit::new("git@example.com:team/app.git");
+                }
+            }),
+            ("reflog", |s| {
+                s.open_reflog("HEAD");
+                if let Some(d) = &mut s.tools.reflog {
+                    d.selected = Some(1);
+                }
+            }),
             ("diff", |s| {
                 s.select(0);
                 // GITUX_SCENE_FILE picks the file; otherwise the first one modified.
