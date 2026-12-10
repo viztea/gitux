@@ -657,6 +657,7 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = style::theme();
     cx.reduced_motion(true);
+    cx.zoom(s.settings.appearance.zoom as f32 / 100.0);
     let k = style::kit(cx.system_dark());
     let mut overlays = Vec::new();
     use style::{GAP, island};

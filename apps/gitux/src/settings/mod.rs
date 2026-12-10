@@ -31,6 +31,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::State;
 
+/// The window's zoom range, in percent.
+pub const ZOOM_MIN: u32 = 70;
+pub const ZOOM_MAX: u32 = 200;
+
 /// `$XDG_CONFIG_HOME/gitux/settings.toml`, or `~/.config/gitux/settings.toml`.
 pub fn path() -> Option<PathBuf> {
     crate::repos::path().and_then(|p| p.parent().map(|d| d.join("settings.toml")))
@@ -141,6 +145,8 @@ impl Default for SidebarSections {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
+    /// The whole window's zoom, in percent: text, icons, rows and gaps alike.
+    pub zoom: u32,
     /// The diff's font family; empty for the system's monospace.
     pub code_font: String,
     /// The diff's font size in points.
@@ -157,6 +163,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Appearance {
+            zoom: 100,
             code_font: String::new(),
             code_size: 11.5,
             date_format: DateFormat::Absolute,
@@ -296,6 +303,7 @@ impl Settings {
     /// Pulls numbers back into range and drops bindings that don't parse.
     pub fn sanitize(&mut self) {
         let a = &mut self.appearance;
+        a.zoom = a.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         a.code_size = if a.code_size.is_finite() { a.code_size.clamp(8.0, 24.0) } else { 11.5 };
         a.lane_width = if a.lane_width.is_finite() { a.lane_width.clamp(8.0, 28.0).round() } else { 14.0 };
         self.diff.context = self.diff.context.min(1000);
@@ -455,6 +463,14 @@ impl State {
                 self.events = None;
             }
         }
+    }
+
+    /// Zooms the window by `step` percent (10 a step), or back to 100% when `step` is 0.
+    pub(crate) fn zoom_by(&mut self, step: i32) {
+        self.change_settings(|st| {
+            let z = &mut st.appearance.zoom;
+            *z = if step == 0 { 100 } else { z.saturating_add_signed(step * 10).clamp(ZOOM_MIN, ZOOM_MAX) };
+        });
     }
 
     /// Fills this tab's remote options in from the settings: Pull's mode and autostash,

@@ -58,6 +58,9 @@ pub const BUILTIN: &[Command] = &[
     Command { id: "changes.commit", title: "Commit staged changes", keys: None, run: |s, _| on_changes(s, State::commit) },
     Command { id: "changes.amend", title: "Toggle amend last commit", keys: None, run: |s, _| on_changes(s, State::toggle_amend) },
     Command { id: "help.shortcuts", title: "Keyboard shortcuts", keys: Some("?"), run: |s, _| s.palette.open(Mode::Shortcuts) },
+    Command { id: "view.zoom-in", title: "Zoom in", keys: Some("mod+="), run: |s, _| s.zoom_by(1) },
+    Command { id: "view.zoom-out", title: "Zoom out", keys: Some("mod+minus"), run: |s, _| s.zoom_by(-1) },
+    Command { id: "view.zoom-reset", title: "Actual size", keys: Some("mod+0"), run: |s, _| s.zoom_by(0) },
     Command { id: "app.settings", title: "Settings…", keys: Some("mod+comma"), run: |s, _| toggle_settings(s) },
     Command { id: "repo.terminal", title: "Open in terminal", keys: None, run: |s, _| s.open_terminal() },
 ];

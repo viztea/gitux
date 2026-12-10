@@ -497,6 +497,12 @@ fn appearance(s: &State, k: &Kit, _: &mut Vec<El>) -> El {
     page(
         "Appearance",
         vec![
+            group("Window"),
+            item(
+                "Zoom",
+                Some("Everything at once: text, icons and rows. Ctrl+= and Ctrl+− too; Ctrl+0 resets."),
+                stepper("appearance.zoom", format!("{}%", a.zoom), |st| st.appearance.zoom = st.appearance.zoom.saturating_sub(10), |st| st.appearance.zoom += 10),
+            ),
             group("Code"),
             item("Font", Some("A family name, such as JetBrains Mono, for diffs."), text_field(s, field("appearance.code_font"))),
             item(

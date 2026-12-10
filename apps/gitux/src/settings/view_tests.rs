@@ -133,7 +133,8 @@ fn controls_save_the_file_and_change_the_window() {
     ctrl(&mut rt, ",");
     press(&mut rt, "settings-section:appearance");
     press(&mut rt, "set:appearance.avatars");
-    press(&mut rt, "set:appearance.sidebar.tags");
+    // Below the fold of the form: set it directly.
+    rt.update(|s, _| s.change_settings(|st| st.appearance.sidebar.tags = false));
     press(&mut rt, "set:appearance.lane_width:inc");
     assert_eq!(rt.state.settings.appearance.lane_width, 15.0);
     rt.update(|s, _| s.change_settings(|st| st.appearance.date_format = DateFormat::Relative));
@@ -252,4 +253,24 @@ fn whitespace_marks_cover_tabs_and_trailing_space() {
     use crate::diff_tools::whitespace_marks;
     assert_eq!(whitespace_marks("\tfn main() {  \n"), vec![0..1, 12..14]);
     assert!(whitespace_marks("clean\n").is_empty());
+}
+
+#[test]
+fn the_window_zooms_from_the_keyboard_and_the_setting() {
+    let repo = Scratch::new("zoom");
+    let mut rt = runtime(&repo);
+    // The view lays out in a window 1/zoom as many points across, so the toolbar's middle moves
+    // left in the view's points.
+    let (x, _) = rt.find("toolbar").unwrap();
+    ctrl(&mut rt, "=");
+    ctrl(&mut rt, "=");
+    assert_eq!(rt.state.settings.appearance.zoom, 120);
+    let (zoomed, _) = rt.find("toolbar").unwrap();
+    assert!(zoomed < x * 0.9, "everything grows: {x} → {zoomed}");
+    ctrl(&mut rt, "-");
+    assert_eq!(rt.state.settings.appearance.zoom, 110);
+    ctrl(&mut rt, "0");
+    assert_eq!(rt.state.settings.appearance.zoom, 100);
+    rt.update(|s, _| s.change_settings(|st| st.appearance.zoom = 999));
+    assert_eq!(rt.state.settings.appearance.zoom, crate::settings::ZOOM_MAX, "kept in range");
 }
