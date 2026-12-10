@@ -765,7 +765,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if mac {
         tab_row = tab_row.window_drag();
     }
-    let top = top.child(tab_row).child(repo_row);
+    // The welcome screen has its own Open, Clone and New: without a repository there's no
+    // toolbar, and without other tabs no tab row either.
+    let top = if s.repo.is_some() {
+        top.child(tab_row).child(repo_row)
+    } else if !s.tabs.is_empty() {
+        top.child(tab_row)
+    } else {
+        top
+    };
     let panes = row().key("panes").w_full().grow(1.0).min_h(0.0).px(GAP).pb(GAP);
     // No repository: the landing screen takes the whole window below the toolbar.
     let panes = if s.repo.is_none() {
@@ -1173,6 +1181,7 @@ mod tests {
             assert!(shown(&rt, key), "{key} shows");
         }
         assert!(!shown(&rt, "sidebar") && !shown(&rt, "history"), "no empty sidebar or history");
+        assert!(!shown(&rt, "toolbar") && !shown(&rt, "tab-strip"), "no empty toolbar or tab row");
         let note = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("landing-note")).and_then(|e| e.text).unwrap();
         assert!(note.ends_with("isn't a git repository."), "a short note: {note}");
         assert!(!shown(&rt, "landing-recent:/nowhere/gone"), "a vanished repository isn't offered");
