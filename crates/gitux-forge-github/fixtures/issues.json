@@ -1,0 +1,18 @@
+[
+  {
+    "number": 50, "title": "Graph is too wide on long-lived branches", "state": "open",
+    "user": { "login": "alice" }, "labels": [ { "name": "bug" }, { "name": "graph" } ],
+    "html_url": "https://github.com/anomalyco/gitux/issues/50", "updated_at": "2026-12-06T08:00:00Z"
+  },
+  {
+    "number": 42, "title": "Draw the graph with fewer lanes", "state": "open",
+    "user": { "login": "octocat" }, "labels": [],
+    "html_url": "https://github.com/anomalyco/gitux/pull/42", "updated_at": "2026-12-09T16:20:11Z",
+    "pull_request": { "url": "https://api.github.com/repos/anomalyco/gitux/pulls/42" }
+  },
+  {
+    "number": 51, "title": "Remember the window size", "state": "open",
+    "user": { "login": "bob" }, "labels": [ { "name": "enhancement" } ],
+    "html_url": "https://github.com/anomalyco/gitux/issues/51", "updated_at": "2026-12-05T08:00:00Z"
+  }
+]

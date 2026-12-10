@@ -1,0 +1,12 @@
+[
+  {
+    "sha": "4141414141414141414141414141414141414141",
+    "commit": { "author": { "name": "The Octocat", "email": "octocat@github.com", "date": "2026-12-07T10:00:00Z" }, "message": "Count lanes before drawing\n\nThe count decides the column width." },
+    "author": { "login": "octocat" }
+  },
+  {
+    "sha": "4242424242424242424242424242424242424242",
+    "commit": { "author": { "name": "Mona Lisa", "email": "mona@example.com", "date": "2026-12-09T16:00:00Z" }, "message": "Reuse freed lanes" },
+    "author": null
+  }
+]

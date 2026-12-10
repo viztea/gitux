@@ -1,0 +1,16 @@
+{
+  "data": {
+    "repository": {
+      "object": {
+        "history": {
+          "nodes": [
+            { "oid": "1111111111111111111111111111111111111111", "statusCheckRollup": { "state": "SUCCESS" } },
+            { "oid": "2222222222222222222222222222222222222222", "statusCheckRollup": { "state": "ERROR" } },
+            { "oid": "3333333333333333333333333333333333333333", "statusCheckRollup": { "state": "PENDING" } },
+            { "oid": "5555555555555555555555555555555555555555", "statusCheckRollup": null }
+          ]
+        }
+      }
+    }
+  }
+}

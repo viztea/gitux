@@ -1,0 +1,7 @@
+[
+  { "id": 10, "user": { "login": "alice" }, "body": "", "state": "APPROVED", "submitted_at": "2026-12-08T10:00:00Z" },
+  { "id": 11, "user": { "login": "bob" }, "body": "Please split this.", "state": "CHANGES_REQUESTED", "submitted_at": "2026-12-08T11:00:00Z" },
+  { "id": 12, "user": { "login": "alice" }, "body": "nit: naming", "state": "COMMENTED", "submitted_at": "2026-12-08T12:00:00Z" },
+  { "id": 13, "user": { "login": "bob" }, "body": "", "state": "APPROVED", "submitted_at": "2026-12-09T09:00:00Z" },
+  { "id": 14, "user": { "login": "carol" }, "body": "", "state": "PENDING", "submitted_at": null }
+]

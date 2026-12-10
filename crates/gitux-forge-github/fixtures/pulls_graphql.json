@@ -1,0 +1,56 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": { "name": "main" },
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 42,
+            "title": "Draw the graph with fewer lanes",
+            "url": "https://github.com/anomalyco/gitux/pull/42",
+            "isDraft": false,
+            "state": "OPEN",
+            "updatedAt": "2026-12-09T16:20:11Z",
+            "author": { "login": "octocat" },
+            "headRefName": "graph-lanes",
+            "headRefOid": "4242424242424242424242424242424242424242",
+            "baseRefName": "main",
+            "headRepository": { "nameWithOwner": "anomalyco/gitux" },
+            "reviewDecision": "APPROVED",
+            "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "SUCCESS" } } } ] }
+          },
+          {
+            "number": 43,
+            "title": "WIP: blame heat map",
+            "url": "https://github.com/anomalyco/gitux/pull/43",
+            "isDraft": true,
+            "state": "OPEN",
+            "updatedAt": "2026-12-08T09:02:45Z",
+            "author": { "login": "hubot" },
+            "headRefName": "blame-heat",
+            "headRefOid": "4343434343434343434343434343434343434343",
+            "baseRefName": "main",
+            "headRepository": { "nameWithOwner": "anomalyco/gitux" },
+            "reviewDecision": "REVIEW_REQUIRED",
+            "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] }
+          },
+          {
+            "number": 44,
+            "title": "Fix typo in README",
+            "url": "https://github.com/anomalyco/gitux/pull/44",
+            "isDraft": false,
+            "state": "OPEN",
+            "updatedAt": "2026-12-01T12:00:00Z",
+            "author": null,
+            "headRefName": "patch-1",
+            "headRefOid": "4444444444444444444444444444444444444444",
+            "baseRefName": "main",
+            "headRepository": { "nameWithOwner": "someone/gitux" },
+            "reviewDecision": null,
+            "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] }
+          }
+        ]
+      }
+    }
+  }
+}

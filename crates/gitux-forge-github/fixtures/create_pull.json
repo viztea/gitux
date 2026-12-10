@@ -1,0 +1,13 @@
+{
+  "html_url": "https://github.com/anomalyco/gitux/pull/77",
+  "number": 77,
+  "state": "open",
+  "title": "Add GitHub",
+  "user": { "login": "octocat" },
+  "body": "Lists pull requests.",
+  "updated_at": "2026-12-10T10:00:00Z",
+  "merged_at": null,
+  "draft": true,
+  "head": { "ref": "forge", "sha": "7777777777777777777777777777777777777777", "repo": { "full_name": "anomalyco/gitux" } },
+  "base": { "ref": "main", "sha": "1111111111111111111111111111111111111111", "repo": { "full_name": "anomalyco/gitux" } }
+}
