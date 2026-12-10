@@ -459,41 +459,8 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
     Some((head, open || filtering))
   };
   let mut refs = col().key("refs").w_full().px(style::LIST_INSET).pb(12.0);
-  let branch_hits = s.branches.iter().filter(|b| shows(s, &b.name)).count();
-  if let Some((head, open)) = section(
-    "Branches",
-    if filtering {
-      branch_hits
-    } else {
-      s.branches.len()
-    }
-  ) {
-    refs = refs.child(head);
-    if open {
-      refs = branches(s, refs, k, t, layer);
-    }
-  }
   // Which sections show at all is a setting (Appearance › Sidebar).
   let shown = &s.settings.appearance.sidebar;
-  if shown.remotes {
-    refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
-  }
-  refs = refs.child(crate::forge::sidebar_section(s, k, layer));
-  refs = refs.child(crate::gitlab_view::section(s, k));
-  let stashes: Vec<_> = s
-    .stashes
-    .iter()
-    .filter(|st| shows(s, &st.message))
-    .collect();
-  if shown.stashes &&
-    !s.stashes.is_empty() &&
-    let Some((head, open)) = section("Stashes", stashes.len())
-  {
-    refs = refs.child(head);
-    for stash in stashes.into_iter().filter(|_| open) {
-      refs = refs.child(stash_row(s, stash, k, layer));
-    }
-  }
   // Linked worktrees, each opening in its own tab.
   let worktrees: Vec<_> = s
     .worktrees
@@ -511,14 +478,35 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
       refs = refs.child(worktree_row(s, w));
     }
   }
-  let submodules: Vec<_> = s.submodules.iter().filter(|m| shows(s, &m.path)).collect();
-  if shown.submodules &&
-    !s.submodules.is_empty() &&
-    let Some((head, open)) = section("Submodules", submodules.len())
+  let branch_hits = s.branches.iter().filter(|b| shows(s, &b.name)).count();
+  if let Some((head, open)) = section(
+    "Branches",
+    if filtering {
+      branch_hits
+    } else {
+      s.branches.len()
+    }
+  ) {
+    refs = refs.child(head);
+    if open {
+      refs = branches(s, refs, k, t, layer);
+    }
+  }
+  if shown.remotes {
+    refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
+  }
+  let stashes: Vec<_> = s
+    .stashes
+    .iter()
+    .filter(|st| shows(s, &st.message))
+    .collect();
+  if shown.stashes &&
+    !s.stashes.is_empty() &&
+    let Some((head, open)) = section("Stashes", stashes.len())
   {
     refs = refs.child(head);
-    for m in submodules.into_iter().filter(|_| open) {
-      refs = refs.child(crate::submodules::menu(s, m, submodule_row(s, m), k, layer));
+    for stash in stashes.into_iter().filter(|_| open) {
+      refs = refs.child(stash_row(s, stash, k, layer));
     }
   }
   let tags: Vec<_> = s.tags.iter().filter(|t| shows(s, t)).collect();
@@ -531,6 +519,19 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
       refs = refs.child(crate::refs_menu::tag_row(s, tag, k, t, layer));
     }
   }
+  let submodules: Vec<_> = s.submodules.iter().filter(|m| shows(s, &m.path)).collect();
+  if shown.submodules &&
+    !s.submodules.is_empty() &&
+    let Some((head, open)) = section("Submodules", submodules.len())
+  {
+    refs = refs.child(head);
+    for m in submodules.into_iter().filter(|_| open) {
+      refs = refs.child(crate::submodules::menu(s, m, submodule_row(s, m), k, layer));
+    }
+  }
+  // Pull or merge requests last: they're the forge's, not the repository's.
+  refs = refs.child(crate::forge::sidebar_section(s, k, layer));
+  refs = refs.child(crate::gitlab_view::section(s, k));
   if filtering && refs_empty(s) {
     refs = refs.child(
       row().h(ROW_H).pl(INSET).items_center().child(

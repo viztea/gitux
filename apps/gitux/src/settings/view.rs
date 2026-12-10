@@ -818,17 +818,19 @@ fn appearance(s: &State, k: &Kit, _: &mut Vec<El>) -> El {
           .gap(2.0)
           .child(check(
             k,
+            "appearance.sidebar.worktrees",
+            "Worktrees",
+            bar.worktrees,
+            |st| {
+              st.appearance.sidebar.worktrees = !st.appearance.sidebar.worktrees;
+            }
+          ))
+          .child(check(
+            k,
             "appearance.sidebar.remotes",
             "Remotes",
             bar.remotes,
             |st| st.appearance.sidebar.remotes = !st.appearance.sidebar.remotes
-          ))
-          .child(check(
-            k,
-            "appearance.sidebar.tags",
-            "Tags",
-            bar.tags,
-            |st| st.appearance.sidebar.tags = !st.appearance.sidebar.tags
           ))
           .child(check(
             k,
@@ -839,12 +841,10 @@ fn appearance(s: &State, k: &Kit, _: &mut Vec<El>) -> El {
           ))
           .child(check(
             k,
-            "appearance.sidebar.worktrees",
-            "Worktrees",
-            bar.worktrees,
-            |st| {
-              st.appearance.sidebar.worktrees = !st.appearance.sidebar.worktrees;
-            }
+            "appearance.sidebar.tags",
+            "Tags",
+            bar.tags,
+            |st| st.appearance.sidebar.tags = !st.appearance.sidebar.tags
           ))
           .child(check(
             k,
