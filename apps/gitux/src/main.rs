@@ -11,6 +11,7 @@ mod confirm;
 mod detail;
 mod file_view;
 mod forge;
+mod forge_create;
 mod forge_detail;
 mod history;
 mod icons;
@@ -716,6 +717,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ignore::view(s, &k, &mut overlays);
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
+    forge_create::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -859,6 +861,10 @@ fn main() {
                 }
             }),
             ("pull-request", forge::scene),
+            ("create-pull-request", |s| {
+                s.forge_use("origin", std::sync::Arc::new(gitux_forge_github::fixtures::client()));
+                s.open_create_pr();
+            }),
             ("blame", |s| file_view::scene(s, file_view::FileTab::Blame)),
             ("file-history", |s| file_view::scene(s, file_view::FileTab::History)),
             ("push", |s| s.toggle_popover(refs_menu::OpPopover::Push)),

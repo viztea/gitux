@@ -1,6 +1,7 @@
 //! GitHub, for a repository with a remote on it: the open pull requests in the sidebar, the
 //! current branch's pull request and its CI in the toolbar, CI marks on the history's commits,
-//! and "Open on GitHub" in the menus. The pull request panel is in `forge_detail`.
+//! and "Open on GitHub" in the menus. The pull request panel is in `forge_detail`, the Create
+//! Pull Request dialog in `forge_create`.
 //!
 //! Every request runs on a worker thread and comes back through [`State::forge_poll`]. Nothing
 //! goes to the network until the window is up ([`State::forge_online`]); tests put a fake
@@ -37,6 +38,7 @@ pub(crate) enum Msg {
     Listing(Result<Listing, String>),
     Checks(CommitChecks),
     Detail(u64, Box<Result<PullRequestDetail, String>>),
+    Created(Result<PullRequest, String>),
     CheckedOut(Result<String, String>),
 }
 
@@ -63,6 +65,10 @@ pub(crate) struct ForgeUi {
     pub checking_out: Option<u64>,
     /// The pull request whose row menu is open, and where.
     pub menu: Option<(u64, PointerPress)>,
+    /// The Create Pull Request dialog, while open.
+    pub create: Option<crate::forge_create::Draft>,
+    /// Stands in for a dialog field after the dialog closed.
+    pub spare: rune::TextEdit,
     /// The hosts `gh` is signed in to, read once.
     hosts: Option<Vec<String>>,
     channel: Option<(mpsc::Sender<Msg>, mpsc::Receiver<Msg>)>,
@@ -99,7 +105,9 @@ impl ForgeUi {
 
     /// Closes the topmost forge thing for Escape: the dialog, a row menu, the panel.
     pub(crate) fn close_top(&mut self) -> bool {
-        if self.menu.is_some() {
+        if self.create.is_some() {
+            self.create = None;
+        } else if self.menu.is_some() {
             self.menu = None;
         } else if self.open.is_some() {
             self.open = None;
@@ -215,6 +223,18 @@ impl State {
             Msg::Detail(n, d) => {
                 if self.forge.open == Some(n) {
                     self.forge.detail = Some((n, *d));
+                }
+            }
+            Msg::Created(Ok(pr)) => {
+                self.forge.create = None;
+                let n = pr.number;
+                self.forge_refresh();
+                self.open_pull_request(n);
+            }
+            Msg::Created(Err(e)) => {
+                if let Some(d) = &mut self.forge.create {
+                    d.sending = false;
+                    d.error = Some(e);
                 }
             }
             Msg::CheckedOut(r) => {
@@ -511,7 +531,7 @@ pub(crate) fn sidebar_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 /// The toolbar's pull request button: the current branch's pull request with its CI, which
-/// opens it. Nothing without GitHub.
+/// opens it; or Create Pull Request when the branch has none. Nothing without GitHub.
 pub(crate) fn toolbar_item(s: &State, t: &tok::Theme) -> El {
     if s.forge.client().is_none() || s.forge.listing.is_none() {
         return el();
@@ -543,7 +563,13 @@ pub(crate) fn toolbar_item(s: &State, t: &tok::Theme) -> El {
         }
         return b;
     }
-    el()
+    let Some(head) = s.head.clone() else { return el() };
+    if s.forge.default_branch() == Some(head.as_str()) {
+        return el();
+    }
+    button("pr-create", format!("Create a pull request from {head}…"))
+        .on_press(|s: &mut State| s.open_create_pr())
+        .child(text("Pull Request").font(style::BODY).color(style::dim()))
 }
 
 #[cfg(test)]
