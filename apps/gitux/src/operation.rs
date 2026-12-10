@@ -54,6 +54,7 @@ impl State {
             self.clear_message();
         }
         self.in_progress.op = op;
+        self.read_bisect();
 
         let open = self.in_progress.merge.as_ref().map(|m| m.path.clone());
         if let Some(path) = open
@@ -137,6 +138,9 @@ pub const COMMANDS: &[crate::palette::Command] = &[
 
 pub fn banner(s: &State, k: &Kit, t: &tok::Theme) -> Option<El> {
     let op = s.in_progress.op.as_ref()?;
+    if let Some(b) = &s.tools.bisect {
+        return Some(crate::bisect::banner(s, b, k, t));
+    }
     let conflicts = s.in_progress.files.len();
     let tint = if conflicts > 0 { style::danger() } else { style::accent() };
     let mut bar = row()

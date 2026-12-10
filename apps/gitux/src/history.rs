@@ -310,6 +310,9 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
     for chip in chips(&c.labels) {
         desc = desc.child(label_chip(&chip, lane));
     }
+    if let Some(chip) = crate::bisect::chip(s, &c.id) {
+        desc = desc.child(chip);
+    }
     // Merges read quieter than the commits they bring in; HEAD's is bold.
     let summary_c = if merge && !selected { dim } else { fg };
     let summary_f = if is_head { style::STRONG } else { style::BODY };

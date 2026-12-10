@@ -61,7 +61,7 @@ pub const BUILTIN: &[Command] = &[
 ];
 
 /// Every command table, in palette order. Append a feature's table here.
-pub const TABLES: &[&[Command]] = &[BUILTIN, crate::tabs::COMMANDS, crate::operation::COMMANDS, crate::tools::COMMANDS];
+pub const TABLES: &[&[Command]] = &[BUILTIN, crate::tabs::COMMANDS, crate::operation::COMMANDS, crate::tools::COMMANDS, crate::bisect::COMMANDS];
 
 /// Commands read from the repository, after the tables. Append a feature's source here.
 pub const SOURCES: &[fn(&State) -> Vec<Dynamic>] = &[checkouts];

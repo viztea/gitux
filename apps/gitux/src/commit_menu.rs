@@ -223,6 +223,8 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
                 .on_select(move |s: &mut State| s.open_form(&g, FormKind::Reset)),
         )
         .separator()
+        .item(crate::bisect::menu_item(s, &c.id))
+        .separator()
         .item(MenuItem::new("Copy SHA").key("menu:commit-copy-sha").glyph(&crate::icons::COPY).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.commit_menu = None;
             tx.copy(h.clone());

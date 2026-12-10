@@ -28,6 +28,7 @@ mod filetree;
 mod repos;
 mod sidebar;
 mod style;
+mod bisect;
 mod tools;
 mod tabs;
 mod toolbar;

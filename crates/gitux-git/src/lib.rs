@@ -13,6 +13,7 @@ pub mod rebase;
 pub mod blame;
 pub mod refs_ops;
 pub mod config;
+pub mod bisect;
 mod worktree;
 mod commit_ops;
 mod hooks;

@@ -1,6 +1,7 @@
 //! Git tools beyond the everyday views, gathered in one place: their state in [`Tools`], their
 //! dialogs drawn by [`view`], and their palette commands in [`COMMANDS`].
 //!
+//! - Bisect (`bisect`): marks from the commit menu, chips in the history, a banner to step it.
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
 
@@ -17,6 +18,10 @@ use crate::style;
 pub struct Tools {
     /// The hook that refused the last commit, and what it printed.
     pub hook_failure: Option<HookFailure>,
+    /// The bisect in progress, read with each snapshot.
+    pub bisect: Option<gitux_git::bisect::Bisect>,
+    /// Which of the tools' context-menu submenus is open, by key.
+    pub submenu: Option<String>,
 }
 
 /// A hook's refusal, as its dialog shows it.
@@ -169,6 +174,14 @@ pub(crate) mod testing {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
+        settle(rt);
+    }
+
+    pub fn right_click(rt: &mut Runtime<State>, key: &str) {
+        settle(rt);
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
         settle(rt);
     }
 
