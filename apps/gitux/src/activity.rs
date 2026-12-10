@@ -6,7 +6,7 @@
 
 use gitux_log::{Entry, Kind, Outcome};
 use rune::{El, TextEdit, Tx, col, row, text, text_input};
-use rune_kit::{Kit, SegmentedControl};
+use rune_kit::Kit;
 
 use crate::modal::{Modal, Tone, button};
 use crate::{State, icons, style};
@@ -254,30 +254,63 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
   let failed = all.iter().filter(|e| !e.outcome.ok()).count();
   let list = shown(a, all);
 
-  let at = SHOWS.iter().position(|(v, _)| *v == a.show).unwrap_or(0);
-  let labels: Vec<&str> = SHOWS.iter().map(|(_, l)| *l).collect();
-  let filter = SegmentedControl::new(&labels, Some(at))
-    .label("Show")
-    .fit()
-    .on_pick(|s: &mut State, i, _| {
-      if let (Some(a), Some((v, _))) = (&mut s.activity, SHOWS.get(i)) {
-        a.show = *v;
-      }
-    })
-    .build(k)
-    .key("activity-show");
-  let search = text_input(&a.search, style::BODY)
-    .key("activity-search")
-    .label("Search the log")
-    .placeholder("Search commands and output", style::faint())
-    .color(style::text())
-    .on_edit(|s: &mut State| &mut s.activity.get_or_insert_with(Default::default).search)
+  // Tabs drawn here rather than with the kit's segmented control, whose
+  // picked segment sits darker than its track: on the dialog it hardly shows.
+  let mut filter = row()
+    .key("activity-show")
+    .h(30.0)
+    .padding(2.0)
+    .gap(2.0)
+    .items_center()
+    .radius(6.0)
+    .fill(style::bg())
+    .border(1.0, style::edge());
+  for (show, label) in SHOWS {
+    let on = a.show == show;
+    let mut tab = row()
+      .key(format!("activity-show:{label}"))
+      .h(24.0)
+      .px(12.0)
+      .center()
+      .radius(4.0)
+      .on_press(move |s: &mut State| {
+        if let Some(a) = &mut s.activity {
+          a.show = show;
+        }
+      })
+      .child(
+        text(label)
+          .font(rune::TextStyle::new(12.0, if on { 600.0 } else { 500.0 }))
+          .color(if on { style::text() } else { style::dim() })
+      );
+    tab = if on {
+      tab.fill(style::raised())
+    } else {
+      tab.hover(style::surface())
+    };
+    filter = filter.child(tab);
+  }
+  let search = row()
     .grow(1.0)
     .min_w(0.0)
-    .h(28.0)
+    .h(30.0)
     .px(8.0)
+    .gap(6.0)
+    .items_center()
     .radius(5.0)
-    .fill(style::field());
+    .fill(style::bg())
+    .border(1.0, style::edge())
+    .child(rune::icon(&icons::SEARCH, 13.0).color(style::faint()))
+    .child(
+      text_input(&a.search, style::BODY)
+        .key("activity-search")
+        .label("Search the log")
+        .placeholder("Search commands and output", style::faint())
+        .color(style::text())
+        .on_edit(|s: &mut State| &mut s.activity.get_or_insert_with(Default::default).search)
+        .grow(1.0)
+        .min_w(0.0)
+    );
   let bar = row()
     .w_full()
     .gap(10.0)
