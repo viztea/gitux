@@ -424,7 +424,6 @@ fn section(s: &State, side: Side, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) 
         .grow(1.0)
         .min_h(0.0)
         .child(header)
-        .child(style::hline())
         .child(style::scrolls(col().key(format!("{key}-scroll")).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list)))
 }
 

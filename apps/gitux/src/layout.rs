@@ -201,7 +201,8 @@ pub(crate) fn grip(pane: Pane) -> El {
             s.widths.set(pane, pane.default_width());
             s.widths.save();
         });
-    if inline { style::hline().child(e) } else { e }
+    // No line drawn: the two parts meet without a rule, and the grip is found by its cursor.
+    if inline { el().w_full().h(0.0).child(e) } else { e }
 }
 
 #[cfg(test)]
