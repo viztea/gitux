@@ -31,6 +31,7 @@ mod style;
 mod bisect;
 mod reflog;
 mod picks;
+mod patches;
 mod tools;
 mod tabs;
 mod toolbar;

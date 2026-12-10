@@ -58,7 +58,7 @@ impl State {
     }
 
     /// The picked commits, oldest first, when `id` is one of several picked; otherwise just `id`.
-    fn commits_for(&self, id: &str) -> Vec<String> {
+    pub(crate) fn commits_for(&self, id: &str) -> Vec<String> {
         if !self.commit_picked(id) {
             return vec![id.to_string()];
         }

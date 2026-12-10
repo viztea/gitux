@@ -252,6 +252,7 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 s.actions_menu = false;
                 s.open_reflog("HEAD");
             }))
+            .child(item("action:apply-patch", &icons::PATCH, "Apply Patch…", true).on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.pick_patch(tx)))
             .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
             .child(item("action:open-folder", &icons::OPEN, "Open in File Manager", true).on_press(|s: &mut State| {
                 s.actions_menu = false;

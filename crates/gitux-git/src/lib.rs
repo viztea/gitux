@@ -15,6 +15,7 @@ pub mod refs_ops;
 pub mod config;
 pub mod bisect;
 pub mod reflog;
+pub mod patches;
 mod worktree;
 mod commit_ops;
 mod hooks;
