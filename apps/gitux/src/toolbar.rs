@@ -252,7 +252,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         )
         .on_press(|s: &mut State| {
           s.refresh();
-          s.forge_refresh();
+          s.refresh_forges();
         })
       )
       .child(divider())

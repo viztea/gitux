@@ -239,6 +239,21 @@ impl State {
     true
   }
 
+  /// Refresh for GitLab: rereads the project, and when it wasn't signed in or
+  /// found, looks again with `glab`'s hosts read afresh.
+  pub(crate) fn retry_gitlab(&mut self) {
+    if !self.gitlab.ready() && !matches!(self.gitlab.phase, Phase::Loading) {
+      self.gitlab.known_hosts = None;
+      self.gitlab.seen_remotes = None;
+      if self.detect_gitlab() {
+        return;
+      }
+    }
+    if !matches!(self.gitlab.phase, Phase::Loading) {
+      self.refresh_gitlab();
+    }
+  }
+
   /// Reads the project's merge requests, issues and pipelines again.
   pub(crate) fn refresh_gitlab(&mut self) {
     let Some(project) = self.gitlab.project.clone() else {
@@ -739,6 +754,20 @@ mod tests {
     let rt = runtime(s);
     assert!(rt.find("gitlab-signin").is_some());
     assert!(rt.find("toolbar-mr").is_none() && rt.find("toolbar-mr-create").is_none());
+  }
+
+  #[test]
+  fn signing_in_then_pressing_refresh_loads_the_project() {
+    let repo = Repo::new("signin-later");
+    let mut s = State::load(repo.path().to_path_buf());
+    s.settle_gitlab();
+    assert_eq!(s.gitlab.phase, Phase::SignedOut);
+    // `glab auth login` in a terminal; then Refresh, without reopening.
+    s.gitlab.connector = connector(Arc::new(FakeTransport::recorded()));
+    s.refresh_forges();
+    s.settle_gitlab();
+    assert_eq!(s.gitlab.phase, Phase::Ready);
+    assert!(!s.gitlab.overview.merge_requests.is_empty());
   }
 
   #[test]

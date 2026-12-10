@@ -115,7 +115,10 @@ pub const BUILTIN: &[Command] = &[
     id: "repo.refresh",
     title: "Refresh",
     keys: Some("f5"),
-    run: |s, _| s.refresh()
+    run: |s, _| {
+      s.refresh();
+      s.refresh_forges();
+    }
   },
   Command {
     id: "changes.stage-all",

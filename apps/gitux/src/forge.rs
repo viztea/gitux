@@ -180,6 +180,29 @@ impl State {
     self.forge_job(move || Msg::Connected(gh::connect(remote).map(|(c, _)| c)));
   }
 
+  /// Refresh for both forges: rereads what they show, and tries signing in
+  /// again where it hadn't worked, so `gh auth login` or `glab auth login`
+  /// takes effect without reopening the repository.
+  pub(crate) fn refresh_forges(&mut self) {
+    match self.forge.link {
+      Link::Ready(_) => self.forge_refresh(),
+      Link::SignedOut => {
+        // A new sign-in can add hosts too (GitHub Enterprise).
+        self.forge.hosts = None;
+        self.forge_detect();
+        if matches!(self.forge.link, Link::SignedOut) {
+          self.forge_connect();
+        }
+      }
+      Link::Off => {
+        self.forge.hosts = None;
+        self.forge_detect();
+      }
+      Link::Connecting => {}
+    }
+    self.retry_gitlab();
+  }
+
   /// Talks to `client` for remote `name` from now on, running its jobs on the
   /// calling thread: for tests and scenes, with a fake transport.
   pub(crate) fn forge_use(&mut self, name: &str, client: Arc<dyn Forge>) {
@@ -651,9 +674,9 @@ pub(crate) fn sidebar_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
   if filtering && prs.is_empty() {
     return out;
   }
-  let refresh = s.forge.client().map(|_| {
+  let refresh = matches!(s.forge.link, Link::Ready(_) | Link::SignedOut).then(|| {
     style::icon_button(&icons::FETCH, "Refresh pull requests")
-      .on_press(|s: &mut State| s.forge_refresh())
+      .on_press(|s: &mut State| s.refresh_forges())
       .build(k)
       .key("pr-refresh")
       .opacity(if s.forge.busy > 0 { 0.45 } else { 1.0 })
@@ -676,10 +699,13 @@ pub(crate) fn sidebar_section(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         format!("gh auth login -h {host}")
       };
       return out.child(
-        note("pr-signin", &format!("Sign in with `{cmd}`")).help(format!(
-          "gitux reads pull requests with the GitHub CLI's sign-in, or GH_TOKEN. Run `{cmd}` in a \
-           terminal, then reopen the repository."
-        ))
+        note("pr-signin", &format!("Sign in with `{cmd}`"))
+          .help(format!(
+            "gitux reads pull requests with the GitHub CLI's sign-in, or GH_TOKEN. Run `{cmd}` in \
+             a terminal, then click here or press F5."
+          ))
+          .hover(style::raised())
+          .on_press(|s: &mut State| s.refresh_forges())
       );
     }
     (Link::Off | Link::Connecting, _) | (Link::Ready(_), None) => {

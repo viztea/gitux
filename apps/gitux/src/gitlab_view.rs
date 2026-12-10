@@ -233,7 +233,7 @@ pub(crate) fn section(s: &State, k: &Kit) -> El {
     Phase::SignedOut => {
       let help = format!(
         "gitux uses the sign-in glab keeps for {}, or GITLAB_TOKEN. Run glab auth login in a \
-         terminal, then click here.",
+         terminal, then click here or press F5.",
         project.hostname()
       );
       out = out.child(
@@ -243,7 +243,7 @@ pub(crate) fn section(s: &State, k: &Kit) -> El {
           Some(help)
         )
         .hover(style::raised())
-        .on_press(|s: &mut State| s.refresh_gitlab())
+        .on_press(|s: &mut State| s.retry_gitlab())
       );
     }
     Phase::Failed(e) => {
