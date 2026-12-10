@@ -283,6 +283,10 @@ pub(crate) fn file_menu(s: &State, item: El, key: &str, path: &str, side: Option
         Some(w) => menu.item(w),
         None => menu,
     };
+    let menu = match crate::gitlab_view::open_item(s.gitlab_file_url(path), |s| s.file_view.menu = None) {
+        Some(open) => menu.item(open),
+        None => menu,
+    };
     menu.on_close(|s: &mut State| s.file_view.menu = None)
         .build(k, layer)
 }

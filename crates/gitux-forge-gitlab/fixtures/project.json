@@ -1,0 +1,8 @@
+{
+  "id": 4242,
+  "name": "app",
+  "path_with_namespace": "group/sub/app",
+  "default_branch": "main",
+  "web_url": "https://gitlab.example.com/group/sub/app",
+  "visibility": "internal"
+}

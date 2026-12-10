@@ -491,6 +491,9 @@ pub fn branch_menu(s: &State, name: &str, is_head: bool, item: El, point: Option
         s.push_branch(&b);
     }));
     menu = menu.item(upstream_item(s, name));
+    if let Some(open) = crate::gitlab_view::open_item(s.gitlab_branch_url(name), |s| s.close_menus()) {
+        menu = menu.item(open);
+    }
     menu = menu.separator();
     let b = n();
     menu = menu.item(MenuItem::new(format!("New Branch from {name}…")).key("menu:branch-from").glyph(&crate::icons::BRANCH).on_select(move |s: &mut State| {

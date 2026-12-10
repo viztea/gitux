@@ -370,6 +370,9 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
             if let Some(&ci) = s.forge.checks.get(&c.id) {
                 cell = cell.child(crate::forge::check_icon(ci, 12.0).key(format!("ci:{}", c.id)));
             }
+            if let Some(mark) = crate::gitlab_view::commit_status(s, &c.id) {
+                cell = cell.child(mark);
+            }
             if let Some((icon, help, ink)) = arrow {
                 cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
             }

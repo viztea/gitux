@@ -1,0 +1,6 @@
+[
+  { "id": 5001, "name": "build", "stage": "build", "status": "success", "duration": 81.4, "allow_failure": false, "web_url": "https://gitlab.example.com/group/sub/app/-/jobs/5001" },
+  { "id": 5002, "name": "test:unit", "stage": "test", "status": "success", "duration": 120.0, "allow_failure": false, "web_url": "https://gitlab.example.com/group/sub/app/-/jobs/5002" },
+  { "id": 5003, "name": "test:ui", "stage": "test", "status": "failed", "duration": 301.9, "allow_failure": false, "web_url": "https://gitlab.example.com/group/sub/app/-/jobs/5003" },
+  { "id": 5004, "name": "review", "stage": "deploy", "status": "manual", "duration": null, "allow_failure": true, "web_url": "https://gitlab.example.com/group/sub/app/-/jobs/5004" }
+]

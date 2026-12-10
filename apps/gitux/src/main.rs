@@ -28,6 +28,8 @@ mod ignore;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
+mod gitlab;
+mod gitlab_view;
 mod repos;
 mod settings;
 mod sidebar;
@@ -262,6 +264,8 @@ struct State {
     tools: tools::Tools,
     /// GitHub: the pull requests, CI and the pull request panel.
     forge: forge::ForgeUi,
+    /// GitLab: the project the remotes point at, its merge requests, issues and pipelines.
+    gitlab: gitlab::GitLab,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -573,6 +577,7 @@ impl State {
         self.forge.open = None;
         self.forge.detail = None;
         self.shown_stash = None;
+        self.gitlab.shown = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.check_signature();
         self.selected_file = None;
@@ -699,6 +704,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(island(history::view(s, &k, &t, &mut overlays).grow(1.0).min_h(80.0)));
             if s.forge.open.is_some() {
                 split = forge_detail::panel(split, s, &k);
+            } else if s.gitlab.shown.is_some() {
+                split = gitlab_view::panel(split, s, cx, &t);
             } else if s.detail.is_some() {
                 split = detail::panel(split, s, cx, &t, &mut overlays);
             }
@@ -762,6 +769,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     settings::view::view(s, &k, &mut overlays);
     tools::view(s, &k, &mut overlays);
     forge_create::view(s, &k, &mut overlays);
+    gitlab_view::create_dialog(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -801,7 +809,8 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
     let fetched = s.auto_fetch();
-    s.poll() | s.poll_clone() | s.poll_signature() || revealed || fetched
+    let gitlab = s.poll_gitlab();
+    s.poll() | s.poll_clone() | s.poll_signature() || revealed || fetched || gitlab
 }
 
 /// Wakes the window every half minute, so fetching in the background runs while it is idle.
@@ -1016,6 +1025,8 @@ fn main() {
                 let id = settings::view::SECTIONS.iter().find(|x| x.id == want).map_or("git", |x| x.id);
                 s.open_settings(Some(id));
             }),
+            ("gitlab", |s| gitlab::scene(s, false)),
+            ("gitlab-create", |s| gitlab::scene(s, true)),
             ("ignore", |s| {
                 s.set_page(Page::Changes);
                 let path = s.status.unstaged.first().map(|f| f.path.clone()).unwrap_or_else(|| "build/out/app.log".into());

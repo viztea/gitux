@@ -1,0 +1,6 @@
+[
+  { "id": 902, "iid": 89, "project_id": 4242, "sha": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6", "ref": "feature/search", "status": "running", "source": "push", "web_url": "https://gitlab.example.com/group/sub/app/-/pipelines/902" },
+  { "id": 901, "iid": 88, "project_id": 4242, "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4", "ref": "feature/login", "status": "failed", "source": "merge_request_event", "web_url": "https://gitlab.example.com/group/sub/app/-/pipelines/901" },
+  { "id": 900, "iid": 87, "project_id": 4242, "sha": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5", "ref": "main", "status": "success", "source": "push", "web_url": "https://gitlab.example.com/group/sub/app/-/pipelines/900" },
+  { "id": 899, "iid": 86, "project_id": 4242, "sha": "e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718", "ref": "main", "status": "canceled", "source": "push", "web_url": "https://gitlab.example.com/group/sub/app/-/pipelines/899" }
+]

@@ -229,6 +229,10 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
         Some(w) => menu.separator().item(w),
         None => menu,
     };
+    let menu = match crate::gitlab_view::open_item(s.gitlab_commit_url(&c.id), |s| s.commit_menu = None) {
+        Some(open) => menu.item(open),
+        None => menu,
+    };
     menu
         .on_close(move |s: &mut State| {
             if s.commit_menu.as_ref().is_some_and(|(m, _)| *m == j) {

@@ -1,0 +1,20 @@
+[
+  {
+    "id": 70003, "iid": 3, "project_id": 4242,
+    "title": "Logging in needs a form",
+    "state": "opened",
+    "labels": ["bug"],
+    "author": { "id": 12, "username": "grace", "name": "Grace Hopper" },
+    "updated_at": "2026-12-05T12:00:00.000Z",
+    "web_url": "https://gitlab.example.com/group/sub/app/-/issues/3"
+  },
+  {
+    "id": 70005, "iid": 5, "project_id": 4242,
+    "title": "Dark mode for the settings page",
+    "state": "opened",
+    "labels": [],
+    "author": { "id": 11, "username": "ada", "name": "Ada Lovelace" },
+    "updated_at": "2026-12-02T12:00:00.000Z",
+    "web_url": "https://gitlab.example.com/group/sub/app/-/issues/5"
+  }
+]
