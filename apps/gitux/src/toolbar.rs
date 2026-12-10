@@ -176,6 +176,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
             .child(divider())
             .child(new_branch)
             .child(actions(s, k, layer))
+            .child(crate::gitlab_view::toolbar(s).unwrap_or_else(el))
             .child(el().grow(1.0).min_w(8.0))
             .child(progress);
     } else {

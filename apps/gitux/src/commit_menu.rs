@@ -181,7 +181,7 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
     let (a, b, d, e) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let (f, g, h, i, j) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
     let rebase_base = c.id.clone();
-    context_menu(format!("commit-menu:{}", c.id), item, point)
+    let menu = context_menu(format!("commit-menu:{}", c.id), item, point)
         .item(
             MenuItem::new(format!("Check out {sid} (detached)"))
                 .key("menu:commit-checkout").glyph(&crate::icons::CHECKOUT)
@@ -231,8 +231,12 @@ pub fn menu(s: &State, c: &CommitSummary, item: El, k: &Kit, layer: &mut Vec<El>
             MenuItem::new("Copy message")
                 .key("menu:commit-copy-message").glyph(&crate::icons::COPY)
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.copy_message(&i, tx)),
-        )
-        .on_close(move |s: &mut State| {
+        );
+    let menu = match crate::gitlab_view::open_item(s.gitlab_commit_url(&c.id), |s| s.commit_menu = None) {
+        Some(open) => menu.item(open),
+        None => menu,
+    };
+    menu.on_close(move |s: &mut State| {
             if s.commit_menu.as_ref().is_some_and(|(m, _)| *m == j) {
                 s.commit_menu = None;
             }

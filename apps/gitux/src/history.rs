@@ -340,6 +340,9 @@ fn commit_row(s: &State, n: usize, i: usize, filtered: bool, head_id: Option<&st
                 Sync::Pushed => None,
             };
             let mut cell = row().gap(4.0).items_center();
+            if let Some(mark) = crate::gitlab_view::commit_status(s, &c.id) {
+                cell = cell.child(mark);
+            }
             if let Some((icon, help, ink)) = arrow {
                 cell = cell.child(rune::icon(icon, 12.0).color(ink).key(format!("sync:{}", c.id)).help(help));
             }

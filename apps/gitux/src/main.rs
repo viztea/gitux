@@ -25,6 +25,8 @@ mod ignore;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
+mod gitlab;
+mod gitlab_view;
 mod repos;
 mod sidebar;
 mod style;
@@ -237,6 +239,8 @@ struct State {
     /// The Local Changes trees last laid out, by list, with a fingerprint of what they were
     /// made from: a big working tree's folders are worked out again only when it changes.
     change_trees: std::cell::RefCell<Vec<ChangeTree>>,
+    /// GitLab: the project the remotes point at, its merge requests, issues and pipelines.
+    gitlab: gitlab::GitLab,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -538,6 +542,7 @@ impl State {
         }
         self.selected = Some(i);
         self.shown_stash = None;
+        self.gitlab.shown = None;
         self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
         self.selected_file = None;
         self.clear_diff();
@@ -643,7 +648,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             // The history takes what the details, at their dragged height, leave.
             let mut split = col().key("history-split").w_full().grow(1.0).min_h(0.0)
                 .child(island(history::view(s, &k, &t, &mut overlays).grow(1.0).min_h(80.0)));
-            if s.detail.is_some() {
+            if s.gitlab.shown.is_some() {
+                split = gitlab_view::panel(split, s, cx, &t);
+            } else if s.detail.is_some() {
                 split = detail::panel(split, s, cx, &t, &mut overlays);
             }
             main = main.child(split);
@@ -703,6 +710,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ignore::view(s, &k, &mut overlays);
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
+    gitlab_view::create_dialog(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.
@@ -741,7 +749,8 @@ fn diff_keys(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 /// active tab.
 fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let revealed = s.reveal_tab(tx);
-    s.poll() || revealed
+    let gitlab = s.poll_gitlab();
+    s.poll() || revealed || gitlab
 }
 
 /// The logo, a commit ring and its lane drawn as a g: `assets/logo.svg`, rendered at 512 px.
@@ -919,6 +928,8 @@ fn main() {
                 }
             }),
             ("abort", |s| s.ask_abort()),
+            ("gitlab", |s| gitlab::scene(s, false)),
+            ("gitlab-create", |s| gitlab::scene(s, true)),
             ("ignore", |s| {
                 s.set_page(Page::Changes);
                 let path = s.status.unstaged.first().map(|f| f.path.clone()).unwrap_or_else(|| "build/out/app.log".into());

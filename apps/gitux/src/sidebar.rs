@@ -359,6 +359,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
         }
     }
     refs = refs.child(crate::refs_menu::remotes_section(s, k, layer));
+    refs = refs.child(crate::gitlab_view::section(s, k));
     let stashes: Vec<_> = s.stashes.iter().filter(|st| shows(s, &st.message)).collect();
     if !s.stashes.is_empty()
         && let Some((head, open)) = section("Stashes", stashes.len())
