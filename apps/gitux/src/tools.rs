@@ -2,6 +2,7 @@
 //! dialogs drawn by [`view`], and their palette commands in [`COMMANDS`].
 //!
 //! - Bisect (`bisect`): marks from the commit menu, chips in the history, a banner to step it.
+//! - The reflog (`reflog`), to find and restore commits lost to resets and rebases.
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog naming the hook
 //!   with everything it printed, rather than a one-line notice.
 
@@ -20,6 +21,8 @@ pub struct Tools {
     pub hook_failure: Option<HookFailure>,
     /// The bisect in progress, read with each snapshot.
     pub bisect: Option<gitux_git::bisect::Bisect>,
+    /// The reflog dialog, while it is open.
+    pub reflog: Option<crate::reflog::ReflogDialog>,
     /// Which of the tools' context-menu submenus is open, by key.
     pub submenu: Option<String>,
 }
@@ -32,7 +35,9 @@ pub struct HookFailure {
 }
 
 /// The tools' palette commands.
-pub const COMMANDS: &[crate::palette::Command] = &[];
+pub const COMMANDS: &[crate::palette::Command] = &[
+    crate::palette::Command { id: "tools.reflog", title: "Show reflog…", keys: None, run: |s, _| s.open_reflog("HEAD") },
+];
 
 impl State {
     /// Like `run`, but a hook's refusal opens the hook dialog instead of the notice bar.
@@ -91,6 +96,7 @@ fn hook_dialog(h: &HookFailure, k: &Kit, layer: &mut Vec<El>) {
 
 /// The tools' dialogs, over everything else.
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    crate::reflog::view(s, k, layer);
     if let Some(h) = &s.tools.hook_failure {
         hook_dialog(h, k, layer);
     }

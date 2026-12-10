@@ -29,6 +29,7 @@ mod repos;
 mod sidebar;
 mod style;
 mod bisect;
+mod reflog;
 mod tools;
 mod tabs;
 mod toolbar;
@@ -759,6 +760,12 @@ fn main() {
         on_key: Some(on_key),
         scenes: &[
             ("selected", |s| s.select(0)),
+            ("reflog", |s| {
+                s.open_reflog("HEAD");
+                if let Some(d) = &mut s.tools.reflog {
+                    d.selected = Some(1);
+                }
+            }),
             ("diff", |s| {
                 s.select(0);
                 // GITUX_SCENE_FILE picks the file; otherwise the first one modified.

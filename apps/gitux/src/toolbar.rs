@@ -248,6 +248,10 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 s.new_branch = Some(e);
             }))
             .child(item("action:ignore", &icons::IGNORE, "Manage Git Ignore…", true).on_press(|s: &mut State| s.open_ignore(None)))
+            .child(item("action:reflog", &icons::HISTORY, "Reflog…", true).on_press(|s: &mut State| {
+                s.actions_menu = false;
+                s.open_reflog("HEAD");
+            }))
             .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
             .child(item("action:open-folder", &icons::OPEN, "Open in File Manager", true).on_press(|s: &mut State| {
                 s.actions_menu = false;
