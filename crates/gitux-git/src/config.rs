@@ -8,10 +8,23 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::Error;
 
 static PROGRAM: RwLock<Option<PathBuf>> = RwLock::new(None);
+static PREFER_SSH: AtomicBool = AtomicBool::new(false);
+
+/// Makes network commands reach HTTP(S) remotes over SSH from now on, as
+/// `git@host:path`, without changing the remotes' URLs.
+pub fn set_prefer_ssh(on: bool) {
+  PREFER_SSH.store(on, Ordering::Relaxed);
+}
+
+/// Whether network commands reach HTTP(S) remotes over SSH.
+pub fn prefer_ssh() -> bool {
+  PREFER_SSH.load(Ordering::Relaxed)
+}
 
 /// Runs `program` for every git command from now on; `None` (or an empty path)
 /// goes back to `git` on the `PATH`.

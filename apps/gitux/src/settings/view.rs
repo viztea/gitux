@@ -999,6 +999,18 @@ fn git(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         g.prune,
         |st| st.git.prune = !st.git.prune
       )
+    ),
+    group("Remotes"),
+    item(
+      "SSH",
+      Some("Fetch, pull, push and clone use git@host: for HTTPS remotes"),
+      check(
+        k,
+        "git.prefer_ssh",
+        "Always connect over SSH",
+        g.prefer_ssh,
+        |st| st.git.prefer_ssh = !st.git.prefer_ssh
+      )
     )
   ]);
   page("Git", body)

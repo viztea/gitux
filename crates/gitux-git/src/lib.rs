@@ -29,7 +29,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub use commit_ops::ResetMode;
-pub use config::{ConfigScope, config_get, config_set, git_program, git_version, set_git_program};
+pub use config::{
+  ConfigScope, config_get, config_set, git_program, git_version, prefer_ssh, set_git_program,
+  set_prefer_ssh
+};
 pub use operation::{ConflictVersions, Operation, OperationKind, Take};
 pub use refs_ops::{RefsInfo, Remote, RemoteJob, Tracking};
 pub use watch_filter::{ChangeFilter, watchable_dirs};

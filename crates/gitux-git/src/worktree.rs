@@ -218,14 +218,66 @@ pub(crate) fn batch_ssh(root: &Path) -> Option<String> {
   ))
 }
 
+/// The `url.<base>.insteadOf` rule that sends an HTTP(S) `url` over SSH: its
+/// scheme and host (with any user and port) become `git@host:`. `None` for a
+/// URL that isn't HTTP(S).
+pub(crate) fn ssh_rule(url: &str) -> Option<String> {
+  let rest = url
+    .strip_prefix("https://")
+    .or_else(|| url.strip_prefix("http://"))?;
+  let authority = rest.split('/').next().filter(|a| !a.is_empty())?;
+  let host_port = authority.rsplit('@').next()?;
+  let host = match host_port.strip_prefix('[') {
+    Some(v6) => v6.split(']').next()?,
+    None => host_port.split(':').next()?
+  };
+  if host.is_empty() {
+    return None;
+  }
+  let prefix = &url[..url.len() - rest.len() + authority.len()];
+  Some(format!("url.git@{host}:.insteadOf={prefix}/"))
+}
+
+/// `-c` options that send the HTTP(S) remotes a network command uses over SSH,
+/// when [`crate::prefer_ssh`] is on: one rule per remote URL in `root` and per
+/// URL among `args` (a clone's).
+fn ssh_rewrites(root: &Path, args: &[&str]) -> Vec<String> {
+  if !crate::config::prefer_ssh() {
+    return Vec::new();
+  }
+  let configured = crate::config::git_command()
+    .arg("-C")
+    .arg(root)
+    .args(["config", "--get-regexp", r"^remote\..*\.(push)?url$"])
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .output()
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
+  let urls = configured
+    .lines()
+    .filter_map(|l| l.split_once(' ').map(|(_, url)| url.trim().to_string()))
+    .chain(args.iter().map(|a| a.to_string()));
+  let mut rules: Vec<String> = urls.filter_map(|u| ssh_rule(&u)).collect();
+  rules.sort();
+  rules.dedup();
+  rules
+    .into_iter()
+    .flat_map(|r| ["-c".to_string(), r])
+    .collect()
+}
+
 /// Runs `git` in `root` with `args`, feeding it `stdin`; returns its stdout, or
 /// its stderr as [`Error::Git`] when it fails. Never prompts: credentials come
 /// from helpers or an SSH agent.
 pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+  let network = args.first().is_some_and(|a| NETWORK.contains(a));
   let mut cmd = crate::config::git_command();
+  cmd.arg("-C").arg(root);
+  if network {
+    cmd.args(ssh_rewrites(root, args));
+  }
   cmd
-    .arg("-C")
-    .arg(root)
     .args(args)
     .env("GIT_TERMINAL_PROMPT", "0")
     .env("GIT_OPTIONAL_LOCKS", "0")
@@ -236,9 +288,7 @@ pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Resul
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-  if args.first().is_some_and(|a| NETWORK.contains(a)) &&
-    let Some(ssh) = batch_ssh(root)
-  {
+  if network && let Some(ssh) = batch_ssh(root) {
     cmd.env("GIT_SSH_COMMAND", ssh);
   }
   let mut child = cmd
@@ -765,6 +815,60 @@ mod tests {
         Some("ssh -i ~/.ssh/work -o IdentitiesOnly=yes -o BatchMode=yes")
       );
     }
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn http_remotes_become_ssh_rules() {
+    assert_eq!(
+      ssh_rule("https://github.com/viztea/gitux.git").as_deref(),
+      Some("url.git@github.com:.insteadOf=https://github.com/")
+    );
+    assert_eq!(
+      ssh_rule("http://me@git.example.org:8080/team/app").as_deref(),
+      Some("url.git@git.example.org:.insteadOf=http://me@git.example.org:8080/")
+    );
+    assert_eq!(ssh_rule("git@github.com:viztea/gitux.git"), None);
+    assert_eq!(ssh_rule("/srv/git/app.git"), None);
+    assert_eq!(ssh_rule("https://"), None);
+  }
+
+  #[test]
+  fn preferring_ssh_rewrites_http_remotes_for_network_commands() {
+    let dir = std::env::temp_dir().join(format!("gitux-prefer-ssh-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    run_git(&dir, &["init", "-q"], None).unwrap();
+    run_git(
+      &dir,
+      &[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/viztea/gitux.git"
+      ],
+      None
+    )
+    .unwrap();
+    // `ls-remote --get-url` applies insteadOf without touching the network.
+    let url = || {
+      String::from_utf8(run_git(&dir, &["ls-remote", "--get-url", "origin"], None).unwrap())
+        .unwrap()
+        .trim()
+        .to_string()
+    };
+    assert_eq!(url(), "https://github.com/viztea/gitux.git");
+    crate::config::set_prefer_ssh(true);
+    let rewritten = url();
+    crate::config::set_prefer_ssh(false);
+    assert_eq!(rewritten, "git@github.com:viztea/gitux.git");
+    // The remote's own URL is left as it was.
+    assert_eq!(
+      String::from_utf8(run_git(&dir, &["config", "remote.origin.url"], None).unwrap())
+        .unwrap()
+        .trim(),
+      "https://github.com/viztea/gitux.git"
+    );
     std::fs::remove_dir_all(&dir).ok();
   }
 

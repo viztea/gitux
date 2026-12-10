@@ -712,6 +712,7 @@ fn startup() -> State {
     .map(settings::Settings::load)
     .unwrap_or_default();
   gitux_git::set_git_program(prefs.git_program());
+  gitux_git::set_prefer_ssh(prefs.git.prefer_ssh);
   let tabs_path = tabs::path();
   let (saved, active) = match tabs_path.as_deref() {
     Some(p) if prefs.general.reopen_tabs => tabs::load(p),

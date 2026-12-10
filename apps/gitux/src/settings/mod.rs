@@ -208,7 +208,10 @@ pub struct GitPrefs {
   /// Fetch every remote this often while the window is open; 0 never.
   pub auto_fetch_minutes: u32,
   /// Fetching prunes remote branches deleted on the remote.
-  pub prune: bool
+  pub prune: bool,
+  /// Reach HTTP(S) remotes over SSH (`git@host:path`), leaving their URLs as
+  /// they are.
+  pub prefer_ssh: bool
 }
 
 impl Default for GitPrefs {
@@ -218,7 +221,8 @@ impl Default for GitPrefs {
       autostash: false,
       fetch_on_open: false,
       auto_fetch_minutes: 0,
-      prune: true
+      prune: true,
+      prefer_ssh: false
     }
   }
 }
@@ -504,6 +508,9 @@ impl State {
     let now = self.settings.clone();
     if now.advanced.git_program != before.advanced.git_program {
       gitux_git::set_git_program(now.git_program());
+    }
+    if now.git.prefer_ssh != before.git.prefer_ssh {
+      gitux_git::set_prefer_ssh(now.git.prefer_ssh);
     }
     if now.git != before.git {
       self.seed_from_settings();
