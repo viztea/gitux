@@ -367,13 +367,14 @@ impl Repo {
     }
 
     /// Commits what's staged with `message`, running hooks and signing as configured. With
-    /// `amend`, replaces the last commit instead (staged changes join it).
+    /// `amend`, replaces the last commit instead (staged changes join it). A hook that refuses
+    /// the commit fails it with [`Error::Hook`].
     pub fn create_commit(&self, message: &str, amend: bool) -> Result<(), Error> {
         let mut args = vec!["commit", "-q", "-F", "-"];
         if amend {
             args.push("--amend");
         }
-        self.git(&args, Some(message.as_bytes())).map(drop)
+        crate::hooks::run_watching_hooks(self.root(), &args, Some(message.as_bytes())).map(drop)
     }
 
     /// HEAD's full commit message, to start an amend from; `None` before the first commit.

@@ -15,6 +15,7 @@ pub mod refs_ops;
 pub mod config;
 mod worktree;
 mod commit_ops;
+mod hooks;
 
 pub use watch_filter::{ChangeFilter, watchable_dirs};
 pub use worktree::{RemoteOp, Side, Stash, Status, Worktree, display_name};
@@ -34,6 +35,10 @@ pub enum Error {
     /// A `git` command failed; holds what it printed to stderr.
     #[error("{0}")]
     Git(String),
+    /// A hook (`pre-commit`, `commit-msg`, ...) exited with an error and stopped the command;
+    /// `output` is everything it and git printed.
+    #[error("The {hook} hook failed.\n{output}")]
+    Hook { hook: String, output: String },
 }
 
 fn read_err(e: impl std::fmt::Display) -> Error {

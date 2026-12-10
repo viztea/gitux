@@ -28,6 +28,7 @@ mod filetree;
 mod repos;
 mod sidebar;
 mod style;
+mod tools;
 mod tabs;
 mod toolbar;
 
@@ -237,6 +238,8 @@ struct State {
     /// The Local Changes trees last laid out, by list, with a fingerprint of what they were
     /// made from: a big working tree's folders are worked out again only when it changes.
     change_trees: std::cell::RefCell<Vec<ChangeTree>>,
+    /// Reflog, bisect, patches, clone and the other git tools (`tools`).
+    tools: tools::Tools,
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read (a container's
@@ -703,6 +706,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ignore::view(s, &k, &mut overlays);
     palette::view(s, &k, &mut overlays);
     rebase::view(s, &k, &mut overlays);
+    tools::view(s, &k, &mut overlays);
     // No motion anywhere: hovers and presses cut, and every spring, fade, layout move and
     // overlay transition runs on a clock a thousand times fast, so it lands the next frame.
     // Scrolling keeps the window's clock and the caret is steady under reduced motion.

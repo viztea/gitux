@@ -199,7 +199,7 @@ impl State {
             self.notice = Some("Nothing is staged. Stage the changes to commit first.".into());
             return;
         }
-        if self.run(|r| r.create_commit(&message, amend)) {
+        if self.run_catching_hooks(|r| r.create_commit(&message, amend)) {
             self.clear_message();
             self.amend = false;
         }
