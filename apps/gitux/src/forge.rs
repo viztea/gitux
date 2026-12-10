@@ -39,6 +39,8 @@ pub(crate) enum Msg {
   Connected(Option<Arc<dyn Forge>>),
   Listing(Result<Listing, String>),
   Checks(CommitChecks),
+  /// Commit `id`'s check runs.
+  Runs(String, Result<Vec<crate::ci::Run>, String>),
   Detail(u64, Box<Result<PullRequestDetail, String>>),
   Created(Result<PullRequest, String>),
   CheckedOut(Result<String, String>)
@@ -246,7 +248,11 @@ impl State {
           self.forge_load_checks();
         }
       }
-      Msg::Checks(c) => self.forge.checks = c,
+      Msg::Checks(c) => {
+        self.forge.checks = c;
+        self.load_ci();
+      }
+      Msg::Runs(id, runs) => self.ci_loaded(&id, runs),
       Msg::Detail(n, d) => {
         if self.forge.open == Some(n) {
           self.forge.detail = Some((n, *d));
@@ -472,6 +478,30 @@ pub(crate) fn file_web_item(s: &State, path: &str) -> Option<MenuItem> {
 pub(crate) fn scene(s: &mut State) {
   s.forge_use("origin", Arc::new(gitux_forge_github::fixtures::client()));
   s.open_pull_request(42);
+}
+
+/// The newest commit's CI from recorded GitHub answers, for `--scene ci`: the
+/// fixture check runs and status, with the commit's rollup running.
+pub(crate) fn ci_scene(s: &mut State) {
+  use gitux_forge_github::fixtures;
+  let Some(id) = s.commits.first().map(|c| c.id.clone()) else {
+    return;
+  };
+  let r = "/repos/anomalyco/gitux";
+  let checks = format!(
+    r#"{{"data":{{"repository":{{"object":{{"history":{{"nodes":[{{"oid":"{id}","statusCheckRollup":{{"state":"PENDING"}}}}]}}}}}}}}}}"#
+  );
+  let t = fixtures::transport()
+    .route("POST graphql CommitChecks", &checks)
+    .route(
+      &format!("GET {r}/commits/{id}/check-runs"),
+      fixtures::CHECK_RUNS_42
+    )
+    .route(&format!("GET {r}/commits/{id}/status"), fixtures::STATUS_42);
+  s.forge_use(
+    "origin",
+    Arc::new(gitux_forge_github::GitHub::new(fixtures::remote(), t))
+  );
 }
 
 /// A CI rollup's glyph and colour: green, amber or red.
@@ -928,6 +958,52 @@ pub(crate) mod tests {
     let rt = runtime(s);
     assert!(rt.find(&format!("ci:{head}")).is_some());
     assert!(rt.find(&format!("ci:{parent}")).is_some());
+  }
+
+  #[test]
+  fn a_selected_commit_lists_its_check_runs() {
+    let repo = Forge::new("ci-runs");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let checks = format!(
+      r#"{{"data":{{"repository":{{"object":{{"history":{{"nodes":[{{"oid":"{head}","statusCheckRollup":{{"state":"PENDING"}}}}]}}}}}}}}}}"#
+    );
+    let r = "/repos/anomalyco/gitux";
+    let (s, _) = with_fixtures(
+      &repo.work(),
+      FixtureTransport::new()
+        .route("POST graphql CommitChecks", &checks)
+        .route(
+          &format!("GET {r}/commits/{head}/check-runs"),
+          fixtures::CHECK_RUNS_42
+        )
+        .route(
+          &format!("GET {r}/commits/{head}/status"),
+          fixtures::STATUS_42
+        )
+    );
+    let mut s = s;
+    s.commit_tab = crate::detail::CommitTab::Commit;
+    let mut rt = runtime(s);
+    press(&mut rt, &format!("commit:{head}"));
+    let runs = rt.state.ci_runs(&head).expect("the head's runs are read");
+    assert_eq!(runs.len(), 5);
+    let build = runs
+      .iter()
+      .find(|r| r.name == "build (ubuntu-latest)")
+      .unwrap();
+    assert_eq!(build.elapsed, Some(150));
+    assert_eq!(
+      crate::ci::tooltip(&rt.state, &head, "Checks running"),
+      "Checks running: 1 running, 4 passed"
+    );
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("ci-section").is_some());
+    // The running one sorts first; a click opens it on GitHub.
+    press(&mut rt, "ci-run:3");
+    assert_eq!(
+      rt.state.forge.opened.last().map(String::as_str),
+      Some("https://github.com/anomalyco/gitux/actions/runs/1/job/4")
+    );
   }
 
   #[test]

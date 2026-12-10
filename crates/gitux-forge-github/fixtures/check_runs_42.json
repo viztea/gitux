@@ -1,8 +1,8 @@
 {
   "total_count": 4,
   "check_runs": [
-    { "id": 1, "name": "build (ubuntu-latest)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/1", "started_at": "2026-12-09T16:21:00Z" },
-    { "id": 2, "name": "clippy", "status": "completed", "conclusion": "success", "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/2", "started_at": "2026-12-09T16:21:00Z" },
+    { "id": 1, "name": "build (ubuntu-latest)", "status": "completed", "conclusion": "success", "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/1", "started_at": "2026-12-09T16:21:00Z", "completed_at": "2026-12-09T16:23:30Z" },
+    { "id": 2, "name": "clippy", "status": "completed", "conclusion": "success", "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/2", "started_at": "2026-12-09T16:21:00Z", "completed_at": "2026-12-09T16:21:45Z" },
     { "id": 3, "name": "docs", "status": "completed", "conclusion": "skipped", "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/3", "started_at": null },
     { "id": 4, "name": "bench", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/anomalyco/gitux/actions/runs/1/job/4", "started_at": "2026-12-09T16:22:00Z" }
   ]

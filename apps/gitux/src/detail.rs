@@ -206,15 +206,17 @@ fn info(s: &State, d: &CommitDetail, t: &tok::Theme, k: &Kit) -> El {
     .padding(style::GUTTER)
     .gap(style::GUTTER)
     .child(byline(&d.author, t))
-    .child(meta)
-    .child(style::hline())
-    .child(
-      text(subject.to_string())
-        .font(rune::TextStyle::new(14.0, 600.0).lh(20.0))
-        .color(t.text)
-        .w_full()
-        .wrap()
-    );
+    .child(meta);
+  if let Some(ci) = crate::ci::section(s, &d.id) {
+    c = c.child(style::hline()).child(ci);
+  }
+  c = c.child(style::hline()).child(
+    text(subject.to_string())
+      .font(rune::TextStyle::new(14.0, 600.0).lh(20.0))
+      .color(t.text)
+      .w_full()
+      .wrap()
+  );
   if !body.is_empty() {
     c = c.child(
       text(body.to_string())

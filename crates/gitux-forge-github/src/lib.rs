@@ -100,6 +100,8 @@ pub trait Forge: Send + Sync {
   /// CI rollups for the latest commits reachable from `rev` (a branch or
   /// commit).
   fn commit_checks(&self, rev: &str) -> Result<CommitChecks, Error>;
+  /// Every check run and status on commit `sha`, with timings.
+  fn commit_runs(&self, sha: &str) -> Result<Vec<CheckRun>, Error>;
   /// Opens a pull request. This acts on the real repository: only call it from
   /// a dialog the user confirmed.
   fn create_pull_request(&self, new: &NewPullRequest) -> Result<PullRequest, Error>;

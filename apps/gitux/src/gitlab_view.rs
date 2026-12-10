@@ -105,7 +105,11 @@ pub(crate) fn commit_status(s: &State, id: &str) -> Option<El> {
   Some(
     status_glyph(st, 12.0)
       .key(format!("pipeline:{id}"))
-      .help(format!("Pipeline {}", st.label().to_lowercase()))
+      .help(crate::ci::tooltip(
+        s,
+        id,
+        &format!("Pipeline {}", st.label().to_lowercase())
+      ))
   )
 }
 

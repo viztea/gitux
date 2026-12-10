@@ -100,7 +100,19 @@ pub struct CheckRun {
   /// How it ended (`success`, `failure`, `skipped`…) or where it is (`queued`,
   /// `in_progress`).
   pub detail: String,
-  pub url: Option<String>
+  pub url: Option<String>,
+  /// When it started and finished, in Unix seconds; a status (rather than a
+  /// check run) has neither.
+  pub started: Option<i64>,
+  pub finished: Option<i64>
+}
+
+impl CheckRun {
+  /// How long it ran, or has been running by `now` (Unix seconds).
+  pub fn elapsed(&self, now: i64) -> Option<i64> {
+    let start = self.started?;
+    Some((self.finished.unwrap_or(now) - start).max(0))
+  }
 }
 
 /// One reviewer's latest verdict.

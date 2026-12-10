@@ -108,19 +108,12 @@ impl<T: Transport> Forge for GitHub<T> {
     let base = self.repo_path();
     let raw: RestPull = self.get(&format!("{base}/pulls/{number}"))?;
     let sha = raw.head.sha.clone();
-    let runs: RestCheckRuns = self.get(&format!("{base}/commits/{sha}/check-runs?per_page=100"))?;
-    let statuses: RestCombinedStatus = self.get(&format!("{base}/commits/{sha}/status"))?;
+    let checks = self.commit_runs(&sha)?;
     let reviews: Vec<RestReview> =
       self.get(&format!("{base}/pulls/{number}/reviews?per_page=100"))?;
     let commits: Vec<RestPrCommit> =
       self.get(&format!("{base}/pulls/{number}/commits?per_page=100"))?;
 
-    let mut checks: Vec<CheckRun> = runs
-      .check_runs
-      .into_iter()
-      .map(RestCheckRun::into_check)
-      .collect();
-    checks.extend(statuses.statuses.into_iter().map(RestStatus::into_check));
     let reviews = latest_reviews(reviews);
     let body = raw.body.clone().unwrap_or_default();
     let mut pr = raw.into_pr(&self.remote.slug());
@@ -179,6 +172,19 @@ impl<T: Transport> Forge for GitHub<T> {
         .filter_map(|n| Some((n.oid, rollup_state(&n.status_check_rollup?.state))))
         .collect()
     )
+  }
+
+  fn commit_runs(&self, sha: &str) -> Result<Vec<CheckRun>, Error> {
+    let base = self.repo_path();
+    let runs: RestCheckRuns = self.get(&format!("{base}/commits/{sha}/check-runs?per_page=100"))?;
+    let statuses: RestCombinedStatus = self.get(&format!("{base}/commits/{sha}/status"))?;
+    let mut checks: Vec<CheckRun> = runs
+      .check_runs
+      .into_iter()
+      .map(RestCheckRun::into_check)
+      .collect();
+    checks.extend(statuses.statuses.into_iter().map(RestStatus::into_check));
+    Ok(checks)
   }
 
   fn create_pull_request(&self, new: &NewPullRequest) -> Result<PullRequest, Error> {
@@ -501,7 +507,16 @@ struct RestCheckRun {
   name: String,
   status: String,
   conclusion: Option<String>,
-  html_url: Option<String>
+  html_url: Option<String>,
+  #[serde(default)]
+  started_at: Option<String>,
+  #[serde(default)]
+  completed_at: Option<String>
+}
+
+/// An RFC 3339 time in Unix seconds.
+fn unix(t: Option<&str>) -> Option<i64> {
+  t?.parse::<jiff::Timestamp>().ok().map(|t| t.as_second())
 }
 
 impl RestCheckRun {
@@ -517,7 +532,9 @@ impl RestCheckRun {
       name: self.name,
       state,
       detail: detail.replace('_', " "),
-      url: self.html_url
+      url: self.html_url,
+      started: unix(self.started_at.as_deref()),
+      finished: unix(self.completed_at.as_deref())
     }
   }
 }
@@ -546,7 +563,9 @@ impl RestStatus {
       name: self.context,
       state,
       detail: self.state,
-      url: self.target_url.filter(|u| !u.is_empty())
+      url: self.target_url.filter(|u| !u.is_empty()),
+      started: None,
+      finished: None
     }
   }
 }
@@ -628,6 +647,25 @@ mod tests {
     assert_eq!(fork.head_repo.as_deref(), Some("someone/gitux"));
     assert_eq!((fork.checks, fork.review_state), (None, None));
     assert_eq!(fork.author, "ghost", "a deleted account");
+  }
+
+  #[test]
+  fn a_commits_runs_carry_their_timings() {
+    let runs = client()
+      .commit_runs("4242424242424242424242424242424242424242")
+      .unwrap();
+    let build = runs
+      .iter()
+      .find(|r| r.name == "build (ubuntu-latest)")
+      .unwrap();
+    assert_eq!(build.elapsed(0), Some(150));
+    let bench = runs.iter().find(|r| r.name == "bench").unwrap();
+    assert_eq!(bench.finished, None);
+    assert_eq!(bench.elapsed(bench.started.unwrap() + 30), Some(30));
+    let docs = runs.iter().find(|r| r.name == "docs").unwrap();
+    assert_eq!(docs.elapsed(0), None, "skipped: never started");
+    // Statuses come after check runs, with no timings.
+    assert!(runs.last().unwrap().started.is_none());
   }
 
   #[test]

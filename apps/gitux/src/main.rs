@@ -9,6 +9,7 @@
 mod bisect;
 mod branch_picker;
 mod changes;
+mod ci;
 mod clone;
 mod commit_menu;
 mod commit_tree;
@@ -287,7 +288,9 @@ struct State {
   forge: forge::ForgeUi,
   /// GitLab: the project the remotes point at, its merge requests, issues and
   /// pipelines.
-  gitlab: gitlab::GitLab
+  gitlab: gitlab::GitLab,
+  /// The selected commit's CI runs, from GitHub or GitLab.
+  ci: Option<ci::CommitCi>
 }
 
 /// Watches `dir` and everything under it. When some folder inside can't be read
@@ -648,6 +651,7 @@ impl State {
     self.gitlab.shown = None;
     self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
     self.check_signature();
+    self.load_ci();
     self.selected_file = None;
     self.clear_diff();
     self.open_first_change();
@@ -1142,6 +1146,11 @@ fn main() {
         }
       }),
       ("pull-request", forge::scene),
+      ("ci", |s| {
+        s.commit_tab = detail::CommitTab::Commit;
+        forge::ci_scene(s);
+        s.select(0);
+      }),
       ("create-pull-request", |s| {
         s.forge_use(
           "origin",

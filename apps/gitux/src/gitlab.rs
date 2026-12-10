@@ -38,7 +38,9 @@ enum Msg {
   Overview(u64, Result<(Client, Overview), Error>),
   Detail(u64, Result<MergeRequestDetail, Error>),
   Created(Result<MergeRequest, Error>),
-  CheckedOut(Result<(), String>)
+  CheckedOut(Result<(), String>),
+  /// The jobs of the pipeline for commit `id`.
+  Jobs(String, Result<Vec<gitux_forge_gitlab::Job>, Error>)
 }
 
 /// The Create Merge Request dialog's fields.
@@ -268,6 +270,7 @@ impl State {
         self.gitlab.client = Some(client);
         self.gitlab.overview = overview;
         self.gitlab.phase = Phase::Ready;
+        self.load_ci();
       }
       Msg::Overview(_, Err(Error::SignedOut(_))) => self.gitlab.phase = Phase::SignedOut,
       Msg::Overview(_, Err(Error::Http { status: 401, .. })) => {
@@ -296,7 +299,29 @@ impl State {
         self.notice = result.err();
         self.refresh();
       }
+      Msg::Jobs(id, result) => {
+        let runs = result
+          .map(|jobs| jobs.into_iter().map(crate::ci::Run::from_job).collect())
+          .map_err(|e| e.to_string());
+        self.ci_loaded(&id, runs);
+      }
     }
+  }
+
+  /// The pipeline GitLab ran for commit `id`, once the project is loaded.
+  pub(crate) fn gitlab_pipeline_for(&self, id: &str) -> Option<u64> {
+    if !self.gitlab.ready() {
+      return None;
+    }
+    self.gitlab.overview.pipeline_for_commit(id).map(|p| p.id)
+  }
+
+  /// Reads pipeline `pipeline`'s jobs for commit `id`.
+  pub(crate) fn gitlab_load_jobs(&mut self, id: String, pipeline: u64) {
+    let Some(client) = self.gitlab.client.clone() else {
+      return;
+    };
+    self.gitlab_spawn(move || Msg::Jobs(id, client.jobs(pipeline)));
   }
 
   fn load_mr_detail(&mut self, iid: u64) {
