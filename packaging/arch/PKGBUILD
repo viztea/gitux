@@ -11,7 +11,7 @@ pkgdesc='A fast, Fork-like Git client for Linux'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('git' 'glibc' 'gcc-libs' 'fontconfig' 'vulkan-icd-loader' 'wayland' 'libxkbcommon')
-makedepends=('cargo')
+# cargo is needed to build, from rustup or pacman: not listed, so a rustup install counts.
 optdepends=(
   'libx11: run under X11'
   'libxcursor: cursors under X11'
@@ -34,13 +34,12 @@ pkgver() {
 
 prepare() {
   cd gitux
-  export RUSTUP_TOOLCHAIN=stable
+  command -v cargo >/dev/null || { echo 'cargo is needed: install rustup or rust' >&2; return 1; }
   cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
 build() {
   cd gitux
-  export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --profile dist -p gitux
 }
