@@ -46,8 +46,8 @@ fn tool(key: &str, icon: &'static rune::Icon, label: &str, help: &str, count: Op
                 .px(5.0)
                 .radius(8.0)
                 .items_center()
-                .fill(style::accent())
-                .child(text(n.to_string()).font(style::MONO_SMALL).color(style::bg())),
+                .fill(style::line())
+                .child(text(n.to_string()).font(style::MONO_SMALL).color(style::text())),
         );
     }
     b.opacity(if faded { 0.45 } else { 1.0 })

@@ -333,7 +333,7 @@ fn tab(s: &State, i: usize, t: &Tab) -> El {
         .hover_group()
         .help(help)
         .on_middle_press(move |s: &mut State, _| s.close_tab(i))
-        .child(rule.fill(if on { style::accent() } else { rune::Color::TRANSPARENT }))
+        .child(rule.fill(if on { style::dim().alpha(0.7) } else { rune::Color::TRANSPARENT }))
         // A slot as wide as the end one, so the name centres on the whole tab.
         .child(lead)
         .child(words)

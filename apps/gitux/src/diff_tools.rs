@@ -502,7 +502,7 @@ pub(crate) fn image_card(s: &State, w: Which) -> Option<El> {
             .self_stretch()
             .gap(8.0)
             .child(text(info).font(style::SMALL).color(style::dim()))
-            .child(col().w_full().grow(1.0).min_h(120.0).padding(8.0).radius(4.0).fill(style::panel()).border(1.0, style::line()).child(body))
+            .child(col().w_full().grow(1.0).min_h(120.0).padding(8.0).radius(style::CONTROL_R).fill(style::field()).child(body))
     };
     Some(
         row()

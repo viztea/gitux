@@ -32,9 +32,26 @@ pub fn line() -> Color {
 pub fn surface() -> Color {
     oklch(0.20, 0.0, 0.0)
 }
+/// A text field's well in an island: a tonal step up from the island, with no outline.
+pub fn field() -> Color {
+    oklch(0.19, 0.0, 0.0)
+}
+/// The edge a field shows while it's being typed in.
+pub fn focus_edge() -> Color {
+    accent().alpha(0.45)
+}
+/// Corner radius for fields, chips, buttons and other controls.
+pub const CONTROL_R: f32 = 5.0;
+
+/// A text field's box in an island: a soft tonal well, rounded, with no outline at rest and a
+/// quiet accent edge while focused. (Dialog fields sit darker than their surface instead.)
+pub fn field_box(e: El, focused: bool) -> El {
+    e.radius(CONTROL_R).fill(field()).border(1.0, if focused { focus_edge() } else { Color::TRANSPARENT })
+}
+
 /// A field's or card's edge on a dialog: firmer than `line`, which nearly vanishes there.
 pub fn edge() -> Color {
-    oklch(0.38, 0.0, 0.0)
+    oklch(0.29, 0.0, 0.0)
 }
 pub fn text() -> Color {
     oklch(0.96, 0.0, 0.0)
@@ -102,7 +119,7 @@ pub fn theme() -> tok::Theme {
 pub fn kit(dark: bool) -> Kit {
     let mut k = Kit::neutral(dark);
     // Menus and selects round like the islands; everything else stays square.
-    k.radius = Radius { xs: 0.0, sm: 2.0, md: ISLAND_R, lg: 0.0, xl: 0.0 };
+    k.radius = Radius { xs: 2.0, sm: 4.0, md: CONTROL_R, lg: 8.0, xl: 8.0 };
     // One type scale: kit widgets (diff view, menus, dialogs, segmented controls) use gitux's
     // 12pt body, 11pt captions and 11.5pt mono rather than the kit's 13/14pt defaults.
     let ui = TextStyle::new(12.0, 400.0).lh(16.0);
@@ -147,7 +164,13 @@ pub fn kit(dark: bool) -> Kit {
     k.c.info = rune_kit::StateColors { bg: raised(), fg: text(), border: line(), icon: accent() };
     // Overlays: opaque, square, one hairline in the panel line colour (drawn at half alpha), no glow.
     k.c.surface_raised = panel();
-    k.c.std_border = oklch(0.44, 0.0, 0.0);
+    // Controls' resting edges are quiet: a tonal fill does the work a bright outline did.
+    k.c.std_border = oklch(0.34, 0.0, 0.0);
+    k.c.surface_weak = field();
+    k.c.border_strong = oklch(0.38, 0.0, 0.0);
+    // A ticked box is a raised grey tile with a white tick, not a white block.
+    k.metrics.checkbox = Some(rune_kit::CheckboxColors { fill: line(), border: Color::TRANSPARENT, mark: text() });
+    k.metrics.field = Some(rune_kit::FieldMetrics { radius: CONTROL_R, ..rune_kit::FieldMetrics::kit(&k) });
     k.elevation.md = vec![rune::Shadow { y: 2.0, blur: 6.0, color: oklch(0.0, 0.0, 0.0).alpha(0.35), ..rune::Shadow::default() }];
     // Menus float on a hairline ring and a soft shadow.
     let ring = rune::Shadow { spread: 1.0, color: oklch(0.32, 0.0, 0.0), ..rune::Shadow::default() };
@@ -170,7 +193,6 @@ pub fn kit(dark: bool) -> Kit {
         standard_separator_below: 4.0,
         standard_inner_border: 1.0,
     });
-    k.elevation.overlay = k.elevation.md.clone();
     k.metrics.popup_backdrop = None;
     // No animation anywhere: overlays, controls and hover/press snap.
     let still = rune::tok::motion::INSTANT;
@@ -181,7 +203,7 @@ pub fn kit(dark: bool) -> Kit {
     k.motion.press = Some((rune::Anim::INSTANT, rune::Anim::INSTANT));
     k.elevation.button_neutral = Vec::new();
     k.elevation.button_contrast = Vec::new();
-    let m = |height, padding_x, icon| ButtonMetrics { height, padding_x, radius: 2.0, icon };
+    let m = |height, padding_x, icon| ButtonMetrics { height, padding_x, radius: 4.0, icon };
     k.metrics.button = Some(BySize {
         mini: m(16.0, 6.0, 12.0),
         small: m(18.0, 8.0, 12.0),
@@ -190,9 +212,9 @@ pub fn kit(dark: bool) -> Kit {
         extra_large: m(32.0, 14.0, 16.0),
     });
     // Menu rows on the same 22pt grid as every other row.
-    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics { height: ROW_H, radius: 2.0 });
-    k.metrics.segmented = Some(SegmentedMetrics { height: 22.0, padding_x: 10.0, radius: 2.0, inset: 2.0, gap: 0.0 });
-    let m = |size, icon| IconButtonMetrics { size, radius: 2.0, icon };
+    k.metrics.popup_row = Some(rune_kit::PopupRowMetrics { height: ROW_H, radius: 4.0 });
+    k.metrics.segmented = Some(SegmentedMetrics { height: 24.0, padding_x: 10.0, radius: CONTROL_R, inset: 2.0, gap: 0.0 });
+    let m = |size, icon| IconButtonMetrics { size, radius: 4.0, icon };
     k.metrics.icon_button = Some(BySize {
         mini: m(16.0, 12.0),
         small: m(18.0, 12.0),
@@ -226,7 +248,12 @@ pub fn glyph(i: &'static rune::Icon, color: Color) -> El {
 
 /// A horizontal hairline.
 pub fn hline() -> El {
-    rune::el().w_full().h(1.0).fill(line())
+    rune::el().w_full().h(1.0).fill(rule())
+}
+
+/// Dividers between a header and what it heads: present, but quieter than control edges.
+pub fn rule() -> Color {
+    oklch(0.24, 0.0, 0.0)
 }
 
 /// Marks `row` as selected: a tint, and an accent bar down its left edge.

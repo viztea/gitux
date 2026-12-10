@@ -277,15 +277,12 @@ fn filter_field(s: &State) -> El {
             }
             false
         });
-    let mut r = row()
+    let mut r = style::field_box(row(), s.sidebar_filter.focused)
         .w_full()
         .h(24.0)
         .px(6.0)
         .gap(6.0)
-        .radius(4.0)
         .items_center()
-        .fill(style::bg())
-        .border(1.0, style::line())
         .child(rune::icon(&icons::SEARCH, 12.0).color(style::faint()))
         .child(field);
     if !s.sidebar_filter.text.is_empty() {

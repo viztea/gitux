@@ -157,19 +157,19 @@ pub(crate) fn chips(labels: &[Label]) -> Vec<Chip<'_>> {
 /// remotes outlined, tags amber, each led by its kind's icon.
 pub(crate) fn label_chip(c: &Chip, lane: Color) -> El {
     let tag = oklch(0.80, 0.13, 80.0);
-    let ink = oklch(0.16, 0.0, 0.0);
     let (fill, edge, fg, icon, icon_c) = match c.kind {
-        LabelKind::Branch { head: true } => (lane, lane, ink, &icons::BRANCH, ink),
-        LabelKind::Branch { head: false } => (lane.alpha(0.16), lane.alpha(0.55), style::text(), &icons::BRANCH, lane),
-        LabelKind::Remote => (Color::TRANSPARENT, style::line(), style::dim(), &icons::REMOTE, style::dim()),
-        LabelKind::Tag => (tag.alpha(0.12), tag.alpha(0.55), tag, &icons::TAG, tag),
+        // Tonal chips, no outlines: the checked-out branch a stronger tint of its lane.
+        LabelKind::Branch { head: true } => (lane.alpha(0.34), Color::TRANSPARENT, style::text(), &icons::BRANCH, lane),
+        LabelKind::Branch { head: false } => (lane.alpha(0.14), Color::TRANSPARENT, style::text(), &icons::BRANCH, lane),
+        LabelKind::Remote => (style::raised(), Color::TRANSPARENT, style::dim(), &icons::REMOTE, style::dim()),
+        LabelKind::Tag => (tag.alpha(0.14), Color::TRANSPARENT, tag, &icons::TAG, tag),
     };
     let mut chip = row()
         .pl(3.0)
         .pr(5.0)
         .h(16.0)
         .gap(3.0)
-        .radius(2.0)
+        .radius(3.0)
         .fill(fill)
         .border(1.0, edge)
         .items_center()

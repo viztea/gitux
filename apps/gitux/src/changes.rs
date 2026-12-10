@@ -436,9 +436,9 @@ fn commit_keys(s: &mut State, k: &rune::KeyEvent, _: &mut Tx) -> bool {
     false
 }
 
-/// A field in the commit box: a sunken well with a hairline.
-fn well(field: El) -> El {
-    col().w_full().px(8.0).py(5.0).fill(style::bg()).border(1.0, style::line()).child(field)
+/// A field in the commit box: a soft well that shows an edge while typed in.
+fn well(field: El, focused: bool) -> El {
+    style::field_box(col().w_full().px(8.0).py(5.0), focused).child(field)
 }
 
 /// The commit box: a summary line with its length, the description under it, then Amend and
@@ -493,7 +493,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         .pt(8.0)
         .pb(GUTTER)
         .child(row().w_full().h(ROW_H).items_center().child(style::label("Commit")).child(el().grow(1.0)).child(length))
-        .child(well(summary))
+        .child(well(summary, s.commit_message.focused))
         // The description takes whatever height the box is dragged to, three lines at least,
         // and scrolls past that.
         .child(
@@ -505,6 +505,7 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
                     .min_h(0.0)
                     .scroll(ScrollSpec { stick_bottom: false })
                     .child(body.animate_edit_layout())),
+                s.commit_body.focused,
             )
             .key("commit-body-well")
             .grow(1.0)

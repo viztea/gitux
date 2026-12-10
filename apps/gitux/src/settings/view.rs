@@ -383,17 +383,17 @@ pub(crate) fn stepper(id: &str, value: String, dec: fn(&mut Settings), inc: fn(&
         .key(format!("set:{id}"))
         .h(26.0)
         .items_center()
-        .radius(4.0)
-        .border(1.0, style::line())
-        .clip_rounded(4.0)
+        .radius(style::CONTROL_R)
+        .fill(style::field())
+        .clip_rounded(style::CONTROL_R)
         .child(b(format!("set:{id}:dec"), &icons::UNSTAGE, "Less", dec))
-        .child(row().h_full().min_w(44.0).px(6.0).center().border_sides([0.0, 1.0, 0.0, 1.0], style::line()).child(text(value).key(format!("value:{id}")).font(style::MONO).color(style::text())))
+        .child(row().h_full().min_w(44.0).px(6.0).center().child(text(value).key(format!("value:{id}")).font(style::MONO).color(style::text())))
         .child(b(format!("set:{id}:inc"), &icons::STAGE, "More", inc))
 }
 
 /// The box a text field sits in.
 fn field_box(input: El) -> El {
-    row().w_full().h(26.0).px(8.0).items_center().radius(4.0).fill(style::bg()).border(1.0, style::line()).child(input.grow(1.0))
+    style::field_box(row(), false).w_full().h(26.0).px(8.0).items_center().child(input.grow(1.0))
 }
 
 /// A text field for `f`, stored on Enter, when it loses focus and when the dialog closes.
@@ -429,8 +429,8 @@ fn side_button(key: &str, label: &str) -> El {
         .h(26.0)
         .px(10.0)
         .center()
-        .radius(4.0)
-        .border(1.0, style::line())
+        .radius(style::CONTROL_R)
+        .fill(style::field())
         .hover(style::raised())
         .press(style::line())
         .child(text(label.to_string()).font(style::BODY).color(style::text()))

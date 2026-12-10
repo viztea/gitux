@@ -128,9 +128,8 @@ pub(crate) fn output_box(key: &str, output: &str, height: f32) -> El {
             .key(key.to_string())
             .w_full()
             .h(height)
-            .radius(5.0)
-            .fill(style::bg())
-            .border(1.0, style::line())
+            .radius(style::CONTROL_R)
+            .fill(style::field())
             .scroll(ScrollSpec { stick_bottom: false })
             .child(lines),
     )

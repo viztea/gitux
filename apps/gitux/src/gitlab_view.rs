@@ -288,7 +288,7 @@ fn strip(s: &State, iid: u64, mr: Option<&MergeRequest>, k: &Kit) -> El {
     let state = if mr.draft && mr.state == MrState::Open { "Draft" } else { mr.state.label() };
     r = r
         .child(text(mr.title.clone()).font(style::BODY).color(style::text()).truncate().min_w(0.0).shrink())
-        .child(row().h(18.0).px(6.0).radius(3.0).items_center().border(1.0, style::line()).child(text(state).font(style::SMALL).color(style::dim())))
+        .child(row().h(18.0).px(6.0).radius(3.0).items_center().fill(style::raised()).child(text(state).font(style::SMALL).color(style::dim())))
         .child(el().grow(1.0));
     let on_branch = s.head.as_deref() == Some(mr.source.as_str()) && !mr.from_fork;
     let checkout = Button::new(if s.gitlab.checking_out { "Checking Out…" } else { "Check Out" })

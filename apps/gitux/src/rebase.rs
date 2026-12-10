@@ -289,7 +289,7 @@ fn message_pane(rb: &Rebase) -> El {
         .px(style::GUTTER)
         .py(8.0)
         .child(style::label(&format!("New message for {short}")))
-        .child(col().w_full().px(8.0).py(6.0).fill(style::bg()).border(1.0, style::line()).child(auto_grow(field, 3, 8)))
+        .child(style::field_box(col().w_full().px(8.0).py(6.0), false).child(auto_grow(field, 3, 8)))
 }
 
 pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {

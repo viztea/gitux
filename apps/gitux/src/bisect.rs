@@ -102,9 +102,8 @@ pub fn chip(s: &State, id: &str) -> Option<El> {
             .pr(5.0)
             .h(16.0)
             .gap(3.0)
-            .radius(2.0)
-            .fill(c.alpha(0.12))
-            .border(1.0, c.alpha(0.55))
+            .radius(3.0)
+            .fill(c.alpha(0.16))
             .items_center()
             .child(rune::icon(&icons::BISECT, 11.0).color(c))
             .child(text(word).font(style::SMALL).color(c)),

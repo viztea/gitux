@@ -82,7 +82,7 @@ fn chip(label: &str) -> El {
         .px(5.0)
         .radius(3.0)
         .items_center()
-        .border(1.0, style::line())
+        .fill(style::raised())
         .child(text(label.to_string()).font(style::SMALL).color(style::dim()))
 }
 

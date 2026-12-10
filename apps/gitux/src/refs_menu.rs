@@ -455,7 +455,7 @@ pub fn rename_row(edit: &TextEdit, depth: usize, t: &tok::Theme) -> El {
             false
         });
     sidebar::line("rename-row".into(), depth, None, Some(style::glyph(&icons::BRANCH, style::accent())))
-        .child(row().grow(1.0).min_w(0.0).h(ROW_H - 2.0).px(4.0).items_center().fill(style::bg()).border(1.0, style::accent()).child(input))
+        .child(style::field_box(row(), true).grow(1.0).min_w(0.0).h(ROW_H - 2.0).px(4.0).items_center().child(input))
 }
 
 /// A branch's context menu around its row `item`.
@@ -739,7 +739,7 @@ fn field(label: &str, input: El) -> El {
         .w_full()
         .gap(4.0)
         .child(style::label(label))
-        .child(row().w_full().h(ROW_H + 2.0).px(6.0).items_center().fill(style::bg()).border(1.0, style::line()).child(input.grow(1.0)))
+        .child(style::field_box(row(), false).w_full().h(ROW_H + 2.0).px(6.0).items_center().child(input.grow(1.0)))
 }
 
 /// The open [`RefDialog`], if any.
