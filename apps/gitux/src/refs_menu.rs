@@ -508,26 +508,36 @@ impl State {
 /// level.
 pub fn tracking_counts(s: &State, branch: &str) -> Option<El> {
   let t = s.refs_info.tracking.get(branch)?;
-  let mut parts = Vec::new();
-  if t.ahead > 0 {
-    parts.push(format!("↑{}", t.ahead));
-  }
-  if t.behind > 0 {
-    parts.push(format!("↓{}", t.behind));
-  }
-  if t.gone {
-    parts.push("gone".into());
-  }
-  if parts.is_empty() {
+  if t.ahead == 0 && t.behind == 0 && !t.gone {
     return None;
   }
-  Some(
-    text(parts.join(" "))
-      .key(format!("tracking:{branch}"))
-      .font(style::MONO_SMALL)
-      .color(style::faint())
-      .help(format!("Upstream {}", t.upstream))
-  )
+  // An arrow icon and its count, as the history's sync column draws them.
+  let count = |icon: &'static rune::Icon, n: usize| {
+    row()
+      .gap(1.0)
+      .items_center()
+      .child(rune::icon(icon, 12.0).color(style::faint()))
+      .child(
+        text(n.to_string())
+          .font(style::MONO_SMALL)
+          .color(style::faint())
+      )
+  };
+  let mut out = row()
+    .key(format!("tracking:{branch}"))
+    .gap(6.0)
+    .items_center()
+    .help(format!("Upstream {}", t.upstream));
+  if t.ahead > 0 {
+    out = out.child(count(&icons::PUSH, t.ahead));
+  }
+  if t.behind > 0 {
+    out = out.child(count(&icons::PULL, t.behind));
+  }
+  if t.gone {
+    out = out.child(text("gone").font(style::SMALL).color(style::faint()));
+  }
+  Some(out)
 }
 
 /// The inline field that replaces a branch's row while it is renamed.
