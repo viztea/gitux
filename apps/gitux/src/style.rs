@@ -27,6 +27,15 @@ pub fn raised() -> Color {
 pub fn line() -> Color {
     oklch(0.31, 0.0, 0.0)
 }
+/// A dialog's surface: a step above everything behind the scrim, so the dialog stands off
+/// the window, and its fields (on `bg`) sit in it as wells.
+pub fn surface() -> Color {
+    oklch(0.20, 0.0, 0.0)
+}
+/// A field's or card's edge on a dialog: firmer than `line`, which nearly vanishes there.
+pub fn edge() -> Color {
+    oklch(0.38, 0.0, 0.0)
+}
 pub fn text() -> Color {
     oklch(0.96, 0.0, 0.0)
 }
@@ -146,8 +155,11 @@ pub fn kit(dark: bool) -> Kit {
     k.elevation.floating = vec![ring, soft];
     // Dialogs: the same ring, a deeper shadow, and a darker scrim behind.
     let deep = rune::Shadow { y: 12.0, blur: 40.0, color: oklch(0.0, 0.0, 0.0).alpha(0.55), ..rune::Shadow::default() };
-    k.elevation.overlay = vec![ring, deep];
-    k.c.scrim = oklch(0.0, 0.0, 0.0).alpha(0.45);
+    // A lighter ring than the menus' so the dialog's edge reads against the dimmed window.
+    let edge_ring = rune::Shadow { spread: 1.0, color: oklch(0.40, 0.0, 0.0), ..rune::Shadow::default() };
+    k.elevation.overlay = vec![edge_ring, deep];
+    // Dark enough that the window behind recedes and stops competing with the dialog.
+    k.c.scrim = oklch(0.0, 0.0, 0.0).alpha(0.62);
     k.metrics.dialog = Some(rune_kit::DialogMetrics { radius: 8.0, padding: 16.0, title: Some(TextStyle::new(14.0, 600.0)) });
     k.metrics.menu = Some(rune_kit::MenuMetrics {
         padding: 4.0,

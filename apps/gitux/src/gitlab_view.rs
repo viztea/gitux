@@ -521,7 +521,7 @@ pub(crate) fn create_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .py(6.0)
                 .radius(5.0)
                 .fill(style::bg())
-                .border(1.0, style::line())
+                .border(1.0, style::edge())
                 .on_press(|s: &mut State| {
                     if let Some(f) = &mut s.gitlab.create {
                         f.title.focused = false;

@@ -24,7 +24,7 @@ pub(crate) fn button(key: &str, label: &str, tone: Tone) -> El {
     let (fill, ink, border) = match tone {
         Tone::Primary => (style::accent(), style::bg(), style::accent()),
         Tone::Danger => (style::danger(), rune::oklch(0.98, 0.0, 0.0), style::danger()),
-        Tone::Plain => (rune::Color::TRANSPARENT, style::text(), style::line()),
+        Tone::Plain => (rune::Color::TRANSPARENT, style::text(), style::edge()),
     };
     let hover = match tone {
         Tone::Plain => style::raised(),
@@ -45,8 +45,18 @@ pub(crate) fn button(key: &str, label: &str, tone: Tone) -> El {
 }
 
 /// A footer button that can't be pressed now: faded, with no action.
-pub(crate) fn disabled(key: &str, label: &str, tone: Tone) -> El {
-    button(key, label, tone).group_opacity(0.4, 0.4).hover(rune::Color::TRANSPARENT)
+/// A button that can't be pressed yet: an outline with faint ink, whatever its tone, so it
+/// reads as unavailable rather than as a dim version of the main action.
+pub(crate) fn disabled(key: &str, label: &str, _tone: Tone) -> El {
+    row()
+        .key(key.to_string())
+        .h(28.0)
+        .px(14.0)
+        .center()
+        .radius(5.0)
+        .border(1.0, style::line())
+        .paint_contained_self()
+        .child(text(label.to_string()).font(TextStyle::new(12.0, 500.0)).color(style::faint()))
 }
 
 /// A labelled field: the label above a boxed single-line input.
@@ -63,7 +73,7 @@ pub(crate) fn field(label: &str, input: El) -> El {
                 .items_center()
                 .radius(5.0)
                 .fill(style::bg())
-                .border(1.0, style::line())
+                .border(1.0, style::edge())
                 .child(input.grow(1.0)),
         )
 }
@@ -203,11 +213,14 @@ impl Modal {
             .child(style::hline())
             .child(body)
             .footer(footer)
-            .footer_fill(style::bg());
+            .footer_fill(style::panel());
         d = match self.height {
             Some(h) => d.height(h),
             None => d.fit(),
         };
-        d.build(k, layer);
+        // The dialog's panel on its own, lighter surface.
+        let mut k = k.clone();
+        k.c.layer_01 = style::surface();
+        d.build(&k, layer);
     }
 }

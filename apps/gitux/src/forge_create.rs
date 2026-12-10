@@ -189,7 +189,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .py(6.0)
             .radius(5.0)
             .fill(style::bg())
-            .border(1.0, style::line())
+            .border(1.0, style::edge())
             .child(style::scrolls(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(body))),
     );
     let base = text_input(&d.base, style::BODY)

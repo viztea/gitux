@@ -150,7 +150,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .px(10.0)
             .gap(10.0)
             .radius(5.0)
-            .border(1.0, if on { style::dim() } else { style::line() })
+            .border(1.0, if on { style::dim() } else { style::edge() })
             .items_center()
             .hover(style::raised())
             .on_press(move |s: &mut State| {
@@ -221,7 +221,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .h(132.0)
                 .radius(5.0)
                 .fill(style::bg())
-                .border(1.0, style::line())
+                .border(1.0, style::edge())
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(list)),
         );
