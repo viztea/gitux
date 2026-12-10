@@ -1,0 +1,72 @@
+# Builds the Arch Linux package from packaging/arch/PKGBUILD and keeps it as a
+# workflow artifact: on every push to main, on pull requests, and on demand.
+name: Arch package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: arch-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: makepkg
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        # The PKGBUILD's depends, plus git and Rust to build with. makepkg checks
+        # these are installed rather than installing them itself (it can't, as
+        # the unprivileged builder below).
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git rust \
+            fontconfig vulkan-icd-loader wayland libxkbcommon
+
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          # pkgver counts every commit, and makepkg clones this checkout's history.
+          fetch-depth: 0
+
+      - name: Create the build user
+        # makepkg refuses to run as root.
+        run: |
+          useradd --create-home builder
+          chown -R builder: "$GITHUB_WORKSPACE"
+          sudo -u builder git config --global --add safe.directory '*'
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/builder/.cargo/registry
+            /home/builder/.cargo/git
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-
+
+      - name: Build the package
+        working-directory: packaging/arch
+        run: |
+          mkdir -p /home/builder/.cargo
+          chown -R builder: /home/builder/.cargo
+          sudo -u builder makepkg --force --noconfirm
+
+      - name: Check the package
+        working-directory: packaging/arch
+        run: |
+          pkg=$(ls gitux-*.pkg.tar.zst)
+          echo "Built $pkg"
+          pacman -Qip "$pkg"
+          pacman -Qlp "$pkg" | grep -q '/usr/bin/gitux$'
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitux-arch-package
+          path: packaging/arch/gitux-*.pkg.tar.zst
+          if-no-files-found: error
