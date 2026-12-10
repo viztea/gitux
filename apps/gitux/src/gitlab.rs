@@ -218,10 +218,12 @@ impl State {
       .get_or_insert_with(glab_hosts)
       .clone();
     // The servers named in Settings › Git count too.
-    known.extend(self.settings.git.gitlab_hosts.iter().cloned());
-    let found = gitux_forge_gitlab::remote::detect(
+    let (web, aliases) = crate::settings::gitlab_servers(&self.settings.git.gitlab_hosts);
+    known.extend(web);
+    let found = gitux_forge_gitlab::remote::detect_aliased(
       remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-      &known
+      &known,
+      &aliases
     );
     let (remote, project) = match found {
       Some((r, p)) => (Some(r), Some(p)),
@@ -792,6 +794,19 @@ mod tests {
     s.settle_gitlab();
     let p = s.gitlab.project.as_ref().expect("found once named");
     assert_eq!((p.hostname(), p.path.as_str()), ("lab.vzt.gay", "me/app"));
+  }
+
+  #[test]
+  fn a_server_reached_by_another_name_is_found_on_its_web_host() {
+    let repo = Repo::new("aliased");
+    repo.git(&["remote", "set-url", "origin", "git@git.vzt.gay:me/app.git"]);
+    let mut s = State::load(repo.path().to_path_buf());
+    s.change_settings(|st| {
+      st.git.gitlab_hosts = crate::settings::parse_hosts("git.vzt.gay=lab.vzt.gay")
+    });
+    s.settle_gitlab();
+    let p = s.gitlab.project.as_ref().expect("found through the alias");
+    assert_eq!(p.web_url(), "https://lab.vzt.gay/me/app");
   }
 
   #[test]

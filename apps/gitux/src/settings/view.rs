@@ -1023,8 +1023,9 @@ fn git(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     item(
       "GitLab servers",
       Some(
-        "Self-hosted GitLab hostnames, comma-separated. Sign in to each with `glab auth login \
-         --hostname <host>`."
+        "Self-hosted GitLab hostnames, comma-separated. When remotes use another name than the \
+         website, write remote=website, like git.example.com=lab.example.com. Sign in with `glab \
+         auth login --hostname <website>`."
       ),
       text_field(s, field("git.gitlab_hosts"))
     )

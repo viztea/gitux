@@ -133,12 +133,30 @@ pub fn is_gitlab(host: &str, known: &[String]) -> bool {
 pub fn detect<'a>(
   remotes: impl IntoIterator<Item = (&'a str, &'a str)>, known: &[String]
 ) -> Option<(String, Project)> {
+  detect_aliased(remotes, known, &[])
+}
+
+/// [`detect`], with `aliases` naming servers whose remotes use another
+/// hostname than their web pages (`git.example.com` for SSH,
+/// `lab.example.com` for the web): a remote on the first is a project on the
+/// second.
+pub fn detect_aliased<'a>(
+  remotes: impl IntoIterator<Item = (&'a str, &'a str)>, known: &[String],
+  aliases: &[(String, String)]
+) -> Option<(String, Project)> {
   let mut found: Vec<(&str, Project)> = remotes
     .into_iter()
     .filter_map(|(name, url)| {
-      parse_remote(url)
-        .filter(|p| is_gitlab(&p.host, known))
-        .map(|p| (name, p))
+      let mut p = parse_remote(url)?;
+      let alias = aliases.iter().find(|(from, _)| {
+        from.eq_ignore_ascii_case(p.hostname()) || from.eq_ignore_ascii_case(&p.host)
+      });
+      if let Some((_, to)) = alias {
+        p.host = to.to_ascii_lowercase();
+        p.scheme = "https".into();
+        return Some((name, p));
+      }
+      is_gitlab(&p.host, known).then_some((name, p))
     })
     .collect();
   let rank = |n: &str| match n {
@@ -153,6 +171,23 @@ pub fn detect<'a>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn an_alias_puts_an_ssh_host_s_projects_on_its_web_host() {
+    let aliases = [("git.vzt.gay".to_string(), "lab.vzt.gay".to_string())];
+    let Some((remote, p)) =
+      detect_aliased([("origin", "git@git.vzt.gay:me/app.git")], &[], &aliases)
+    else {
+      panic!("not found through the alias");
+    };
+    assert_eq!(remote, "origin");
+    assert_eq!(p.web_url(), "https://lab.vzt.gay/me/app");
+    assert_eq!(p.api_url(), "https://lab.vzt.gay/api/v4");
+    assert_eq!(
+      detect([("origin", "git@git.vzt.gay:me/app.git")], &[]),
+      None
+    );
+  }
 
   fn p(url: &str) -> Option<(String, String, String)> {
     parse_remote(url).map(|p| (p.scheme, p.host, p.path))

@@ -213,24 +213,62 @@ pub struct GitPrefs {
   /// they are.
   pub prefer_ssh: bool,
   /// Hostnames of self-hosted GitLab servers, besides the ones `glab` knows and
-  /// any with "gitlab" in their name.
+  /// any with "gitlab" in their name. `remote-host=web-host` names a server
+  /// whose remotes use another hostname than its web pages.
   pub gitlab_hosts: Vec<String>
 }
 
-/// The hostnames in `text`: split on commas and spaces, with any scheme, user,
-/// path or trailing slash left off, lowercased, each once.
+/// One hostname as written: any scheme, user, path or trailing slash left
+/// off, lowercased.
+fn bare_host(w: &str) -> String {
+  let w = w.trim();
+  let w = w.split_once("://").map_or(w, |(_, rest)| rest);
+  let w = w.split('/').next().unwrap_or_default();
+  w.rsplit('@').next().unwrap_or_default().to_lowercase()
+}
+
+/// The hostnames in `text`: split on commas and spaces, each written as
+/// [`bare_host`] makes it, each once. `a=b` (or `a = b`) keeps both sides.
 pub fn parse_hosts(text: &str) -> Vec<String> {
+  // `a = b` and `a => b` join into one word first.
+  let text = text.replace("=>", "=");
+  let text = text.split('=').map(str::trim).collect::<Vec<_>>().join("=");
   let mut out: Vec<String> = Vec::new();
   for word in text.split(|c: char| c == ',' || c.is_whitespace()) {
-    let w = word.trim();
-    let w = w.split_once("://").map_or(w, |(_, rest)| rest);
-    let w = w.split('/').next().unwrap_or_default();
-    let w = w.rsplit('@').next().unwrap_or_default().to_lowercase();
+    let w = match word.split_once('=') {
+      Some((from, to)) => {
+        let (from, to) = (bare_host(from), bare_host(to));
+        match (from.is_empty(), to.is_empty()) {
+          (false, false) if from != to => format!("{from}={to}"),
+          (_, false) => to,
+          (false, true) => from,
+          (true, true) => String::new()
+        }
+      }
+      None => bare_host(word)
+    };
     if !w.is_empty() && !out.contains(&w) {
       out.push(w);
     }
   }
   out
+}
+
+/// The GitLab servers in `hosts` as (web hosts, remote-host → web-host
+/// aliases).
+pub fn gitlab_servers(hosts: &[String]) -> (Vec<String>, Vec<(String, String)>) {
+  let mut web = Vec::new();
+  let mut aliases = Vec::new();
+  for h in hosts {
+    match h.split_once('=') {
+      Some((from, to)) => {
+        web.push(to.to_string());
+        aliases.push((from.to_string(), to.to_string()));
+      }
+      None => web.push(h.clone())
+    }
+  }
+  (web, aliases)
 }
 
 impl Default for GitPrefs {
@@ -726,6 +764,17 @@ mod host_tests {
       ["lab.vzt.gay", "git.example.org", "code.example.com"]
     );
     assert!(super::parse_hosts(" , ").is_empty());
+    assert_eq!(
+      super::parse_hosts("git.vzt.gay = https://lab.vzt.gay/, a.b=>c.d"),
+      ["git.vzt.gay=lab.vzt.gay", "a.b=c.d"]
+    );
+    let (web, aliases) =
+      super::gitlab_servers(&super::parse_hosts("x.org git.vzt.gay=lab.vzt.gay"));
+    assert_eq!(web, ["x.org", "lab.vzt.gay"]);
+    assert_eq!(
+      aliases,
+      [("git.vzt.gay".to_string(), "lab.vzt.gay".to_string())]
+    );
   }
 }
 
