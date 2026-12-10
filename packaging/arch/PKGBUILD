@@ -5,7 +5,7 @@
 # Uncommitted changes are not packaged: commit first. Rebuild the same way to upgrade.
 
 pkgname=gitux
-pkgver=0.1.0
+pkgver=0.1.0.r125.g4e782f6
 pkgrel=1
 pkgdesc='A fast, Fork-like Git client for Linux'
 arch=('x86_64' 'aarch64')

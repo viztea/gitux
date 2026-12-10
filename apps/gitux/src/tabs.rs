@@ -195,7 +195,6 @@ impl State {
         if self.tabs.is_empty() {
             let empty = State {
                 name: "No repository".into(),
-                error: Some("Open a repository with the + in the tab bar".into()),
                 ..State::default()
             };
             self.active_tab = 0;

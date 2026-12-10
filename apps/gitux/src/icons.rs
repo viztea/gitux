@@ -96,3 +96,5 @@ glyph!(CI_PASS, "ci-pass", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M5.5 8.5
 glyph!(CI_FAIL, "ci-fail", r#"<circle cx="8.5" cy="8.5" r="6"/><path d="M6.5 6.5l4 4M10.5 6.5l-4 4"/>"#);
 glyph!(CI_PENDING, "ci-pending", r#"<circle cx="8.5" cy="8.5" r="6"/><circle cx="8.5" cy="8.5" r="1.5"/>"#);
 glyph!(REVIEW, "review", r#"<path d="M2.5 3.5h12v8h-7l-3 3v-3h-2z"/>"#);
+// The logo's mark: a commit ring and its lane drawn as a g, ending in a commit dot.
+glyph!(LOGO, "logo", r#"<circle cx="7.5" cy="6.5" r="3"/><path d="M10.5 3.5v7a2 2 0 0 1-2 2h-2.25"/><circle cx="5" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>"#);

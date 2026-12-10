@@ -25,6 +25,7 @@ mod layout;
 mod modal;
 mod commit_tree;
 mod ignore;
+mod landing;
 mod diff_tools;
 mod branch_picker;
 mod filetree;
@@ -635,13 +636,19 @@ fn startup() -> State {
         Some(p) if prefs.general.reopen_tabs => tabs::load(p),
         _ => (Vec::new(), 0),
     };
-    let path = rune::extra_args()
-        .first()
-        .map(PathBuf::from)
+    let asked = rune::extra_args().first().map(PathBuf::from);
+    let path = asked
+        .clone()
         .or_else(|| saved.get(active).cloned())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
+    // Started with no folder and no saved tab, from a folder that isn't a repository (a
+    // launcher starts in the home folder): the landing screen, with no note about it.
+    let from_cwd = asked.is_none() && saved.get(active).is_none();
     let mut s = State::load(path);
+    if from_cwd && s.repo.is_none() {
+        s.error = None;
+    }
     s.settings = prefs;
     s.settings_path = settings_path;
     if problem.is_some() {
@@ -751,16 +758,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
     }
     let top = top.child(repo_row);
-    let panes = row()
-        .key("panes")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(GAP)
-        .pb(GAP)
-        .child(island(sidebar::view(s, &k, &t, &mut overlays)))
-        .child(layout::grip(layout::Pane::Sidebar))
-        .child(main);
+    let panes = row().key("panes").w_full().grow(1.0).min_h(0.0).px(GAP).pb(GAP);
+    // No repository: the landing screen takes the whole window below the toolbar.
+    let panes = if s.repo.is_none() {
+        let _ = main;
+        panes.child(island(landing::view(s).grow(1.0)).grow(1.0).self_stretch())
+    } else {
+        panes.child(island(sidebar::view(s, &k, &t, &mut overlays))).child(layout::grip(layout::Pane::Sidebar)).child(main)
+    };
     let body = col().w_full().h_full().fill(style::well()).gap(GAP).child(top).child(panes);
     confirm::view(s, &k, &mut overlays);
     ignore::view(s, &k, &mut overlays);
@@ -1140,6 +1145,31 @@ mod tests {
         assert_eq!(&LOGO[..8], b"\x89PNG\r\n\x1a\n");
         let side = |at: usize| u32::from_be_bytes(LOGO[at..at + 4].try_into().unwrap());
         assert_eq!((side(16), side(20)), (512, 512));
+    }
+
+    #[test]
+    fn without_a_repository_the_landing_screen_offers_the_way_in() {
+        let repo = Scratch::new("landing");
+        let empty = std::env::temp_dir().join(format!("gitux-not-a-repo-{}", std::process::id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut s = State::load(empty.clone());
+        assert!(s.repo.is_none());
+        s.recent = vec![PathBuf::from("/nowhere/gone"), repo.0.clone()];
+        let mut rt = Runtime::new(s, view, (1100.0, 700.0), env);
+        rt.frame(0.0);
+        let shown = |rt: &Runtime<State>, key: &str| rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(key));
+        for key in ["landing", "landing-open", "landing-clone", "landing-new", "landing-note"] {
+            assert!(shown(&rt, key), "{key} shows");
+        }
+        assert!(!shown(&rt, "sidebar") && !shown(&rt, "history"), "no empty sidebar or history");
+        let note = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("landing-note")).and_then(|e| e.text).unwrap();
+        assert!(note.ends_with("isn't a git repository."), "a short note: {note}");
+        assert!(!shown(&rt, "landing-recent:/nowhere/gone"), "a vanished repository isn't offered");
+        press(&mut rt, &format!("landing-recent:{}", repo.0.display()));
+        assert!(rt.state.repo.is_some(), "a recent repository opens");
+        assert!(shown(&rt, "sidebar") && !shown(&rt, "landing"));
+        std::fs::remove_dir_all(&empty).ok();
     }
 
     #[test]
