@@ -1,7 +1,7 @@
 //! The branch list under the toolbar's Branch button, to type into. Picking a
 //! local branch checks it out; picking a remote branch checks it out as a new
 //! tracking branch; New Branch opens the name field under the toolbar. Enter
-//! takes the first match.
+//! takes the first match. Remote branches sit under their remote's name.
 
 use rune::{El, Key, TextEdit, Tx, col, el, row, text, text_input};
 use rune_kit::{Kit, Popover};
@@ -33,6 +33,21 @@ fn matches(s: &State, filter: &str) -> (Vec<String>, Vec<String>) {
     .cloned()
     .collect();
   (local, remote)
+}
+
+/// `remote` (`origin/x`, …) grouped by remote, in order of first appearance:
+/// each remote's name, and its branches' full and short names.
+fn by_remote<'a>(s: &State, remote: &'a [String]) -> Vec<(String, Vec<(&'a str, String)>)> {
+  let mut groups: Vec<(String, Vec<(&str, String)>)> = Vec::new();
+  for full in remote {
+    let (name, short) = s.refs_info.split_remote_branch(full);
+    let entry = (full.as_str(), short.to_string());
+    match groups.iter_mut().find(|(r, _)| r == name) {
+      Some((_, list)) => list.push(entry),
+      None => groups.push((name.to_string(), vec![entry]))
+    }
+  }
+  groups
 }
 
 impl State {
@@ -143,21 +158,32 @@ fn list(s: &State, filter: &str) -> El {
       .on_press(move |s: &mut State| s.pick_branch(&n))
     );
   }
-  if !remote.is_empty() {
-    out = out.child(heading("Remote branches"));
-  }
-  for r in &remote {
-    let n = r.clone();
+  for (name, branches) in by_remote(s, &remote) {
     out = out.child(
-      item(
-        format!("pick-remote:{r}"),
-        style::glyph(&icons::REMOTE, style::faint()),
-        r.clone(),
-        false,
-        None
-      )
-      .on_press(move |s: &mut State| s.pick_remote(&n))
+      heading(&name)
+        .key(format!("pick-remote-group:{name}"))
+        .gap(6.0)
+        .child(el().grow(1.0))
+        .child(
+          rune::icon(&icons::REMOTE, 12.0)
+            .color(style::faint())
+            .help(format!("Branches on {name}"))
+        )
     );
+    for (full, short) in branches {
+      let n = full.to_string();
+      out = out.child(
+        item(
+          format!("pick-remote:{full}"),
+          style::glyph(&icons::BRANCH, style::faint()),
+          short,
+          false,
+          None
+        )
+        .help(format!("Check out {full} as a new local branch"))
+        .on_press(move |s: &mut State| s.pick_remote(&n))
+      );
+    }
   }
   if local.is_empty() && remote.is_empty() {
     out = out.child(
@@ -291,5 +317,29 @@ mod tests {
     );
     let (local, remote) = matches(&s, "LOG");
     assert_eq!((local, remote), (vec!["feature/Login".to_string()], vec![]));
+  }
+
+  #[test]
+  fn remote_branches_group_under_their_remote() {
+    let s = State::default();
+    let remote: Vec<String> = ["origin/feature/homepage", "upstream/main", "origin/fix"]
+      .map(String::from)
+      .to_vec();
+    let groups = by_remote(&s, &remote);
+    let names: Vec<(&str, Vec<&str>)> = groups
+      .iter()
+      .map(|(r, bs)| (r.as_str(), bs.iter().map(|(_, b)| b.as_str()).collect()))
+      .collect();
+    assert_eq!(
+      names,
+      [
+        ("origin", vec!["feature/homepage", "fix"]),
+        ("upstream", vec!["main"])
+      ]
+    );
+    assert_eq!(
+      groups[0].1[0].0, "origin/feature/homepage",
+      "picks keep the full name"
+    );
   }
 }
