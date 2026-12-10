@@ -38,15 +38,17 @@ prepare() {
   cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 
+# Builds into $CARGO_TARGET_DIR when it is set, so a build folder kept between
+# runs (as CI keeps one) is reused; else into the working copy's target.
 build() {
   cd gitux
-  export CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
   cargo build --frozen --profile dist -p gitux
 }
 
 package() {
   cd gitux
-  install -Dm755 target/dist/gitux "$pkgdir/usr/bin/gitux"
+  install -Dm755 "${CARGO_TARGET_DIR:-target}/dist/gitux" "$pkgdir/usr/bin/gitux"
   install -Dm644 packaging/linux/gitux.desktop "$pkgdir/usr/share/applications/gitux.desktop"
   install -Dm644 packaging/linux/icons/gitux.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/gitux.svg"
   for size in 16 24 32 48 64 128 256 512; do

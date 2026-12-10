@@ -49,12 +49,39 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-
 
+      - name: Note the Rust version
+        # A build from another compiler is no use, so it keys the build cache.
+        id: rust
+        run: echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache compiled crates
+        # The build folder from the newest earlier run with the same compiler,
+        # preferring one with the same Cargo.lock: dependencies that didn't
+        # change aren't compiled again. Saved anew after each successful run.
+        uses: actions/cache@v4
+        with:
+          path: /home/builder/target
+          key: target-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            target-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
+            target-${{ steps.rust.outputs.version }}-
+
       - name: Build the package
         working-directory: packaging/arch
         run: |
-          mkdir -p /home/builder/.cargo
-          chown -R builder: /home/builder/.cargo
-          sudo -u builder makepkg --force --noconfirm
+          mkdir -p /home/builder/.cargo /home/builder/target
+          chown -R builder: /home/builder/.cargo /home/builder/target
+          sudo -u builder env CARGO_TARGET_DIR=/home/builder/target makepkg --force --noconfirm
+
+      - name: Trim the build cache
+        # gitux's own crates are rebuilt every run anyway; dropping them (and
+        # the build scripts' leftovers) keeps the cache to the dependencies.
+        run: |
+          cd /home/builder/target/dist
+          rm -f gitux gitux.d
+          rm -rf incremental
+          find deps .fingerprint build -maxdepth 1 \( -name 'gitux*' -o -name 'libgitux*' \) -exec rm -rf {} +
+          du -sh /home/builder/target
 
       - name: Check the package
         working-directory: packaging/arch
