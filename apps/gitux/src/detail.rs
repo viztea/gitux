@@ -325,6 +325,7 @@ pub(crate) fn diff(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> E
         .self_stretch()
         .min_h(0.0)
         .child(bar)
+        .child(style::hline())
         .child(col().grow(1.0).min_h(0.0).w_full().child(view))
 }
 

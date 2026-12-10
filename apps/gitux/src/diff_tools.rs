@@ -404,6 +404,7 @@ pub(crate) fn file_header(s: &State, w: Which, i: usize, collapsed: bool) -> El 
         .gap(style::ICON_GAP)
         .center_y()
         .fill(style::panel())
+        .border_sides([0.0, 0.0, 1.0, 0.0], style::line())
         .child(rune::icon(chevron, 12.0).color(style::faint()).w(style::ICON))
         .child(text(path).font(style::STRONG).color(style::text()).truncate_head().min_w(0.0).shrink())
         .child(el().grow(1.0))
