@@ -25,6 +25,7 @@ glyph!(
     "refresh",
     r#"<path d="M13.5 7.5a5 5 0 0 0-9-2.5"/><path d="M4.5 2.5v2.5h2.5"/><path d="M2.5 8.5a5 5 0 0 0 9 2.5"/><path d="M11.5 13.5v-2.5h-2.5"/>"#
 );
+glyph!(EXTERNAL, "external", r#"<path d="M9.5 2.5h4v4"/><path d="M13.5 2.5l-6 6"/><path d="M11.5 9.5v4h-9v-9h4"/>"#);
 glyph!(PULL, "pull", r#"<path d="M8.5 2.5v8"/><path d="M5 7.5l3.5 3.5 3.5-3.5"/><path d="M3.5 13.5h10"/>"#);
 glyph!(PUSH, "push", r#"<path d="M8.5 13.5v-8"/><path d="M5 8.5l3.5-3.5 3.5 3.5"/><path d="M3.5 2.5h10"/>"#);
 glyph!(

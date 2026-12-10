@@ -52,6 +52,7 @@ pub const BUILTIN: &[Command] = &[
     Command { id: "view.search", title: "Search commits", keys: Some("mod+f"), run: focus_search },
     Command { id: "view.quick-open", title: "Go to branch, tag or commit…", keys: Some("mod+p"), run: |s, _| s.palette.open(Mode::Quick) },
     Command { id: "repo.open", title: "Open repository…", keys: Some("mod+o"), run: pick_repo },
+    Command { id: "repo.open-web", title: "Open repository on GitHub/GitLab", keys: None, run: |s, _| s.open_repo_on_web() },
     Command { id: "repo.refresh", title: "Refresh", keys: Some("f5"), run: |s, _| s.refresh() },
     Command { id: "changes.stage-all", title: "Stage all changes", keys: None, run: |s, _| on_changes(s, |s| s.stage_all(Side::Unstaged)) },
     Command { id: "changes.unstage-all", title: "Unstage all changes", keys: None, run: |s, _| on_changes(s, |s| s.stage_all(Side::Staged)) },

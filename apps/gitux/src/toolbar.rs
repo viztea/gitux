@@ -190,6 +190,7 @@ pub fn view(s: &State, k: &Kit, t: &tok::Theme, layer: &mut Vec<El>) -> El {
                 s.forge_refresh();
             }))
             .child(divider())
+            .child(web_button(s))
             .child(icon_tool("toolbar-terminal", &icons::TERMINAL, "Open in Terminal").on_press(|s: &mut State| s.open_terminal()))
             .child(icon_tool("toolbar-folder", &icons::OPEN, "Open in File Manager").on_press(|s: &mut State| s.open_in_app(".")))
             .child(icon_tool("toolbar-settings", &icons::SETTINGS, "Settings").on_press(|s: &mut State| s.open_settings(None)));
@@ -268,6 +269,12 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             }))
             .child(item("action:apply-patch", &icons::PATCH, "Apply Patch…", true).on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.pick_patch(tx)))
             .child(el().w_full().h(1.0).my(4.0).fill(style::line()))
+            .child(match repo_web(s) {
+                Some((name, url)) => item("action:open-web", &icons::EXTERNAL, &format!("Open on {name}"), true).on_press(move |s: &mut State| {
+                    s.open_repo_web(name, &url);
+                }),
+                None => el(),
+            })
             .child(item("action:open-folder", &icons::OPEN, "Open in File Manager", true).on_press(|s: &mut State| {
                 s.actions_menu = false;
                 s.open_in_app(".");
@@ -306,6 +313,38 @@ fn branch_summary(s: &State) -> (String, String) {
         },
     };
     (head.clone(), format!("{head}: {tracking}. Switch or create a branch."))
+}
+
+/// The repository's page on GitHub or GitLab, and which: from the remote that names one.
+pub(crate) fn repo_web(s: &State) -> Option<(&'static str, String)> {
+    if let Some(url) = s.web_url(&gitux_forge_github::WebTarget::Repository) {
+        return Some((crate::forge::NAME, url));
+    }
+    s.gitlab.project.as_ref().map(|p| ("GitLab", p.web_url()))
+}
+
+impl State {
+    /// Opens the repository's page in the browser.
+    pub(crate) fn open_repo_web(&mut self, service: &str, url: &str) {
+        self.actions_menu = false;
+        if service == "GitLab" { self.open_gitlab_url(url) } else { self.open_url(url) }
+    }
+
+    /// Opens the repository on GitHub or GitLab, or says it has no remote on either.
+    pub(crate) fn open_repo_on_web(&mut self) {
+        match repo_web(self) {
+            Some((name, url)) => self.open_repo_web(name, &url),
+            None => self.notice = Some("This repository has no remote on GitHub or GitLab.".into()),
+        }
+    }
+}
+
+/// Open on GitHub or GitLab, while the repository has a remote there.
+fn web_button(s: &State) -> El {
+    match repo_web(s) {
+        Some((name, url)) => icon_tool("toolbar-web", &icons::EXTERNAL, &format!("Open on {name}")).on_press(move |s: &mut State| s.open_repo_web(name, &url)),
+        None => el(),
+    }
 }
 
 /// An icon-only toolbar button.

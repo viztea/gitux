@@ -778,4 +778,28 @@ pub(crate) mod tests {
         );
         assert!(rt.state.commit_menu.is_none() && rt.state.branch_menu.is_none() && rt.state.forge.menu.is_none());
     }
+
+    #[test]
+    fn the_repository_opens_on_its_forge_from_the_toolbar_and_the_actions_menu() {
+        let repo = Forge::new("repo-web");
+        let (s, _) = with_fixtures(&repo.work(), FixtureTransport::new());
+        let mut rt = runtime(s);
+        press(&mut rt, "toolbar-web");
+        press(&mut rt, "repo-actions");
+        press(&mut rt, "action:open-web");
+        let home = "https://github.com/anomalyco/gitux".to_string();
+        assert_eq!(rt.state.forge.opened, vec![home.clone(), home]);
+        assert!(!rt.state.actions_menu);
+
+        // A repository on GitLab opens its project page there instead.
+        let mut s = State::load(repo.work());
+        s.gitlab.project = Some(gitux_forge_gitlab::Project::new("gitlab.example.com", "group/app"));
+        s.open_repo_on_web();
+        assert_eq!(s.gitlab.opened, ["https://gitlab.example.com/group/app"]);
+        // On neither, it says so.
+        let mut s = State::load(repo.work());
+        s.open_repo_on_web();
+        assert!(s.notice.as_deref().is_some_and(|n| n.contains("no remote on GitHub or GitLab")));
+        assert!(rt.find("toolbar-web").is_some());
+    }
 }
