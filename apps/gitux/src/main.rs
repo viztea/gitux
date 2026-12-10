@@ -744,6 +744,9 @@ fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     s.poll() || revealed
 }
 
+/// The logo, a commit ring and its lane drawn as a g: `assets/logo.svg`, rendered at 512 px.
+const LOGO: &[u8] = include_bytes!("../assets/logo.png");
+
 fn main() {
     let spec = AppSpec::<State> {
         setup: Some(|s, waker| s.watch(waker)),
@@ -928,6 +931,10 @@ fn main() {
     // On Linux the desktop draws the window's frame and title bar. On macOS the toolbar is the
     // title bar, the traffic lights at its start. On Windows gitux draws a band that moves the
     // window and holds square window buttons.
+    // The window's icon, where the desktop has no entry for gitux to take one from.
+    if let Err(e) = rune::set_app_icon(LOGO) {
+        eprintln!("gitux: no window icon: {e}");
+    }
     let app = rune::App::new(spec);
     #[cfg(target_os = "macos")]
     let app = app.titlebar(rune::Titlebar::new(style::BAR_H + 4.0));
@@ -1015,6 +1022,13 @@ mod tests {
         press(&mut rt, "commit-tab:commit");
         press(&mut rt, &format!("parent:{parent}"));
         assert_eq!(rt.state.selected, Some(at));
+    }
+
+    #[test]
+    fn the_logo_is_a_square_png_big_enough_for_a_window_icon() {
+        assert_eq!(&LOGO[..8], b"\x89PNG\r\n\x1a\n");
+        let side = |at: usize| u32::from_be_bytes(LOGO[at..at + 4].try_into().unwrap());
+        assert_eq!((side(16), side(20)), (512, 512));
     }
 
     #[test]
