@@ -159,7 +159,8 @@ impl State {
   /// Plays or pauses side `side` of diff `w`; from `at` (0 to 1 through it)
   /// when given.
   pub(crate) fn play_sound(&mut self, w: Which, side: usize, at: Option<f32>) {
-    if let Some(p) = &self.playing &&
+    let waker = self.waker.clone();
+    if let Some(p) = &mut self.playing &&
       p.which == w &&
       p.side == side
     {
@@ -168,18 +169,16 @@ impl State {
         Some(f) => {
           p.player
             .seek_frame((f.clamp(0.0, 1.0) as f64 * total as f64) as u64);
-          if !p.player.is_playing() {
-            p.player.play();
-            self.tick_while_playing();
+          if !p.on() {
+            p.resume(waker);
           }
         }
-        None if p.player.is_playing() => p.player.pause(),
+        None if p.on() => p.pause(),
         None => {
           if p.player.frame_position() >= total {
             p.player.seek_frame(0);
           }
-          p.player.play();
-          self.tick_while_playing();
+          p.resume(waker);
         }
       }
       return;
@@ -198,32 +197,50 @@ impl State {
         if let Some(f) = at {
           player.seek_frame((f.clamp(0.0, 1.0) as f64 * player.total_frames() as f64) as u64);
         }
-        player.play();
-        self.playing = Some(Playing {
+        let mut p = Playing {
           which: w,
           side,
           player,
-          live: Arc::new(AtomicBool::new(true))
-        });
-        self.tick_while_playing();
+          live: Arc::new(AtomicBool::new(false))
+        };
+        p.resume(waker);
+        self.playing = Some(p);
       }
       Err(e) => self.notice = Some(format!("Can't play this sound: {e}"))
     }
   }
+}
 
-  /// Redraws a few times a second while the sound plays, to move its playhead.
-  fn tick_while_playing(&self) {
-    let (Some(p), Some(waker)) = (&self.playing, self.waker.clone()) else {
-      return;
-    };
-    let (player, live) = (p.player.clone(), p.live.clone());
+impl Playing {
+  /// Whether it was told to play and hasn't reached the end or been paused.
+  /// (The player itself only says it plays once its output has started, a
+  /// moment after.)
+  pub(crate) fn on(&self) -> bool {
+    self.live.load(Ordering::Relaxed)
+  }
+
+  fn pause(&self) {
+    self.live.store(false, Ordering::Relaxed);
+    self.player.pause();
+  }
+
+  /// Plays, redrawing about 30 times a second to move the playhead until it
+  /// reaches the end or is paused.
+  fn resume(&mut self, waker: Option<rune::Waker>) {
+    // A fresh flag, so a redraw loop from an earlier play stops for good.
+    self.live.store(false, Ordering::Relaxed);
+    let live = Arc::new(AtomicBool::new(true));
+    self.live = live.clone();
+    self.player.play();
+    let Some(waker) = waker else { return };
+    let player = self.player.clone();
     std::thread::spawn(move || {
       while live.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(50));
-        waker();
-        if !player.is_playing() {
-          break;
+        std::thread::sleep(Duration::from_millis(33));
+        if player.frame_position() >= player.total_frames() {
+          live.store(false, Ordering::Relaxed);
         }
+        waker();
       }
     });
   }
@@ -318,7 +335,7 @@ pub(crate) fn sound_card(s: &State, w: Which) -> Option<El> {
           }
           None => (None, Duration::ZERO)
         };
-        let on = playing.is_some_and(|p| p.player.is_playing());
+        let on = playing.is_some_and(Playing::on);
         row()
           .w_full()
           .gap(12.0)
