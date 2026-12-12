@@ -341,3 +341,10 @@ glyph!(
   "logo",
   r#"<circle cx="7.5" cy="6.5" r="3"/><path d="M10.5 3.5v7a2 2 0 0 1-2 2h-2.25"/><circle cx="5" cy="12.5" r="1.25" fill="currentColor" stroke="none"/>"#
 );
+glyph!(PLAY, "play", r#"<path d="M5.5 3.5v10l8-5z"/>"#);
+glyph!(PAUSE, "pause", r#"<path d="M5.5 3.5v10M11.5 3.5v10"/>"#);
+glyph!(
+  IMAGE,
+  "image",
+  r#"<rect x="2.5" y="3.5" width="12" height="10" rx="1.5"/><circle cx="6" cy="7" r="1.2"/><path d="M2.5 12l3.5-3.5 3 3 2-2 3.5 3.5"/>"#
+);

@@ -35,6 +35,11 @@ pub(crate) fn is_image(path: &str) -> bool {
   ext.is_some_and(|e| IMAGES.contains(&e.as_str()))
 }
 
+/// SVG: a picture by default, its text diff on request.
+pub(crate) fn is_svg(path: &str) -> bool {
+  path.to_ascii_lowercase().ends_with(".svg")
+}
+
 /// The diff's colours: the kit's, with the changed words inside a changed line
 /// in a clearly stronger tint of the line's own, so a small edit in a long line
 /// stands out. Without `words` (Diff › Changed words off) the words take the
@@ -230,7 +235,8 @@ impl State {
   pub(crate) fn load_diff_images(&mut self, w: Which) {
     let images = (|| {
       let (cache, (c, v)) = (self.images.as_ref()?, self.source_of(w)?);
-      if !is_image(&c.path) {
+      let svg = is_svg(&c.path) && !self.svg_as_text;
+      if !is_image(&c.path) && !svg {
         return None;
       }
       let load = |b: &Option<Vec<u8>>| {
@@ -244,6 +250,14 @@ impl State {
       Which::Commit => self.diff_images = images,
       Which::File => self.file_view.diff_images = images
     }
+    self.load_diff_sounds(w);
+  }
+
+  /// Shows SVG files as pictures or as text.
+  pub(crate) fn toggle_svg_text(&mut self) {
+    self.svg_as_text = !self.svg_as_text;
+    self.load_diff_images(Which::Commit);
+    self.load_diff_images(Which::File);
   }
 
   pub(crate) fn toggle_wrap(&mut self) {
@@ -362,6 +376,22 @@ pub(crate) fn controls(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
       .child(
         toggle("diff-next", &icons::NEXT_CHANGE, "Next change (F7)", false)
           .on_press_tx(|s: &mut State, tx: &mut Tx| s.jump_change(1, tx))
+      )
+      .child(divider());
+  }
+  if s
+    .source_of(s.active_diff())
+    .is_some_and(|(c, _)| is_svg(&c.path))
+  {
+    r = r
+      .child(
+        toggle(
+          "diff-svg",
+          &icons::IMAGE,
+          "Show SVG as a picture",
+          !s.svg_as_text
+        )
+        .on_press(|s: &mut State| s.toggle_svg_text())
       )
       .child(divider());
   }
@@ -616,6 +646,9 @@ pub(crate) fn view(s: &State, k: &Kit, w: Which) -> El {
 
 fn diff_view(s: &State, k: &Kit, w: Which) -> El {
   if let Some(card) = image_card(s, w) {
+    return card;
+  }
+  if let Some(card) = crate::media::sound_card(s, w) {
     return card;
   }
   let v = match w {

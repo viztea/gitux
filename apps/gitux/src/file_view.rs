@@ -58,6 +58,8 @@ pub struct FileView {
   pub diff_source: Option<(gitux_git::FileChange, gitux_git::FileVersions)>,
   /// The two sides when the file is an image.
   pub diff_images: Option<crate::diff_tools::Images>,
+  /// The two sides when the file is a sound.
+  pub diff_sounds: Option<crate::media::Sounds>,
   /// Each line with its commit, read when the Blame tab first shows; `None`
   /// until then.
   pub blame: Option<Result<Vec<BlameLine>, String>>,
@@ -151,6 +153,7 @@ impl State {
         fv.diff.set_files(Vec::new());
         fv.diff_source = None;
         fv.diff_images = None;
+        fv.diff_sounds = None;
         fv.diff_error = Some(e.to_string());
       }
     }

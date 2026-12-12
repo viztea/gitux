@@ -31,6 +31,7 @@ mod ignore;
 mod landing;
 mod layout;
 mod lines;
+mod media;
 mod merge_view;
 mod modal;
 mod operation;
@@ -163,6 +164,12 @@ struct State {
   diff_source: Option<(FileChange, FileVersions)>,
   /// An image diff's two sides, decoding or decoded.
   diff_images: Option<diff_tools::Images>,
+  /// A sound diff's two sides, decoding or decoded.
+  diff_sounds: Option<media::Sounds>,
+  /// The sound playing or paused, in either diff.
+  playing: Option<media::Playing>,
+  /// SVG files show as their text diff rather than as pictures.
+  svg_as_text: bool,
   /// Decodes images for image diffs; set once the window has a waker.
   images: Option<rune::image::ImageCache>,
   /// Which run of changes the previous/next buttons last went to.
@@ -619,6 +626,14 @@ impl State {
     self.diff_error = None;
     self.diff_source = None;
     self.diff_images = None;
+    self.diff_sounds = None;
+    if self
+      .playing
+      .as_ref()
+      .is_some_and(|p| p.which == diff_tools::Which::Commit)
+    {
+      self.playing = None;
+    }
     self.diff_nav = None;
   }
 
@@ -1114,7 +1129,10 @@ fn main() {
           }),
           _ => None
         };
-        s.toggle_file(modified.unwrap_or(0));
+        let i = modified.unwrap_or(0);
+        if s.selected_file != Some(i) {
+          s.toggle_file(i);
+        }
       }),
       ("menu", |s| {
         let other = s
@@ -1718,6 +1736,72 @@ mod tests {
     fn drop(&mut self) {
       std::fs::remove_dir_all(&self.0).ok();
     }
+  }
+
+  /// A 16-bit mono PCM WAV of `secs` of a sine at `hz`.
+  fn wav(secs: f32, hz: f32) -> Vec<u8> {
+    let rate = 8000u32;
+    let n = (secs * rate as f32) as u32;
+    let mut b = Vec::new();
+    b.extend(b"RIFF");
+    b.extend((36 + n * 2).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 2).to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend((n * 2).to_le_bytes());
+    for i in 0..n {
+      let v = (i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin() * 20000.0;
+      b.extend((v as i16).to_le_bytes());
+    }
+    b
+  }
+
+  #[test]
+  fn a_changed_sound_shows_both_sides_decoded() {
+    let repo = Scratch::new("sound");
+    std::fs::write(repo.0.join("hit.wav"), wav(0.5, 440.0)).unwrap();
+    repo.git(&["add", "hit.wav"]);
+    repo.git(&["commit", "-q", "-m", "add"]);
+    std::fs::write(repo.0.join("hit.wav"), wav(1.25, 330.0)).unwrap();
+    repo.git(&["add", "hit.wav"]);
+    repo.git(&["commit", "-q", "-m", "change"]);
+    let mut s = State::load(repo.0.clone());
+    s.select(0);
+    let i = match &s.detail {
+      Some(Ok(d)) => d.files.iter().position(|f| f.path == "hit.wav").unwrap(),
+      _ => panic!("no commit detail")
+    };
+    if s.selected_file != Some(i) {
+      s.toggle_file(i);
+    }
+    assert_eq!(s.selected_file, Some(i));
+    let (Some(old), Some(new)) = s.diff_sounds.clone().expect("a sound diff") else {
+      panic!("both sides exist");
+    };
+    let read = |slot: &media::Slot| {
+      for _ in 0..200 {
+        if let Some(r) = slot.lock().unwrap().clone() {
+          return r.unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+      }
+      panic!("never decoded");
+    };
+    let (a, b) = (read(&old), read(&new));
+    assert_eq!(a.clip.duration().as_millis(), 500);
+    assert_eq!(b.clip.duration().as_millis(), 1250);
+    assert!(
+      b.peaks.iter().all(|p| (0.5..=0.7).contains(p)),
+      "{:?}",
+      &b.peaks[..4]
+    );
+    assert!(s.diff_images.is_none(), "not an image");
   }
 
   #[test]
