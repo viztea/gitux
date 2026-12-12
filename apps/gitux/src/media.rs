@@ -32,6 +32,9 @@ pub(crate) struct Sound {
   pub peaks: Vec<f32>
 }
 
+/// How many sounds have finished decoding, so `poll` can tell one just did.
+static DECODED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// One side, decoding (`None`) or decoded.
 pub(crate) type Slot = Arc<Mutex<Option<Result<Sound, String>>>>;
 
@@ -88,6 +91,7 @@ fn decode(bytes: Vec<u8>, waker: Option<rune::Waker>) -> Slot {
       })
       .map_err(|e| e.to_string());
     *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    DECODED.fetch_add(1, Ordering::Relaxed);
     if let Some(w) = waker {
       w();
     }
@@ -97,6 +101,17 @@ fn decode(bytes: Vec<u8>, waker: Option<rune::Waker>) -> Slot {
 
 fn read(slot: &Slot) -> Option<Result<Sound, String>> {
   slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// A position in a sound `total` long: [`clock`], with tenths of a second
+/// when it is under ten seconds (`0:00.3 / 0:00.8`).
+fn clock_in(d: Duration, total: Duration) -> String {
+  if total < Duration::from_secs(10) {
+    let tenths = d.as_millis() / 100;
+    format!("0:{:02}.{}", tenths / 10, tenths % 10)
+  } else {
+    clock(d)
+  }
 }
 
 /// `0:03`, `1:24`, `1:02:07`.
@@ -211,6 +226,25 @@ impl State {
   }
 }
 
+impl State {
+  /// Whether the playing sound moved, so the window rebuilds to move its
+  /// playhead: a wake alone redraws nothing unless `poll` says something
+  /// changed. Marks the sound stopped once it has played to its end.
+  pub(crate) fn poll_sound(&mut self) -> bool {
+    let decoded = DECODED.load(Ordering::Relaxed);
+    let fresh = decoded != self.sounds_decoded;
+    self.sounds_decoded = decoded;
+    let Some(p) = &self.playing else { return fresh };
+    if !p.on() {
+      return fresh;
+    }
+    if p.player.frame_position() >= p.player.total_frames() {
+      p.live.store(false, Ordering::Relaxed);
+    }
+    true
+  }
+}
+
 impl Playing {
   /// Whether it was told to play and hasn't reached the end or been paused.
   /// (The player itself only says it plays once its output has started, a
@@ -322,7 +356,7 @@ pub(crate) fn sound_card(s: &State, w: Which) -> Option<El> {
       Some(Some(Ok(sound))) => {
         info.push_str(&format!(
           " · {} · {}",
-          clock(sound.clip.duration()),
+          clock_in(sound.clip.duration(), sound.clip.duration()),
           format(&sound.clip)
         ));
         let playing = s.playing.as_ref().filter(|p| p.which == w && p.side == i);
@@ -343,11 +377,15 @@ pub(crate) fn sound_card(s: &State, w: Which) -> Option<El> {
           .child(play_button(w, i, on))
           .child(waveform(w, i, &sound.peaks, played))
           .child(
-            text(format!("{} / {}", clock(at), clock(total)))
-              .font(style::MONO_SMALL)
-              .color(style::dim())
-              .min_w(84.0)
-              .align(rune::Align::End)
+            text(format!(
+              "{} / {}",
+              clock_in(at, total),
+              clock_in(total, total)
+            ))
+            .font(style::MONO_SMALL)
+            .color(style::dim())
+            .min_w(84.0)
+            .align(rune::Align::End)
           )
       }
     };
@@ -382,8 +420,38 @@ pub(crate) fn sound_card(s: &State, w: Which) -> Option<El> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn poll_rebuilds_while_a_sound_plays_and_stops_at_its_end() {
+    let clip = AudioClip::from_pcm_f32(8_000, 1, vec![0.1; 800]).unwrap();
+    let player = AudioClipPlayer::open_silent(clip).unwrap();
+    let mut s = State::default();
+    let mut p = Playing {
+      which: Which::Commit,
+      side: 1,
+      player,
+      live: Arc::new(AtomicBool::new(false))
+    };
+    p.resume(None);
+    s.playing = Some(p);
+    assert!(s.poll_sound(), "a playing sound redraws");
+    // Played to its end, it stops of itself.
+    if let Some(p) = &s.playing {
+      p.player.seek_frame(p.player.total_frames());
+    }
+    for _ in 0..100 {
+      s.poll_sound();
+      if !s.playing.as_ref().is_some_and(Playing::on) {
+        break;
+      }
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!s.playing.as_ref().is_some_and(Playing::on), "ended");
+    assert!(!s.poll_sound(), "and stops redrawing");
+  }
 
   #[test]
   fn sounds_are_known_by_extension() {
@@ -404,5 +472,12 @@ mod tests {
     assert_eq!(clock(Duration::from_millis(3_400)), "0:03");
     assert_eq!(clock(Duration::from_secs(84)), "1:24");
     assert_eq!(clock(Duration::from_secs(3727)), "1:02:07");
+    let short = Duration::from_millis(820);
+    assert_eq!(clock_in(Duration::from_millis(300), short), "0:00.3");
+    assert_eq!(clock_in(short, short), "0:00.8");
+    assert_eq!(
+      clock_in(Duration::from_secs(5), Duration::from_secs(84)),
+      "0:05"
+    );
   }
 }

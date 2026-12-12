@@ -168,6 +168,8 @@ struct State {
   diff_sounds: Option<media::Sounds>,
   /// The sound playing or paused, in either diff.
   playing: Option<media::Playing>,
+  /// How many sounds had finished decoding when `poll` last looked.
+  sounds_decoded: usize,
   /// SVG files show as their text diff rather than as pictures.
   svg_as_text: bool,
   /// Decodes images for image diffs; set once the window has a waker.
@@ -1046,10 +1048,12 @@ fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
   let fetched = s.auto_fetch();
   let rechecked = s.recheck_ci();
   let gitlab = s.poll_gitlab();
+  let sound = s.poll_sound();
   s.poll() | s.poll_clone() | s.poll_signature() | s.poll_publish() ||
     revealed ||
     fetched ||
     gitlab ||
+    sound ||
     rechecked
 }
 
