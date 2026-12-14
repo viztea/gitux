@@ -164,7 +164,7 @@ impl State {
       return;
     }
     let draft = f.clone();
-    let finish = move |s: &mut State, ok| {
+    let finish = move |s: &mut State, ok: bool| {
       if !ok &&
         s.commit_form.is_none() &&
         !(draft.kind == FormKind::Branch &&

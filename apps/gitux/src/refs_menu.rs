@@ -514,7 +514,7 @@ impl State {
       return;
     };
     let draft = d.clone();
-    let finish = move |s: &mut State, ok| {
+    let finish = move |s: &mut State, ok: bool| {
       if !ok &&
         s.refs_ui.dialog.is_none() &&
         !(matches!(draft, RefDialog::NewBranch { checkout: true, .. }) &&
