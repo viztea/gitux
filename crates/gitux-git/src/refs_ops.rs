@@ -259,6 +259,98 @@ impl Repo {
     Ok(String::from_utf8_lossy(&out).trim().to_string())
   }
 
+  /// Automatic integration and lease recovery require one shared destination.
+  pub fn recovery_endpoint(&self, remote: &str) -> Result<String, Error> {
+    let urls = |push| {
+      let mut args = vec!["remote", "get-url", "--all"];
+      if push {
+        args.push("--push");
+      }
+      args.extend(["--", remote]);
+      run_git(self.root(), &args, None)
+    };
+    let fetch = urls(false)?;
+    let push = urls(true)?;
+    if fetch == push && fetch.iter().filter(|&&b| b == b'\n').count() == 1 {
+      return Ok(String::from_utf8_lossy(&fetch).trim_end().to_string());
+    }
+    Err(Error::Git(format!(
+      "Automatic recovery needs one shared fetch and push URL for {remote}. Use a remote \
+       configured for the push repository."
+    )))
+  }
+
+  /// The upstream's remote and source ref, before applying any fetch refspec.
+  pub fn recovery_upstream(&self, branch: &str) -> Result<(String, String), Error> {
+    let out = run_git(
+      self.root(),
+      &[
+        "for-each-ref",
+        "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+        "--",
+        &format!("refs/heads/{branch}")
+      ],
+      None
+    )?;
+    let data = String::from_utf8_lossy(&out);
+    if let Some((remote, source)) = data.trim_end_matches('\n').split_once('\0') &&
+      !remote.is_empty() &&
+      !source.is_empty()
+    {
+      return Ok((remote.into(), source.into()));
+    }
+    Err(Error::Git(format!(
+      "Branch {branch} has no upstream configured."
+    )))
+  }
+
+  /// Fetches one source ref and returns the exact downloaded commit. A private
+  /// ref keeps concurrent fetches from substituting their FETCH_HEAD.
+  pub fn fetch_recovery_tip(&self, remote: &str, source: &str) -> Result<String, Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    self.git_ref(&["check-ref-format", source])?;
+    let time = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map_or(0, |d| d.as_nanos());
+    let destination = format!(
+      "refs/gitux/recovery/{}-{time}-{}",
+      std::process::id(),
+      NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let fetched = self
+      .git_ref(&[
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--",
+        remote,
+        &format!("{source}:{destination}")
+      ])
+      .and_then(|()| Repo::discover(self.root())?.resolve(&destination));
+    let cleanup = self.git_ref(&["update-ref", "-d", &destination]);
+    let tip = fetched?;
+    cleanup?;
+    Ok(tip)
+  }
+
+  /// Integrates a commit already fetched by recovery.
+  pub fn integrate_recovery_tip(
+    &self, tip: &str, rebase: bool, autostash: bool
+  ) -> Result<(), Error> {
+    let mut args = if rebase {
+      vec!["rebase"]
+    } else {
+      vec!["merge", "--ff", "--no-edit"]
+    };
+    if autostash {
+      args.push("--autostash");
+    }
+    args.extend(["--", tip]);
+    self.git_ref(&args)
+  }
+
   pub fn add_remote(&self, name: &str, url: &str) -> Result<(), Error> {
     self.git_ref(&["remote", "add", "--", name, url])
   }
@@ -294,12 +386,6 @@ pub enum RemoteJob {
   /// Pulls the current branch's upstream, merging or rebasing; `autostash` sets
   /// local changes aside for the duration.
   Pull { rebase: bool, autostash: bool },
-  /// Explicit recovery pull. A target overrides the configured upstream.
-  RecoveryPull {
-    target: Option<(String, String)>,
-    rebase: bool,
-    autostash: bool
-  },
   /// Create a remote branch without overwriting an existing ref.
   PushNewBranch {
     remote: String,
@@ -341,7 +427,7 @@ impl RemoteJob {
     match self {
       RemoteJob::Fetch { remote: None, .. } => "Fetching…".into(),
       RemoteJob::Fetch { remote: Some(r), .. } => format!("Fetching {r}…"),
-      RemoteJob::Pull { .. } | RemoteJob::RecoveryPull { .. } => "Pulling…".into(),
+      RemoteJob::Pull { .. } => "Pulling…".into(),
       RemoteJob::PushNewBranch { remote, target, .. } => format!("Pushing {target} to {remote}…"),
       RemoteJob::Push { remote, branch, .. } => format!("Pushing {branch} to {remote}…"),
       RemoteJob::PushTag { remote, tag } => format!("Pushing {tag} to {remote}…"),
@@ -378,20 +464,6 @@ impl RemoteJob {
         push(if *rebase { "--rebase" } else { "--no-rebase" });
         if *autostash {
           push("--autostash");
-        }
-      }
-      RemoteJob::RecoveryPull { target, rebase, autostash } => {
-        push("pull");
-        push("--quiet");
-        push("--ff");
-        push(if *rebase { "--rebase" } else { "--no-rebase" });
-        if *autostash {
-          push("--autostash");
-        }
-        if let Some((remote, branch)) = target {
-          push("--");
-          push(remote);
-          push(&format!("refs/heads/{branch}"));
         }
       }
       RemoteJob::PushNewBranch { remote, branch, target } => {

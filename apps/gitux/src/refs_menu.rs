@@ -26,7 +26,7 @@ use rune_kit::{
 };
 
 use crate::confirm::Confirm;
-use crate::recovery::{AfterRemote, RemoteResult};
+use crate::recovery::{AfterRemote, RemoteResult, RemoteTask};
 use crate::style::{self, GUTTER, ICON, ICON_GAP, MenuGlyph, ROW_H};
 use crate::{State, icons, sidebar};
 
@@ -166,7 +166,10 @@ pub enum RefConfirm {
   },
   RemoveRemote(String),
   /// A push with force-with-lease.
-  ForcePush(RemoteJob)
+  ForcePush {
+    job: RemoteJob,
+    endpoint: Option<String>
+  }
 }
 
 impl RefConfirm {
@@ -176,10 +179,10 @@ impl RefConfirm {
       RefConfirm::DeleteTag(t) => format!("Delete tag {t}?"),
       RefConfirm::DeleteRemoteTag { remote, tag } => format!("Delete tag {tag} on {remote}?"),
       RefConfirm::RemoveRemote(r) => format!("Remove remote {r}?"),
-      RefConfirm::ForcePush(RemoteJob::Push { remote, target, .. }) => {
+      RefConfirm::ForcePush { job: RemoteJob::Push { remote, target, .. }, .. } => {
         format!("Force push to {remote}/{target}?")
       }
-      RefConfirm::ForcePush(_) => "Force push?".into()
+      RefConfirm::ForcePush { .. } => "Force push?".into()
     }
   }
 
@@ -200,20 +203,16 @@ impl RefConfirm {
       RefConfirm::RemoveRemote(_) => "Its remote-tracking branches are deleted, and branches \
                                       tracking them lose their upstream."
         .into(),
-      RefConfirm::ForcePush(RemoteJob::Push { lease_expected: Some(tip), .. })
-        if tip.is_empty() =>
-      {
-        "The push succeeds only if the remote branch is absent. Fetch it first if you want to \
-         overwrite it."
-          .into()
-      }
-      RefConfirm::ForcePush(RemoteJob::Push { lease_expected: Some(tip), .. }) => format!(
+      RefConfirm::ForcePush {
+        job: RemoteJob::Push { lease_expected: Some(tip), .. },
+        ..
+      } => format!(
         "The remote branch is overwritten only if it still points at {}. Commits only on the \
          remote are lost.",
         tip.get(..12).unwrap_or(tip)
       ),
-      RefConfirm::ForcePush(_) => "The remote branch is overwritten if it is still where it was \
-                                   last fetched. Commits only on the remote are lost."
+      RefConfirm::ForcePush { .. } => "The remote branch is overwritten if it is still where it \
+                                       was last fetched. Commits only on the remote are lost."
         .into()
     }
   }
@@ -223,7 +222,7 @@ impl RefConfirm {
       RefConfirm::ForceDeleteBranch(_) => "Force Delete",
       RefConfirm::DeleteTag(_) | RefConfirm::DeleteRemoteTag { .. } => "Delete Tag",
       RefConfirm::RemoveRemote(_) => "Remove Remote",
-      RefConfirm::ForcePush(_) => "Force Push"
+      RefConfirm::ForcePush { .. } => "Force Push"
     }
   }
 }
@@ -248,6 +247,7 @@ pub struct RefsUi {
   pub fetch: FetchOptions,
   /// What the running job says in the toolbar.
   pub job_label: Option<String>,
+  recovery_pull: bool,
   /// Stands in for a field whose dialog has closed, so edits arriving late go
   /// nowhere.
   spare: TextEdit
@@ -282,32 +282,42 @@ impl State {
   /// running; it shares the toolbar's progress and result handling with
   /// [`RemoteOp`].
   pub(crate) fn start_job(&mut self, job: RemoteJob) {
-    self.start_job_followed_by(job, None, None);
+    self.start_remote_task(RemoteTask::Git(job), None);
   }
 
-  pub(crate) fn start_job_followed_by(
-    &mut self, job: RemoteJob, expected_head: Option<String>, after: Option<AfterRemote>
-  ) {
+  pub(crate) fn recovery_pull_running(&self) -> bool {
+    self.op.is_some() && self.refs_ui.recovery_pull
+  }
+
+  pub(crate) fn start_remote_task(&mut self, task: RemoteTask, after: Option<AfterRemote>) {
     if self.op.is_some() {
       return;
     }
     let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
       return;
     };
-    let kind = match job {
-      RemoteJob::Fetch { .. } | RemoteJob::Prune { .. } | RemoteJob::SubmoduleUpdate { .. } => {
-        RemoteOp::Fetch
-      }
-      RemoteJob::Pull { .. } | RemoteJob::RecoveryPull { .. } => RemoteOp::Pull,
+    let kind = match &task {
+      RemoteTask::Git(
+        RemoteJob::Fetch { .. } | RemoteJob::Prune { .. } | RemoteJob::SubmoduleUpdate { .. }
+      ) |
+      RemoteTask::FetchLease(_) => RemoteOp::Fetch,
+      RemoteTask::Git(RemoteJob::Pull { .. }) | RemoteTask::Pull { .. } => RemoteOp::Pull,
       _ => RemoteOp::Push
     };
+    self.refs_ui.recovery_pull = matches!(task, RemoteTask::Pull { .. });
     let (send, recv) = std::sync::mpsc::channel::<RemoteResult>();
     let waker = self.waker.clone();
     let starting_head = self.head.clone();
-    self.clear_notice();
-    self.refs_ui.job_label = Some(job.progress());
+    if !matches!(task, RemoteTask::FetchLease(_)) {
+      self.clear_notice();
+    }
+    self.refs_ui.job_label = Some(match &task {
+      RemoteTask::Git(job) | RemoteTask::VerifiedPush { job, .. } => job.progress(),
+      RemoteTask::Pull { .. } => "Pulling…".into(),
+      RemoteTask::FetchLease(_) => "Fetching the remote branch…".into()
+    });
     std::thread::spawn(move || {
-      let result = crate::recovery::run_remote(&root, job, starting_head, expected_head, after);
+      let result = task.run(&root, starting_head, after);
       if send.send(result).is_ok() &&
         let Some(w) = waker
       {
@@ -461,7 +471,7 @@ impl State {
         };
         if p.force_with_lease && self.settings.general.confirm_force_push {
           self.refs_ui.popover = None;
-          self.confirm = Some(Confirm::Refs(RefConfirm::ForcePush(job)));
+          self.confirm = Some(Confirm::Refs(RefConfirm::ForcePush { job, endpoint: None }));
           return;
         }
         job
@@ -530,13 +540,12 @@ impl State {
         if self.op.is_some() {
           return;
         }
-        self.start_job_followed_by(
-          RemoteJob::PushNewBranch {
+        self.start_remote_task(
+          RemoteTask::Git(RemoteJob::PushNewBranch {
             remote: remote.clone(),
             branch: branch.clone(),
             target: target.clone()
-          },
-          None,
+          }),
           Some(AfterRemote::OfferReview { remote: remote.clone(), base: base.clone(), target })
         );
         true
@@ -567,7 +576,10 @@ impl State {
           self.refs_ui.collapsed.remove(&name);
         }
       }
-      RefConfirm::ForcePush(job) => self.start_job(job)
+      RefConfirm::ForcePush { job, endpoint: Some(endpoint) } => {
+        self.start_remote_task(RemoteTask::VerifiedPush { job, endpoint }, None);
+      }
+      RefConfirm::ForcePush { job, endpoint: None } => self.start_job(job)
     }
   }
 }
@@ -1633,9 +1645,10 @@ mod tests {
 
     assert!(rt.find("notice-recover:Pull").is_some());
     press(&mut rt, "notice-recover:ForcePush");
+    wait_for_job(&mut rt);
     assert!(matches!(
       rt.state.confirm,
-      Some(Confirm::Refs(RefConfirm::ForcePush(_)))
+      Some(Confirm::Refs(RefConfirm::ForcePush { .. }))
     ));
     assert!(rt.state.op.is_none());
     press(&mut rt, "confirm-cancel");
@@ -1652,7 +1665,117 @@ mod tests {
   }
 
   #[test]
-  fn stale_lease_fetches_before_reconfirming_the_push() {
+  fn pull_and_push_refuses_split_fetch_and_push_repositories() {
+    let repo = Scratch::new("split-recovery-endpoints");
+    let push = repo.dir.with_file_name("push.git");
+    repo.git(&[
+      "clone",
+      "-q",
+      "--bare",
+      repo.bare.to_str().unwrap(),
+      push.to_str().unwrap()
+    ]);
+    repo.git(&["remote", "add", "publish", push.to_str().unwrap()]);
+    repo.git(&["switch", "-qc", "their-work"]);
+    repo.commit("push repository tip");
+    let theirs = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["push", "-q", "publish", "HEAD:main"]);
+    repo.commit("private fetch-only commit");
+    repo.git(&["push", "-q", "origin", "HEAD:main"]);
+    repo.git(&["switch", "-q", "main"]);
+    repo.commit("ours");
+    let ours = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&[
+      "remote",
+      "set-url",
+      "--push",
+      "origin",
+      push.to_str().unwrap()
+    ]);
+    let mut rt = repo.runtime();
+    rt.update(|s, _| s.push_branch("main"));
+    wait_for_job(&mut rt);
+    press(&mut rt, "notice-recover:PullAndPush");
+    wait_for_job(&mut rt);
+
+    assert!(
+      rt.state
+        .notice
+        .as_ref()
+        .is_some_and(|text| text.contains("one shared fetch and push URL"))
+    );
+    assert_eq!(repo.git(&["rev-parse", "main"]), ours);
+    assert_eq!(
+      repo.git(&["--git-dir", push.to_str().unwrap(), "rev-parse", "main"]),
+      theirs
+    );
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn recovery_rechecks_head_after_waiting_for_fetch() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Scratch::new("checkout-during-recovery-fetch");
+    repo.git(&["switch", "-qc", "their-work"]);
+    repo.commit("theirs");
+    repo.git(&["push", "-q", "origin", "HEAD:main"]);
+    repo.git(&["switch", "-q", "main"]);
+    repo.commit("ours");
+    repo.git(&["branch", "other"]);
+    let ours = repo.git(&["rev-parse", "HEAD"]);
+    let mut rt = repo.runtime();
+    rt.update(|s, _| s.push_branch("main"));
+    wait_for_job(&mut rt);
+
+    let dir = repo.dir.parent().unwrap();
+    let upload = dir.join("upload");
+    std::fs::write(
+      &upload,
+      r#"#!/bin/sh
+dir=$(dirname "$0")
+touch "$dir/fetch-started"
+while test -d "$dir" && ! test -f "$dir/release-fetch"; do
+  sleep 0.02
+done
+exec git-upload-pack "$@"
+"#
+    )
+    .unwrap();
+    std::fs::set_permissions(&upload, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.git(&[
+      "config",
+      "remote.origin.uploadpack",
+      upload.to_str().unwrap()
+    ]);
+    press(&mut rt, "notice-recover:PullAndPush");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dir.join("fetch-started").exists() {
+      assert!(Instant::now() < deadline, "recovery fetch never started");
+      std::thread::sleep(Duration::from_millis(20));
+    }
+    rt.update(|s, _| s.pick_branch("other"));
+    assert_eq!(repo.git(&["branch", "--show-current"]), "main");
+
+    // An external Git process can still switch branches during the fetch.
+    repo.git(&["switch", "-q", "other"]);
+    std::fs::write(dir.join("release-fetch"), "").unwrap();
+    wait_for_job(&mut rt);
+    assert_eq!(
+      rt.state.notice.as_deref(),
+      Some("Check out main and try again.")
+    );
+    assert_eq!(repo.git(&["rev-parse", "main"]), ours);
+    assert_eq!(repo.git(&["rev-parse", "other"]), ours);
+    assert!(
+      repo
+        .git(&["for-each-ref", "refs/gitux/recovery"])
+        .is_empty()
+    );
+  }
+
+  #[test]
+  fn stale_lease_uses_the_fetched_tip_with_a_custom_refspec() {
     let repo = Scratch::new("stale-recovery");
     repo.commit("theirs");
     repo.git(&["push", "-q", "origin", "main"]);
@@ -1660,28 +1783,49 @@ mod tests {
     repo.git(&["reset", "-q", "--hard", "HEAD^"]);
     repo.commit("ours");
     let ours = repo.git(&["rev-parse", "HEAD"]);
-    // Simulate tracking information from before the other push.
-    repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD^"]);
+    // Git's implicit lease finds the tracking ref through this refspec.
+    repo.git(&[
+      "config",
+      "remote.origin.fetch",
+      "+refs/heads/*:refs/remotes/custom/*"
+    ]);
+    repo.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    repo.git(&["update-ref", "refs/remotes/custom/main", "HEAD^"]);
     let mut rt = repo.runtime();
-    press(&mut rt, "op:push");
-    press(&mut rt, "push-force");
-    press(&mut rt, "push-go");
-    press(&mut rt, "confirm-ok");
+    rt.update(|s, _| {
+      s.start_job(RemoteJob::Push {
+        remote: "origin".into(),
+        branch: "main".into(),
+        target: "main".into(),
+        set_upstream: false,
+        tags: false,
+        force_with_lease: true,
+        lease_expected: None
+      })
+    });
     wait_for_job(&mut rt);
 
+    assert!(
+      rt.state
+        .notice
+        .as_ref()
+        .is_some_and(|text| text.contains("stale info")),
+      "{:?}",
+      rt.state.notice
+    );
     press(&mut rt, "notice-recover:FetchAndRetry");
-    finish_job(&mut rt);
-    assert_eq!(repo.git(&["rev-parse", "origin/main"]), theirs);
+    wait_for_job(&mut rt);
+    assert_eq!(repo.git(&["rev-parse", "custom/main"]), theirs);
     assert_eq!(
       repo.origin("refs/heads/main").as_deref(),
       Some(theirs.as_str())
     );
     assert!(matches!(
       rt.state.confirm,
-      Some(Confirm::Refs(RefConfirm::ForcePush(_)))
+      Some(Confirm::Refs(RefConfirm::ForcePush { .. }))
     ));
     // A new push updates the tracking ref after confirmation opened.
-    repo.git(&["switch", "-qc", "their-work", "origin/main"]);
+    repo.git(&["switch", "-qc", "their-work", "custom/main"]);
     repo.commit("theirs again");
     repo.git(&["push", "-q", "origin", "HEAD:main"]);
     let newer = repo.git(&["rev-parse", "HEAD"]);
@@ -1693,7 +1837,7 @@ mod tests {
       Some(newer.as_str())
     );
     press(&mut rt, "notice-recover:FetchAndRetry");
-    finish_job(&mut rt);
+    wait_for_job(&mut rt);
     press(&mut rt, "confirm-ok");
     finish_job(&mut rt);
     assert_eq!(repo.origin("refs/heads/main"), Some(ours));
@@ -1832,6 +1976,34 @@ fi
   }
 
   #[test]
+  fn discard_checkout_refuses_a_tag_that_replaced_the_branch() {
+    let repo = Scratch::new("checkout-branch-deleted");
+    let file = repo.dir.join("file.txt");
+    std::fs::write(&file, "base").unwrap();
+    repo.git(&["add", "file.txt"]);
+    repo.git(&["commit", "-qm", "base"]);
+    repo.git(&["switch", "-qc", "other"]);
+    std::fs::write(&file, "other").unwrap();
+    repo.git(&["commit", "-qam", "other"]);
+    repo.git(&["switch", "-q", "main"]);
+    std::fs::write(&file, "keep my edits").unwrap();
+    let mut rt = repo.runtime();
+    rt.update(|s, _| s.pick_branch("other"));
+    settle(&mut rt);
+    press(&mut rt, "notice-recover:DiscardAndCheckout");
+    repo.git(&["tag", "other", "other"]);
+    repo.git(&["branch", "-D", "other"]);
+    press(&mut rt, "confirm-ok");
+
+    assert_eq!(
+      rt.state.notice.as_deref(),
+      Some("Branch other no longer exists.")
+    );
+    assert_eq!(repo.git(&["branch", "--show-current"]), "main");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "keep my edits");
+  }
+
+  #[test]
   fn blocked_checkout_can_stash_or_discard_then_retry() {
     for discard in [false, true] {
       let repo = Scratch::new(if discard {
@@ -1923,7 +2095,7 @@ fi
     assert!(
       matches!(
         rt.state.confirm,
-        Some(Confirm::Refs(RefConfirm::ForcePush(_)))
+        Some(Confirm::Refs(RefConfirm::ForcePush { .. }))
       ),
       "a forced push asks first"
     );

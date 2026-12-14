@@ -4,12 +4,29 @@ use gitux_git::{ChangeKind, Checkout, RemoteJob, Repo};
 
 use crate::confirm::Confirm;
 use crate::errors::Recovery::{self, *};
-use crate::refs_menu::RefConfirm;
 use crate::{Page, State};
 
+pub(crate) enum RemoteTask {
+  Git(RemoteJob),
+  Pull {
+    branch: String,
+    target: Option<(String, String)>,
+    rebase: bool,
+    autostash: bool,
+    retry: Option<RemoteJob>
+  },
+  FetchLease(RemoteJob),
+  VerifiedPush {
+    job: RemoteJob,
+    endpoint: String
+  }
+}
+
 pub(crate) enum AfterRemote {
-  Push(RemoteJob),
-  ConfirmForcePush(RemoteJob),
+  ConfirmForcePush {
+    job: RemoteJob,
+    endpoint: String
+  },
   OfferReview {
     remote: String,
     base: String,
@@ -22,6 +39,10 @@ pub(crate) enum Source {
   Remote {
     job: RemoteJob,
     head: Option<String>
+  },
+  RecoveryPull {
+    branch: String,
+    target: Option<(String, String)>
   }
 }
 
@@ -47,39 +68,118 @@ fn check_head(root: &Path, expected: &str) -> Result<Repo, (String, Option<Box<S
   Ok(repo)
 }
 
-pub(crate) fn run_remote(
-  root: &Path, job: RemoteJob, starting_head: Option<String>, expected_head: Option<String>,
-  after: Option<AfterRemote>
-) -> RemoteResult {
-  if let Some(expected) = &expected_head {
-    check_head(root, expected)?;
-  }
-  job.run(root).map_err(|e| {
-    (
-      e.to_string(),
-      Some(Box::new(Source::Remote {
-        job,
-        head: starting_head.clone()
-      }))
-    )
-  })?;
-  if let Some(AfterRemote::Push(push)) = after {
-    if let RemoteJob::Push { branch, .. } = &push {
-      let repo = check_head(root, branch)?;
-      let status = repo.status().map_err(|e| (e.to_string(), None))?;
-      if status
-        .unstaged
-        .iter()
-        .any(|f| f.kind == ChangeKind::Conflicted)
-      {
-        return Err((
-          "Merge conflict in the working tree after pulling.".into(),
-          None
-        ));
+impl RemoteTask {
+  pub(crate) fn run(
+    self, root: &Path, starting_head: Option<String>, after: Option<AfterRemote>
+  ) -> RemoteResult {
+    match self {
+      Self::Git(job) => run_job(root, job, starting_head, after),
+      Self::Pull { branch, target, rebase, autostash, retry } => {
+        let repo = check_head(root, &branch)?;
+        let (remote, source, endpoint) = if let Some((remote, target)) = &target {
+          let endpoint = repo
+            .recovery_endpoint(remote)
+            .map_err(|e| (e.to_string(), None))?;
+          (
+            remote.clone(),
+            format!("refs/heads/{target}"),
+            Some(endpoint)
+          )
+        } else {
+          let (remote, source) = repo
+            .recovery_upstream(&branch)
+            .map_err(|e| (e.to_string(), None))?;
+          (remote, source, None)
+        };
+        let tip = repo
+          .fetch_recovery_tip(&remote, &source)
+          .map_err(|e| (e.to_string(), None))?;
+        if let Some(endpoint) = &endpoint {
+          verify_endpoint(&repo, &remote, endpoint)?;
+        }
+        let repo = check_head(root, &branch)?;
+        repo
+          .integrate_recovery_tip(&tip, rebase, autostash)
+          .map_err(|e| {
+            (
+              e.to_string(),
+              Some(Box::new(Source::RecoveryPull {
+                branch: branch.clone(),
+                target
+              }))
+            )
+          })?;
+        if let Some(push) = retry {
+          let repo = check_head(root, &branch)?;
+          let status = repo.status().map_err(|e| (e.to_string(), None))?;
+          if status
+            .unstaged
+            .iter()
+            .any(|f| f.kind == ChangeKind::Conflicted)
+          {
+            return Err((
+              "Merge conflict in the working tree after pulling.".into(),
+              None
+            ));
+          }
+          if let Some(endpoint) = &endpoint {
+            verify_endpoint(&repo, &remote, endpoint)?;
+          }
+          return run_job(root, push, starting_head, None);
+        }
+        Ok(None)
+      }
+      Self::FetchLease(mut job) => {
+        let RemoteJob::Push {
+          remote, target, force_with_lease, lease_expected, ..
+        } = &mut job
+        else {
+          return Ok(None);
+        };
+        let repo = Repo::discover(root).map_err(|e| (e.to_string(), None))?;
+        let endpoint = repo
+          .recovery_endpoint(remote)
+          .map_err(|e| (e.to_string(), None))?;
+        let tip = repo
+          .fetch_recovery_tip(remote, &format!("refs/heads/{target}"))
+          .map_err(|e| (e.to_string(), None))?;
+        verify_endpoint(&repo, remote, &endpoint)?;
+        *force_with_lease = true;
+        *lease_expected = Some(tip);
+        Ok(Some(AfterRemote::ConfirmForcePush { job, endpoint }))
+      }
+      Self::VerifiedPush { job, endpoint } => {
+        if let RemoteJob::Push { remote, .. } = &job {
+          let repo = Repo::discover(root).map_err(|e| (e.to_string(), None))?;
+          verify_endpoint(&repo, remote, &endpoint)?;
+        }
+        run_job(root, job, starting_head, after)
       }
     }
-    return run_remote(root, push, starting_head, None, None);
   }
+}
+
+fn verify_endpoint(
+  repo: &Repo, remote: &str, expected: &str
+) -> Result<(), (String, Option<Box<Source>>)> {
+  let url = repo
+    .recovery_endpoint(remote)
+    .map_err(|e| (e.to_string(), None))?;
+  if url != expected {
+    return Err((
+      format!("The URL for {remote} changed. Try the original operation again."),
+      None
+    ));
+  }
+  Ok(())
+}
+
+fn run_job(
+  root: &Path, job: RemoteJob, head: Option<String>, after: Option<AfterRemote>
+) -> RemoteResult {
+  job
+    .run(root)
+    .map_err(|e| (e.to_string(), Some(Box::new(Source::Remote { job, head }))))?;
   Ok(after)
 }
 
@@ -105,6 +205,9 @@ impl State {
   }
 
   fn run_checkout(&mut self, target: Checkout, recovery: Option<Recovery>) -> bool {
+    if self.recovery_pull_running() {
+      return false;
+    }
     let Some(repo) = &self.repo else { return false };
     if recovery == Some(StashAndCheckout) &&
       let Err(e) = repo.stash_save(&format!("Before checking out {}", target.target()))
@@ -179,24 +282,25 @@ impl State {
         idle &&
           match source {
             Some(Source::Remote { job: RemoteJob::Push { set_upstream, .. }, .. }) => !set_upstream,
-            Some(Source::Remote {
-              job: RemoteJob::Pull { .. } | RemoteJob::RecoveryPull { .. },
-              head
-            }) => head.as_ref().is_some_and(|branch| {
-              Some(branch) == self.head.as_ref() &&
-                !self.refs_info.tracking.contains_key(branch) &&
-                self.refs_info.push_remote(branch).is_some()
-            }),
+            Some(Source::Remote { job: RemoteJob::Pull { .. }, head }) => {
+              head.as_ref().is_some_and(|branch| {
+                Some(branch) == self.head.as_ref() &&
+                  !self.refs_info.tracking.contains_key(branch) &&
+                  self.refs_info.push_remote(branch).is_some()
+              })
+            }
             _ => false
           }
       }
       PullMerge | PullRebase => {
         can_pull &&
-          matches!(
-            source,
-            Some(Source::Remote { job: RemoteJob::Pull { .. } | RemoteJob::RecoveryPull { .. }, head })
-              if head.is_some() && head == &self.head
-          )
+          match source {
+            Some(Source::Remote { job: RemoteJob::Pull { .. }, head }) => {
+              head.is_some() && head == &self.head
+            }
+            Some(Source::RecoveryPull { branch, .. }) => Some(branch) == self.head.as_ref(),
+            _ => false
+          }
       }
       StashAndCheckout | DiscardAndCheckout => {
         can_pull && matches!(source, Some(Source::Checkout(_)))
@@ -242,12 +346,14 @@ impl State {
           self.confirm = Some(Confirm::DiscardCheckout(target));
         }
       }
-      Source::Remote { job, head } => self.recover_remote(action, job.clone(), head.clone())
+      Source::Remote { job, head } => self.recover_remote(action, job.clone(), head.clone()),
+      Source::RecoveryPull { branch, target } => {
+        self.start_recovery_pull(branch.clone(), target.clone(), action == PullRebase, None);
+      }
     }
   }
 
   fn recover_remote(&mut self, action: Recovery, mut job: RemoteJob, head: Option<String>) {
-    let autostash = self.refs_ui.pull.autostash;
     if let RemoteJob::Push {
       remote,
       branch,
@@ -259,28 +365,19 @@ impl State {
     {
       match action {
         PullAndPush | Pull => {
-          let pull = RemoteJob::RecoveryPull {
-            target: Some((remote.clone(), target.clone())),
-            rebase: self.refs_ui.pull.rebase,
-            autostash
-          };
-          let head = Some(branch.clone());
-          // Integration never needs to repeat an overwrite.
+          let target = Some((remote.clone(), target.clone()));
+          let branch = branch.clone();
           *force_with_lease = false;
-          let after = (action == PullAndPush).then_some(AfterRemote::Push(job));
-          self.start_job_followed_by(pull, head, after);
+          let retry = (action == PullAndPush).then_some(job);
+          self.start_recovery_pull(branch, target, self.refs_ui.pull.rebase, retry);
         }
-        ForcePush => {
-          self.confirm_recovery_force_push(job);
-        }
-        FetchAndRetry => {
-          let fetch = RemoteJob::Fetch { remote: Some(remote.clone()), prune: false };
-          self.start_job_followed_by(fetch, None, Some(AfterRemote::ConfirmForcePush(job)));
+        ForcePush | FetchAndRetry => {
+          self.start_remote_task(RemoteTask::FetchLease(job), None);
         }
         SetUpstream => {
           *set_upstream = true;
           if *force_with_lease {
-            self.confirm_recovery_force_push(job);
+            self.start_remote_task(RemoteTask::FetchLease(job), None);
           } else {
             self.start_job(job);
           }
@@ -296,34 +393,29 @@ impl State {
           }
         }
         PullMerge | PullRebase => {
-          let target = match job {
-            RemoteJob::RecoveryPull { target, .. } => target,
-            _ => None
-          };
-          let pull = RemoteJob::RecoveryPull { target, rebase: action == PullRebase, autostash };
-          self.start_job_followed_by(pull, head, None);
+          if let Some(branch) = head {
+            self.start_recovery_pull(branch, None, action == PullRebase, None);
+          }
         }
         _ => {}
       }
     }
   }
 
-  pub(crate) fn confirm_recovery_force_push(&mut self, mut job: RemoteJob) {
-    let Some(repo) = &self.repo else { return };
-    let RemoteJob::Push {
-      remote, target, force_with_lease, lease_expected, ..
-    } = &mut job
-    else {
-      return;
-    };
-    *force_with_lease = true;
-    // Pin the displayed tip so a later fetch cannot silently expand this lease.
-    *lease_expected = Some(
-      repo
-        .resolve(&format!("refs/remotes/{remote}/{target}"))
-        .unwrap_or_default()
+  fn start_recovery_pull(
+    &mut self, branch: String, target: Option<(String, String)>, rebase: bool,
+    retry: Option<RemoteJob>
+  ) {
+    self.start_remote_task(
+      RemoteTask::Pull {
+        branch,
+        target,
+        rebase,
+        autostash: self.refs_ui.pull.autostash,
+        retry
+      },
+      None
     );
-    self.confirm = Some(Confirm::Refs(RefConfirm::ForcePush(job)));
   }
 
   pub(crate) fn show_review_offer(&mut self, remote: &str, base: &str, target: &str) {

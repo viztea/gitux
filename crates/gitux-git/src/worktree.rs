@@ -345,7 +345,25 @@ impl Checkout {
       (vec!["switch", "-q"], "-c")
     };
     match self {
-      Self::Local(name) => args.push(name),
+      Self::Local(name) => {
+        if discard {
+          // Unlike switch, checkout will accept a tag if the branch
+          // disappeared.
+          repo
+            .git(
+              &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                "--",
+                &format!("refs/heads/{name}")
+              ],
+              None
+            )
+            .map_err(|_| Error::Git(format!("Branch {name} no longer exists.")))?;
+        }
+        args.push(name);
+      }
       Self::Detached(id) => args.extend(["--detach", id]),
       Self::NewBranch { name, base } => {
         if let Some(base) = base {

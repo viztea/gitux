@@ -430,6 +430,9 @@ impl State {
   /// Fetches merge request `iid`'s source branch and checks it out, with the
   /// git CLI on a worker.
   pub(crate) fn checkout_mr(&mut self, iid: u64) {
+    if self.recovery_pull_running() {
+      return;
+    }
     let (Some(mr), Some(remote), Some(root)) = (
       self.gitlab.merge_request(iid).cloned(),
       self.gitlab.remote.clone(),

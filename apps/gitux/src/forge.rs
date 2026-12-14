@@ -380,6 +380,9 @@ impl State {
 
   /// Fetches pull request `n`'s head from the forge's remote and checks it out.
   pub(crate) fn checkout_pull_request(&mut self, n: u64) {
+    if self.recovery_pull_running() {
+      return;
+    }
     self.forge.menu = None;
     let (Some(c), Some((remote, _)), Some(repo)) = (
       self.forge.client().cloned(),

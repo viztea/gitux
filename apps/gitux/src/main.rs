@@ -416,12 +416,20 @@ impl State {
       let Ok(result) = rx.try_recv()
     {
       self.op = None;
-      self.clear_notice();
+      if !matches!(
+        result,
+        Ok(Some(recovery::AfterRemote::ConfirmForcePush { .. }))
+      ) {
+        self.clear_notice();
+      }
       self.refresh();
       match result {
         Err((message, source)) => self.failure(message, source.map(|source| *source)),
-        Ok(Some(recovery::AfterRemote::ConfirmForcePush(job))) => {
-          self.confirm_recovery_force_push(job);
+        Ok(Some(recovery::AfterRemote::ConfirmForcePush { job, endpoint })) => {
+          self.confirm = Some(confirm::Confirm::Refs(refs_menu::RefConfirm::ForcePush {
+            job,
+            endpoint: Some(endpoint)
+          }));
         }
         Ok(Some(recovery::AfterRemote::OfferReview { remote, base, target })) => {
           self.show_review_offer(&remote, &base, &target);
