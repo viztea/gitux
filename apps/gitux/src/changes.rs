@@ -62,7 +62,6 @@ impl State {
 
   /// Shows the diff of the change at `path` on `side`.
   pub(crate) fn select_change(&mut self, side: Side, path: &str) {
-    let Some(repo) = &self.repo else { return };
     let Some(change) = self
       .status
       .side(side)
@@ -72,11 +71,21 @@ impl State {
     else {
       return;
     };
-    let versions = repo.working_versions(side, &change);
-    self.selected_change = Some((side, path.to_string()));
+    let selection = (side, path.to_string());
+    self.selected_change = Some(selection.clone());
     self.picked = vec![path.to_string()];
     self.in_progress.merge = None;
-    self.show_diff(versions, &change);
+    self.clear_diff();
+    let requested = change.clone();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::Diff),
+      move |repo| repo.working_versions(side, &requested),
+      move |s, result| {
+        if s.page == crate::Page::Changes && s.selected_change.as_ref() == Some(&selection) {
+          s.show_diff(result, &change);
+        }
+      }
+    );
   }
 
   /// Whether the file at `path` on `side` is in the selection.
@@ -190,33 +199,38 @@ impl State {
       return;
     }
     let paths: Vec<String> = changes.iter().flat_map(Self::paths_of).collect();
-    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
     let followed = self.is_picked(side, path);
-    let moved = self.run(|r| match side {
-      Side::Unstaged => r.stage(&refs),
-      Side::Staged => r.unstage(&refs)
-    });
-    // Follow the selection (or the one file) to the other list when it now
-    // lives there.
-    let other = match side {
-      Side::Unstaged => Side::Staged,
-      Side::Staged => Side::Unstaged
-    };
-    let there: Vec<String> = targets
-      .into_iter()
-      .filter(|p| self.status.side(other).iter().any(|f| &f.path == p))
-      .collect();
-    if moved && (followed || there.len() == 1) {
-      let anchor = if there.iter().any(|p| p == path) {
-        Some(path.to_string())
-      } else {
-        there.first().cloned()
-      };
-      if let Some(a) = anchor {
-        self.select_change(other, &a);
-        self.picked = there;
+    let original_pick = self.selected_change.clone();
+    let path = path.to_owned();
+    self.run_then(
+      move |r| {
+        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        match side {
+          Side::Unstaged => r.stage(&refs),
+          Side::Staged => r.unstage(&refs)
+        }
+      },
+      move |s, moved| {
+        // Preserve a selection the user made while the command ran.
+        if !moved || (s.selected_change.is_some() && s.selected_change != original_pick) {
+          return;
+        }
+        let other = match side {
+          Side::Unstaged => Side::Staged,
+          Side::Staged => Side::Unstaged
+        };
+        let there: Vec<String> = targets
+          .into_iter()
+          .filter(|p| s.status.side(other).iter().any(|f| &f.path == p))
+          .collect();
+        if (followed || there.len() == 1) &&
+          let Some(anchor) = there.iter().find(|p| **p == path).or_else(|| there.first())
+        {
+          s.select_change(other, anchor);
+          s.picked = there;
+        }
       }
-    }
+    );
   }
 
   pub(crate) fn stage_all(&mut self, side: Side) {
@@ -238,10 +252,12 @@ impl State {
       .filter(|f| inside(&f.path))
       .flat_map(Self::paths_of)
       .collect();
-    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-    self.run(|r| match side {
-      Side::Unstaged => r.stage(&refs),
-      Side::Staged => r.unstage(&refs)
+    self.run(move |r| {
+      let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+      match side {
+        Side::Unstaged => r.stage(&refs),
+        Side::Staged => r.unstage(&refs)
+      }
     });
   }
 
@@ -259,34 +275,78 @@ impl State {
       self.notice = Some("Nothing is staged. Stage the changes to commit first.".into());
       return;
     }
-    if self.run_catching_hooks(|r| r.create_commit(&message, amend)) {
-      self.clear_message();
-      self.amend = false;
+    if self.committing || self.repo.is_none() {
+      return;
     }
+    let expected_branch = self.head.clone();
+    let expected_tip = self.head_id.clone();
+    self.committing = true;
+    let draft = self.message_text();
+    self.request_git(
+      None,
+      move |repo| {
+        if repo.head_branch()? != expected_branch || repo.resolve("HEAD").ok() != expected_tip {
+          return Err(gitux_git::Error::Git(
+            "HEAD changed before committing. Review the branch and try again.".into()
+          ));
+        }
+        repo.create_commit(&message, amend)
+      },
+      move |s, result| {
+        s.committing = false;
+        match result {
+          Ok(()) => {
+            s.clear_notice();
+            if s.message_text() == draft && s.amend == amend {
+              s.clear_message();
+              s.amend = false;
+            }
+          }
+          Err(gitux_git::Error::Hook { hook, output }) => {
+            s.clear_notice();
+            s.tools.hook_failure = Some(crate::tools::HookFailure { hook, output });
+          }
+          Err(error) => s.failure(error.to_string(), None)
+        }
+        s.refresh();
+      }
+    );
   }
 
   /// Turns amending on, filling an empty commit box with HEAD's message, or
   /// off, emptying the box if it still holds that message untouched.
   pub(crate) fn toggle_amend(&mut self) {
-    let head = self.repo.as_ref().and_then(|r| r.head_message());
-    if !self.amend {
-      let Some(head) = head else {
-        self.notice = Some("There is no commit to amend yet.".into());
-        return;
-      };
-      self.amend = true;
-      if self.message_text().is_empty() {
-        self.set_message(&head);
+    self.request_git(
+      Some(crate::git_requests::ReadKind::HeadMessage),
+      |repo| Ok(repo.head_message()),
+      |s, result| {
+        let head = match result {
+          Ok(head) => head,
+          Err(error) => {
+            s.notice = Some(error.to_string());
+            return;
+          }
+        };
+        if !s.amend {
+          let Some(head) = head else {
+            s.notice = Some("There is no commit to amend yet.".into());
+            return;
+          };
+          s.amend = true;
+          if s.message_text().is_empty() {
+            s.set_message(&head);
+          }
+        } else {
+          s.amend = false;
+          if head.is_some_and(|h| {
+            let (a, b) = split_message(&h);
+            join_message(&a, &b) == s.message_text()
+          }) {
+            s.clear_message();
+          }
+        }
       }
-    } else {
-      self.amend = false;
-      if head.is_some_and(|h| {
-        let (a, b) = split_message(&h);
-        join_message(&a, &b) == self.message_text()
-      }) {
-        self.clear_message();
-      }
-    }
+    );
   }
 
   /// Asks to discard the unstaged change at `path` (the whole selection when
@@ -679,16 +739,21 @@ fn commit_box(s: &State, k: &Kit, t: &tok::Theme) -> El {
         )
         .child(el().grow(1.0))
         .child(
-          Button::new(label)
-            .icon(&rune_kit::glyphs::CHECK)
-            .variant(if ready {
-              ButtonVariant::Submit
-            } else {
-              ButtonVariant::Neutral
-            })
-            .on_press(|s: &mut State| s.commit())
-            .build(k)
-            .key("commit")
+          Button::new(if s.committing {
+            "Committing…"
+          } else {
+            &label
+          })
+          .disabled(s.committing)
+          .icon(&rune_kit::glyphs::CHECK)
+          .variant(if ready {
+            ButtonVariant::Submit
+          } else {
+            ButtonVariant::Neutral
+          })
+          .on_press(|s: &mut State| s.commit())
+          .build(k)
+          .key("commit")
         )
     )
 }

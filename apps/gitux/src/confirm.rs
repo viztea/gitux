@@ -93,15 +93,20 @@ impl State {
     };
     match action {
       Confirm::Discard(files) => {
-        if self.run(|r| r.discard(&files)) {
-          self.selected_change = None;
-          self.clear_diff();
-        }
+        self.run_then(
+          move |r| r.discard(&files),
+          |s, ok| {
+            if ok {
+              s.selected_change = None;
+              s.clear_diff();
+            }
+          }
+        );
       }
       Confirm::DiscardCheckout(target) => self.discard_and_checkout(target),
       Confirm::DiscardLines(_) => self.apply_lines(crate::lines::LineAction::Discard),
       Confirm::DropStash(stash) => {
-        self.run(|r| r.stash_drop(stash.index));
+        self.run(move |r| r.stash_drop(stash.index));
       }
       Confirm::Commit(p) => self.commit_confirmed(p),
       Confirm::AbortOperation(_) => self.abort_operation(),

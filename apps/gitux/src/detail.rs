@@ -648,6 +648,13 @@ pub fn view(s: &State, cx: &mut Cx<State>, t: &tok::Theme, layer: &mut Vec<El>) 
           .child(text(e.clone()).font(style::BODY).color(t.text_secondary))
       );
     }
+    None if s.selected.is_some() || s.shown_stash.is_some() => {
+      return pane.center().child(
+        text("Loading commit…")
+          .font(style::BODY)
+          .color(t.text_secondary)
+      );
+    }
     None => return pane
   };
   let k = style::kit(cx.system_dark());

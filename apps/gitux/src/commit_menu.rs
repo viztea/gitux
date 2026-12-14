@@ -149,34 +149,45 @@ impl State {
       return;
     };
     let name = f.name.text.trim().to_string();
-    let ok = match f.kind {
-      FormKind::Branch | FormKind::Tag if name.is_empty() => {
-        let what = if f.kind == FormKind::Branch {
-          "branch"
-        } else {
-          "tag"
-        };
-        self.notice = Some(format!("Name the {what} first."));
-        return;
+    if matches!(f.kind, FormKind::Branch | FormKind::Tag) && name.is_empty() {
+      let what = if f.kind == FormKind::Branch {
+        "branch"
+      } else {
+        "tag"
+      };
+      self.notice = Some(format!("Name the {what} first."));
+      return;
+    }
+    self.commit_form = None;
+    if f.kind == FormKind::Reset && f.mode == ResetMode::Hard {
+      self.confirm = Some(Confirm::Commit(Pending::ResetHard(f.id)));
+      return;
+    }
+    let draft = f.clone();
+    let finish = move |s: &mut State, ok| {
+      if !ok &&
+        s.commit_form.is_none() &&
+        !(draft.kind == FormKind::Branch &&
+          draft.checkout &&
+          s.can_recover(crate::errors::Recovery::StashAndCheckout))
+      {
+        s.commit_form = Some(draft);
       }
-      FormKind::Branch if f.checkout => {
-        self.checkout(gitux_git::Checkout::NewBranch { name, base: Some(f.id) })
-      }
-      FormKind::Branch => self.run(|r| r.create_branch_at(&name, &f.id, false)),
-      FormKind::Tag => self.run(|r| r.create_tag(&name, &f.id, &f.message.text)),
-      FormKind::Reset if f.mode == ResetMode::Hard => {
-        self.commit_form = None;
-        self.confirm = Some(Confirm::Commit(Pending::ResetHard(f.id)));
-        return;
-      }
-      FormKind::Reset => self.run(|r| r.reset_to(&f.id, f.mode))
     };
-    if ok ||
-      f.kind == FormKind::Branch &&
-        f.checkout &&
-        self.can_recover(crate::errors::Recovery::StashAndCheckout)
-    {
-      self.commit_form = None;
+    if f.kind == FormKind::Branch && f.checkout {
+      self.checkout_then(
+        gitux_git::Checkout::NewBranch { name, base: Some(f.id) },
+        finish
+      );
+    } else {
+      self.run_then(
+        move |r| match f.kind {
+          FormKind::Branch => r.create_branch_at(&name, &f.id, false),
+          FormKind::Tag => r.create_tag(&name, &f.id, &f.message.text),
+          FormKind::Reset => r.reset_to(&f.id, f.mode)
+        },
+        finish
+      );
     }
   }
 
@@ -184,20 +195,24 @@ impl State {
   pub(crate) fn commit_confirmed(&mut self, p: Pending) {
     match p {
       Pending::Checkout(id) => self.checkout(gitux_git::Checkout::Detached(id)),
-      Pending::ResetHard(id) => self.run(|r| r.reset_to(&id, ResetMode::Hard)),
-      Pending::Drop(ids) => {
-        self.drop_confirmed(&ids);
-        true
-      }
-    };
+      Pending::ResetHard(id) => self.run(move |r| r.reset_to(&id, ResetMode::Hard)),
+      Pending::Drop(ids) => self.drop_confirmed(&ids)
+    }
   }
 
   fn copy_message(&mut self, id: &str, tx: &mut Tx) {
     self.commit_menu = None;
-    let Some(repo) = &self.repo else { return };
-    match repo.commit_message(id) {
-      Ok(m) => tx.copy(m),
-      Err(e) => self.notice = Some(e.to_string())
+    let id = id.to_owned();
+    self.request_git(
+      None,
+      move |r| r.commit_message(&id),
+      |s, result| match result {
+        Ok(message) => s.pending_clipboard = Some(message),
+        Err(error) => s.notice = Some(error.to_string())
+      }
+    );
+    if let Some(message) = self.pending_clipboard.take() {
+      tx.copy(message);
     }
   }
 }

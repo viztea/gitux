@@ -245,7 +245,7 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
   )
   .on_press(move |s: &mut State| s.toggle_stash(i))
   .on_double_press(move |s: &mut State| {
-    s.run(|r| r.stash_pop(i));
+    s.run(move |r| r.stash_pop(i));
   })
   .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
     s.stash_menu = Some((i, at))
@@ -266,7 +266,7 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .glyph(&crate::icons::STASH)
         .on_select(move |s: &mut State| {
           s.stash_menu = None;
-          s.run(|r| r.stash_apply(i));
+          s.run(move |r| r.stash_apply(i));
         })
     )
     .item(
@@ -275,7 +275,7 @@ fn stash_row(s: &State, stash: &Stash, k: &Kit, layer: &mut Vec<El>) -> El {
         .glyph(&crate::icons::UNSTAGE)
         .on_select(move |s: &mut State| {
           s.stash_menu = None;
-          s.run(|r| r.stash_pop(i));
+          s.run(move |r| r.stash_pop(i));
         })
     )
     .item(
@@ -571,18 +571,26 @@ impl State {
       self.close_commit();
       return;
     }
-    let Some(repo) = &self.repo else { return };
-    let detail = repo
-      .resolve(&format!("stash@{{{i}}}"))
-      .and_then(|id| repo.commit(&id))
-      .map_err(|e| e.to_string());
     self.set_page(crate::Page::History);
     self.selected = None;
     self.selected_file = None;
     self.clear_diff();
-    self.detail = Some(detail);
+    self.detail = None;
     self.shown_stash = Some(i);
-    self.open_first_change();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::Commit),
+      move |repo| {
+        repo
+          .resolve(&format!("stash@{{{i}}}"))
+          .and_then(|id| repo.commit(&id))
+      },
+      move |s, result| {
+        if s.shown_stash == Some(i) {
+          s.detail = Some(result.map_err(|e| e.to_string()));
+          s.open_first_change();
+        }
+      }
+    );
   }
 }
 

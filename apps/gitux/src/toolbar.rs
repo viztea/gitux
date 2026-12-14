@@ -360,7 +360,7 @@ fn actions(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_press(move |s: &mut State| {
           if has_stash {
             s.actions_menu = false;
-            s.run(|r| r.stash_pop(0));
+            s.run(move |r| r.stash_pop(0));
           }
         })
       )

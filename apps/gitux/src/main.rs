@@ -24,6 +24,7 @@ mod forge;
 mod forge_create;
 mod forge_detail;
 mod git_actor;
+mod git_requests;
 mod gitlab;
 mod gitlab_view;
 mod history;
@@ -61,6 +62,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use git_actor::GitActor;
+use git_requests::{GitRequests, ReadKind};
 use gitux_git::graph::{self, GraphRow};
 use gitux_git::rebase::TodoAction;
 use gitux_git::{
@@ -97,6 +99,7 @@ struct Snapshot {
   remotes: Vec<String>,
   tags: Vec<String>,
   head: Option<String>,
+  head_id: Option<String>,
   status: Status,
   stashes: Vec<Stash>,
   worktrees: Vec<gitux_git::Worktree>,
@@ -104,6 +107,10 @@ struct Snapshot {
   commits: Vec<CommitSummary>,
   graph: Vec<GraphRow>,
   operation: Option<gitux_git::Operation>,
+  merge_message: Option<String>,
+  bisect: Option<gitux_git::bisect::Bisect>,
+  uses_lfs: bool,
+  lfs_missing: bool,
   refs_info: gitux_git::RefsInfo
 }
 
@@ -112,6 +119,15 @@ impl Snapshot {
     use std::sync::atomic::{AtomicU64, Ordering};
     static REVISION: AtomicU64 = AtomicU64::new(1);
     let commits = repo.log(LOG_LIMIT)?;
+    let operation = repo.operation();
+    let uses_lfs = repo.uses_lfs();
+    let kind = operation.as_ref().map(|op| op.kind);
+    let merge_message = (kind == Some(gitux_git::OperationKind::Merge))
+      .then(|| repo.merge_message())
+      .flatten();
+    let bisect = (kind == Some(gitux_git::OperationKind::Bisect))
+      .then(|| repo.bisect())
+      .flatten();
     Ok(Snapshot {
       revision: REVISION.fetch_add(1, Ordering::Relaxed),
       name: repo.name(),
@@ -119,12 +135,17 @@ impl Snapshot {
       remotes: repo.remote_branches()?,
       tags: repo.tags()?,
       head: repo.head_branch()?,
+      head_id: repo.resolve("HEAD").ok(),
       status: repo.status()?,
       stashes: repo.stashes()?,
       worktrees: repo.worktrees().unwrap_or_default(),
       submodules: repo.submodules().unwrap_or_default(),
       graph: graph::layout(&commits),
-      operation: repo.operation(),
+      operation,
+      merge_message,
+      bisect,
+      uses_lfs,
+      lfs_missing: uses_lfs && !gitux_git::lfs::lfs_installed(),
       refs_info: repo.refs_info()?,
       commits
     })
@@ -147,6 +168,9 @@ const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 struct State {
   repo: Option<GitActor>,
   snapshot_revision: u64,
+  git_requests: GitRequests,
+  committing: bool,
+  pending_clipboard: Option<String>,
   page: Page,
   name: String,
   branches: Vec<Branch>,
@@ -154,6 +178,7 @@ struct State {
   remotes: Vec<String>,
   tags: Vec<String>,
   head: Option<String>,
+  head_id: Option<String>,
   commits: Vec<CommitSummary>,
   /// The branch graph's slice for each of `commits`, and how many lanes it is
   /// wide.
@@ -228,8 +253,8 @@ struct State {
   watch_setup: Option<mpsc::Receiver<Result<notify::RecommendedWatcher, String>>>,
   /// A message per file event that matters, for `poll` to reread on.
   events: Option<mpsc::Receiver<()>>,
-  /// Background rereads started by the watcher; the newest one wins.
-  loader: Latest<Result<Snapshot, String>>,
+  /// Debounces watcher events before requesting a read from the actor.
+  watch_refresh: Latest<()>,
   /// Wakes the window from other threads (set in `setup`).
   waker: Option<Waker>,
   /// The fetch, pull or push running in the background, and where its result
@@ -348,30 +373,41 @@ impl State {
   }
 
   fn try_load(path: &Path) -> Result<Self, gitux_git::Error> {
+    Self::load_actor(GitActor::open(path)?, None)
+  }
+
+  fn load_actor(repo: GitActor, waker: Option<Waker>) -> Result<Self, gitux_git::Error> {
     let mut s = State {
-      loader: Latest::default().debounce(WATCH_DEBOUNCE),
+      watch_refresh: Latest::default().debounce(WATCH_DEBOUNCE),
+      name: gitux_git::display_name(repo.root()),
+      repo: Some(repo.clone()),
+      waker,
       ..State::default()
     };
-    let repo = GitActor::open(path)?;
-    let snapshot = repo.transaction(Snapshot::read)?;
-    s.repo = Some(repo);
-    s.apply(snapshot);
+    if s.waker.is_some() {
+      s.refresh();
+    } else {
+      s.apply(repo.transaction(Snapshot::read)?);
+    }
     Ok(s)
   }
 
   /// Rereads the repository now, after gitux changed it.
   fn refresh(&mut self) {
-    let Some(repo) = &self.repo else { return };
-    match repo.transaction(Snapshot::read) {
-      Ok(snap) => self.apply(snap),
-      Err(e) => self.notice = Some(e.to_string())
-    }
+    self.request_git(
+      Some(ReadKind::Snapshot),
+      Snapshot::read,
+      |s, result| match result {
+        Ok(snapshot) => s.apply(snapshot),
+        Err(error) => s.notice = Some(error.to_string())
+      }
+    );
   }
 
   /// Starts watching the repository: file events wake the window, and `poll`
   /// rereads it in the background when they matter.
   fn watch(&mut self, waker: Waker) {
-    self.loader.set_waker(waker.clone());
+    self.watch_refresh.set_waker(waker.clone());
     self.waker = Some(waker.clone());
     self.images = Some(rune::image::ImageCache::new(waker.clone()));
     // A diff shown before the window was up (a scene) gets its images now.
@@ -424,21 +460,23 @@ impl State {
   /// Takes the watcher's events and any finished background reread. Returns
   /// whether the state changed.
   fn poll(&mut self) -> bool {
+    let mut remote = false;
     if let Some((_, rx)) = &self.op {
       match rx.try_recv() {
         Ok(completed) => {
           self.finish_remote(completed);
-          return true;
+          remote = true;
         }
         Err(mpsc::TryRecvError::Disconnected) => {
           self.op = None;
           self.failure("The repository worker stopped.".into(), None);
-          return true;
+          remote = true;
         }
         Err(mpsc::TryRecvError::Empty) => {}
       }
     }
     let forge = self.forge_poll();
+    let replies = self.poll_git_requests() | commit_tree::poll(self) | ignore::poll(self);
     let mut changed = false;
     if let Some(setup) = &self.watch_setup &&
       let Ok(w) = setup.try_recv()
@@ -459,24 +497,14 @@ impl State {
         changed = true;
       }
     }
-    if let Some(repo) = &self.repo &&
-      changed
-    {
-      self.loader.request(repo.clone(), |repo| {
-        repo.transaction(Snapshot::read).map_err(|e| e.to_string())
-      });
+    if self.repo.is_some() && changed {
+      self.watch_refresh.request((), |()| ());
     }
-    match self.loader.take() {
-      Some(Ok(snap)) => {
-        self.apply(snap);
-        true
-      }
-      Some(Err(e)) => {
-        self.notice = Some(e);
-        true
-      }
-      None => forge
+    let refresh = self.watch_refresh.take().is_some();
+    if refresh && !self.repository_job_running() {
+      self.refresh();
     }
+    remote || forge || replies || refresh
   }
 
   /// Selects the commit `name` (a branch, remote branch or tag) points at, on
@@ -531,11 +559,14 @@ impl State {
       self.notice = Some("Name the branch first.".into());
       return;
     }
-    if self.checkout(gitux_git::Checkout::NewBranch { name, base: None }) ||
-      self.can_recover(errors::Recovery::StashAndCheckout)
-    {
-      self.new_branch = None;
-    }
+    self.checkout_then(
+      gitux_git::Checkout::NewBranch { name, base: None },
+      |s, ok| {
+        if ok || s.can_recover(errors::Recovery::StashAndCheckout) {
+          s.new_branch = None;
+        }
+      }
+    );
   }
 
   /// Stashes every change with the message in the Stash bar, then closes the
@@ -552,11 +583,16 @@ impl State {
       self.notice = Some("Nothing to stash, working tree clean.".into());
       return;
     }
-    if self.run(|r| r.stash_save(&message)) {
-      self.stash_message = None;
-      self.selected_change = None;
-      self.clear_diff();
-    }
+    self.run_then(
+      move |r| r.stash_save(&message),
+      |s, ok| {
+        if ok {
+          s.stash_message = None;
+          s.selected_change = None;
+          s.clear_diff();
+        }
+      }
+    );
   }
 
   /// Shows `snap`, keeping the selected commit, file and change where they
@@ -570,32 +606,41 @@ impl State {
       .selected
       .and_then(|i| self.commits.get(i))
       .map(|c| c.id.clone());
-    let selected_file = self.selected_file;
     self.name = snap.name;
     self.branches = snap.branches;
     self.remotes = snap.remotes;
     self.tags = snap.tags;
     self.head = snap.head;
+    self.head_id = snap.head_id;
     self.status = snap.status;
+    let stash_changed = self.shown_stash.is_some() && self.stashes != snap.stashes;
     self.stashes = snap.stashes;
+    if stash_changed {
+      self.shown_stash = None;
+      self.detail = None;
+      self.selected_file = None;
+      self.cancel_git_read(ReadKind::Commit);
+      self.clear_diff();
+    }
     self.worktrees = snap.worktrees;
     self.submodules = snap.submodules;
     self.refs_info = snap.refs_info;
     self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
     self.graph = snap.graph;
     self.commits = snap.commits;
-    self.apply_operation(snap.operation);
+    self.apply_operation(snap.operation, snap.merge_message);
+    self.apply_tool_status(snap.bisect, snap.uses_lfs, snap.lfs_missing);
     self.forge_detect();
 
-    self.selected = None;
-    self.detail = None;
-    self.selected_file = None;
-    if let Some(i) = selected_id.and_then(|id| self.commits.iter().position(|c| c.id == id)) {
-      self.select(i);
-      if self.page == Page::History &&
-        let Some(f) = selected_file
-      {
-        self.toggle_file(f);
+    self.selected = selected_id
+      .as_ref()
+      .and_then(|id| self.commits.iter().position(|c| &c.id == id));
+    if self.selected.is_none() && selected_id.is_some() {
+      self.cancel_git_read(ReadKind::Commit);
+      self.detail = None;
+      self.selected_file = None;
+      if self.page == Page::History {
+        self.clear_diff();
       }
     }
     if self.page == Page::Changes {
@@ -625,20 +670,40 @@ impl State {
     }
   }
 
-  /// Runs a git command against the repository, then rereads it; a failure goes
-  /// to `notice`.
-  fn run(&mut self, f: impl FnOnce(&GitActor) -> Result<(), gitux_git::Error>) -> bool {
-    let Some(repo) = &self.repo else { return false };
-    let result = f(repo);
-    self.finish_local(result)
+  fn run(&mut self, work: impl FnOnce(&Repo) -> Result<(), gitux_git::Error> + Send + 'static) {
+    self.run_then(work, |_, _| {});
   }
 
-  fn finish_local(&mut self, result: Result<(), gitux_git::Error>) -> bool {
-    let ok = result.is_ok();
-    self.clear_notice();
-    self.notice = result.err().map(|e| e.to_string());
-    self.refresh();
-    ok
+  fn run_then(
+    &mut self, work: impl FnOnce(&Repo) -> Result<(), gitux_git::Error> + Send + 'static,
+    finish: impl FnOnce(&mut State, bool) + 'static
+  ) {
+    self.request_git(
+      None,
+      move |repo| {
+        let result = work(repo);
+        Ok((result, Snapshot::read(repo)))
+      },
+      move |s, outcome| {
+        s.clear_notice();
+        let ok = match outcome {
+          Ok((result, snapshot)) => {
+            let ok = result.is_ok();
+            s.notice = result.err().map(|error| error.to_string());
+            match snapshot {
+              Ok(snapshot) => s.apply(snapshot),
+              Err(error) => s.notice = Some(error.to_string())
+            }
+            ok
+          }
+          Err(error) => {
+            s.notice = Some(error.to_string());
+            false
+          }
+        };
+        finish(s, ok);
+      }
+    );
   }
 
   fn set_page(&mut self, page: Page) {
@@ -655,6 +720,7 @@ impl State {
   }
 
   fn clear_diff(&mut self) {
+    self.cancel_git_read(ReadKind::Diff);
     self.diff.set_files(Vec::new());
     self.diff_error = None;
     self.diff_source = None;
@@ -690,23 +756,39 @@ impl State {
   /// Selects commit `i` and reads its details. Out-of-range indexes are
   /// ignored.
   fn select(&mut self, i: usize) {
-    let (Some(repo), Some(c)) = (&self.repo, self.commits.get(i)) else {
-      return;
-    };
+    let Some(c) = self.commits.get(i) else { return };
     if self.selected == Some(i) {
       return;
     }
+    let id = c.id.clone();
     self.selected = Some(i);
     self.forge.open = None;
     self.forge.detail = None;
     self.shown_stash = None;
     self.gitlab.shown = None;
-    self.detail = Some(repo.commit(&c.id).map_err(|e| e.to_string()));
-    self.check_signature();
-    self.load_ci();
+    self.detail = None;
     self.selected_file = None;
     self.clear_diff();
-    self.open_first_change();
+    let requested = id.clone();
+    self.request_git(
+      Some(ReadKind::Commit),
+      move |repo| repo.commit(&id),
+      move |s, result| {
+        if s
+          .selected
+          .and_then(|i| s.commits.get(i))
+          .is_some_and(|c| c.id == requested) &&
+          s.shown_stash.is_none() &&
+          s.gitlab.shown.is_none() &&
+          s.forge.open.is_none()
+        {
+          s.detail = Some(result.map_err(|e| e.to_string()));
+          s.check_signature();
+          s.load_ci();
+          s.open_first_change();
+        }
+      }
+    );
   }
 
   /// On the Changes tab a commit opens on its first file's diff, as Fork's
@@ -727,15 +809,33 @@ impl State {
       self.clear_diff();
       return;
     }
-    let (Some(repo), Some(Ok(d))) = (&self.repo, &self.detail) else {
+    let Some(Ok(detail)) = &self.detail else {
       return;
     };
-    let Some(f) = d.files.get(i).cloned() else {
+    let Some(change) = detail.files.get(i).cloned() else {
       return;
     };
-    let versions = repo.file_versions(&d.id, &f);
+    let id = detail.id.clone();
     self.selected_file = Some(i);
-    self.show_diff(versions, &f);
+    self.clear_diff();
+    let requested_file = change.clone();
+    let requested_commit = id.clone();
+    let page = self.page;
+    self.request_git(
+      Some(ReadKind::Diff),
+      move |repo| repo.file_versions(&id, &change),
+      move |s, result| {
+        if s.page == page &&
+          s.selected_file == Some(i) &&
+          s.detail
+            .as_ref()
+            .and_then(|detail| detail.as_ref().ok())
+            .is_some_and(|d| d.id == requested_commit)
+        {
+          s.show_diff(result, &requested_file);
+        }
+      }
+    );
   }
 
   /// Moves the selection by `delta` rows, clamped to the list; with nothing
@@ -1101,12 +1201,11 @@ fn poll_app(s: &mut State, _: f64, tx: &mut Tx) -> bool {
   let rechecked = s.recheck_ci();
   let gitlab = s.poll_gitlab();
   let sound = s.poll_sound();
-  s.poll() | s.poll_clone() | s.poll_signature() | s.poll_publish() ||
-    revealed ||
-    fetched ||
-    gitlab ||
-    sound ||
-    rechecked
+  let changed = s.poll() | s.poll_clone() | s.poll_publish();
+  if let Some(message) = s.pending_clipboard.take() {
+    tx.copy(message);
+  }
+  changed || revealed || fetched || gitlab || sound || rechecked
 }
 
 /// Wakes the window every half minute, so fetching in the background and
@@ -2572,9 +2671,27 @@ mod tests {
     press(&mut rt, "ignore-option:1");
     let d = rt.state.ignore.as_ref().unwrap();
     assert_eq!(d.pattern.text, "*.txt");
-    assert!(d.preview.borrow().1.0.iter().any(|p| p == "new.txt"));
     assert!(
-      d.preview.borrow().1.1.iter().any(|p| p == "a.txt"),
+      d.preview
+        .borrow()
+        .cached(&d.pattern.text)
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .0
+        .iter()
+        .any(|p| p == "new.txt")
+    );
+    assert!(
+      d.preview
+        .borrow()
+        .cached(&d.pattern.text)
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .1
+        .iter()
+        .any(|p| p == "a.txt"),
       "the tracked a.txt is listed apart"
     );
 
@@ -2612,7 +2729,17 @@ mod tests {
     press(&mut rt, "ignore-entry:1");
     let d = rt.state.ignore.as_ref().unwrap();
     assert_eq!(d.pattern.text, "*.log");
-    assert!(d.preview.borrow().1.0.iter().any(|p| p == "run.log"));
+    assert!(
+      d.preview
+        .borrow()
+        .cached(&d.pattern.text)
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .0
+        .iter()
+        .any(|p| p == "run.log")
+    );
 
     // Its bin takes it out of the file, comments kept; run.log shows again.
     press(&mut rt, "ignore-remove:1");

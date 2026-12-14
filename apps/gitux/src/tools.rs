@@ -21,7 +21,6 @@
 use rune::{El, ScrollSpec, Tx, col, text};
 use rune_kit::Kit;
 
-use crate::git_actor::GitActor;
 use crate::modal::{Modal, Tone, button};
 use crate::{State, style};
 
@@ -45,7 +44,6 @@ pub struct Tools {
   /// (`None`: unsigned).
   pub signature: Option<(String, Option<gitux_git::signature::SignatureCheck>)>,
   /// The signature being verified off the UI thread.
-  pub verifying: crate::signature::Verifying,
   /// Whether the repository uses Git LFS, once checked (the warning shows
   /// once).
   pub lfs: Option<bool>,
@@ -115,48 +113,29 @@ pub const NO_LFS: &str = "This repository keeps large files in Git LFS, but git-
                           git-lfs, then run Git LFS: pull objects from the palette.";
 
 impl State {
-  /// Reads what the tools show from the repository; called with each snapshot,
-  /// after the operation in progress is known.
-  pub(crate) fn read_tools(&mut self) {
-    self.read_bisect();
-    if self.tools.lfs.is_none() &&
-      let Some(repo) = &self.repo
-    {
-      let uses = repo.uses_lfs();
-      self.tools.lfs = Some(uses);
-      if uses && !gitux_git::lfs::lfs_installed() {
-        self.notice = Some(NO_LFS.into());
-      }
+  /// Applies tool information already read in the repository snapshot.
+  pub(crate) fn apply_tool_status(
+    &mut self, bisect: Option<gitux_git::bisect::Bisect>, uses_lfs: bool, missing: bool
+  ) {
+    self.tools.bisect = bisect;
+    if self.tools.lfs.replace(uses_lfs).is_none() && missing {
+      self.notice = Some(NO_LFS.into());
     }
   }
 
   /// Downloads the LFS objects the checkout needs, in the background.
   pub(crate) fn lfs_pull(&mut self) {
-    if !gitux_git::lfs::lfs_installed() {
-      self.notice = Some("git-lfs isn't installed. Install it to fetch Git LFS files.".into());
-      return;
-    }
-    self.start_job(gitux_git::RemoteJob::LfsPull);
-  }
-
-  /// Like `run`, but a hook's refusal opens the hook dialog instead of the
-  /// notice bar.
-  pub(crate) fn run_catching_hooks(
-    &mut self, f: impl FnOnce(&GitActor) -> Result<(), gitux_git::Error>
-  ) -> bool {
-    let mut hook = None;
-    let ok = self.run(|r| match f(r) {
-      Err(gitux_git::Error::Hook { hook: h, output }) => {
-        hook = Some(HookFailure { hook: h.clone(), output: output.clone() });
-        Err(gitux_git::Error::Hook { hook: h, output })
+    self.request_git(
+      None,
+      |_| Ok(gitux_git::lfs::lfs_installed()),
+      |s, result| match result {
+        Ok(true) => s.start_job(gitux_git::RemoteJob::LfsPull),
+        Ok(false) => {
+          s.notice = Some("git-lfs isn't installed. Install it to fetch Git LFS files.".into())
+        }
+        Err(error) => s.notice = Some(error.to_string())
       }
-      other => other
-    });
-    if let Some(h) = hook {
-      self.notice = None;
-      self.tools.hook_failure = Some(h);
-    }
-    ok
+    );
   }
 }
 

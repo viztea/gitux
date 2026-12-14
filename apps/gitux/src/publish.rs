@@ -502,29 +502,34 @@ impl State {
     }
     let remote = d.remote.text.trim().to_string();
     let url = if d.ssh {
-      &made.ssh_url
+      made.ssh_url.clone()
     } else {
-      &made.https_url
+      made.https_url.clone()
     };
-    if !self.run(|r| r.add_remote(&remote, url)) {
-      let why = self.notice.take().unwrap_or_default();
-      self.notice = Some(format!("{created} Adding it as {remote} failed: {why}"));
-      return;
-    }
-    self.notice = Some(created);
-    if d.push &&
-      let Some(branch) = self.head.clone()
-    {
-      self.start_job(RemoteJob::Push {
-        remote,
-        target: branch.clone(),
-        branch,
-        set_upstream: true,
-        tags: false,
-        force_with_lease: false,
-        lease_expected: None
-      });
-    }
+    let name = remote.clone();
+    let branch = if d.push { self.head.clone() } else { None };
+    self.run_then(
+      move |r| r.add_remote(&name, &url),
+      move |s, ok| {
+        if !ok {
+          let why = s.notice.take().unwrap_or_default();
+          s.notice = Some(format!("{created} Adding it as {remote} failed: {why}"));
+          return;
+        }
+        s.notice = Some(created);
+        if let Some(branch) = branch {
+          s.start_job(RemoteJob::Push {
+            remote,
+            target: branch.clone(),
+            branch,
+            set_upstream: true,
+            tags: false,
+            force_with_lease: false,
+            lease_expected: None
+          });
+        }
+      }
+    );
   }
 
   fn publish_owner(&mut self, label: &str) {

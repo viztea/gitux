@@ -3,12 +3,14 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::Kit;
 
 use crate::State;
 use crate::filetree::{Row, STEP};
+use crate::git_requests::ViewRead;
 use crate::style::{self, GUTTER, ICON_GAP, ROW_H};
 
 /// The fold scope of the tree's folders. Unlike the other trees, a folder here
@@ -20,39 +22,41 @@ const SCOPE: &str = "tree";
 pub(crate) struct TreeCache {
   /// The commit, its files, and its rows under the folders open when they were
   /// laid out.
-  paths: Option<(String, Rc<Vec<String>>)>,
+  paths: ViewRead<String, Arc<Vec<String>>>,
   rows: Option<(u64, Rc<Vec<Row>>)>,
   /// The commit and file read, and its lines (or why there are none to show).
-  file: Option<((String, String), Lines)>
+  file: ViewRead<(String, String), Lines>
 }
 
 pub(crate) type Cache = RefCell<TreeCache>;
 
 /// A file's lines, or why it has none to show.
-type Lines = Rc<Result<Vec<String>, String>>;
+type Lines = Arc<Result<Vec<String>, String>>;
 
 /// The largest file shown; past it the tab says how big it is instead.
 const MAX_BYTES: usize = 4 << 20;
 
-fn paths(s: &State, id: &str) -> Rc<Vec<String>> {
-  let mut c = s.tree_cache.borrow_mut();
-  if let Some((at, p)) = &c.paths &&
-    at == id
-  {
-    return p.clone();
+pub(crate) fn poll(s: &State) -> bool {
+  let mut cache = s.tree_cache.borrow_mut();
+  let paths = cache.paths.poll();
+  if paths {
+    cache.rows = None;
   }
-  if s.repository_job_running() {
-    return Rc::new(Vec::new());
-  }
-  let p = Rc::new(
-    s.repo
-      .as_ref()
-      .and_then(|r| r.tree_paths(id).ok())
-      .unwrap_or_default()
-  );
-  c.paths = Some((id.to_string(), p.clone()));
-  c.rows = None;
-  p
+  cache.file.poll() || paths
+}
+
+fn paths(s: &State, id: &str) -> Arc<Vec<String>> {
+  let key = id.to_owned();
+  let requested = key.clone();
+  s.tree_cache
+    .borrow_mut()
+    .paths
+    .get(s, key, move |repo| {
+      repo.tree_paths(&requested).map(Arc::new)
+    })
+    .and_then(|result| result.as_ref().ok())
+    .cloned()
+    .unwrap_or_default()
 }
 
 fn rows(s: &State, id: &str) -> Rc<Vec<Row>> {
@@ -62,7 +66,7 @@ fn rows(s: &State, id: &str) -> Rc<Vec<Row>> {
   let mut open: Vec<&String> = s.folded.iter().filter(|f| f.starts_with(&prefix)).collect();
   open.sort();
   let mut h = std::collections::hash_map::DefaultHasher::new();
-  (id, &open).hash(&mut h);
+  (id, &open, paths.len()).hash(&mut h);
   let print = h.finish();
   let mut c = s.tree_cache.borrow_mut();
   if let Some((p, r)) = &c.rows &&
@@ -79,37 +83,34 @@ fn rows(s: &State, id: &str) -> Rc<Vec<Row>> {
 }
 
 fn contents(s: &State, id: &str, path: &str) -> Lines {
-  let key = (id.to_string(), path.to_string());
-  let mut c = s.tree_cache.borrow_mut();
-  if let Some((k, f)) = &c.file &&
-    *k == key
-  {
-    return f.clone();
+  let key = (id.to_owned(), path.to_owned());
+  let (id, path) = key.clone();
+  match s.tree_cache.borrow_mut().file.get(s, key, move |repo| {
+    let bytes = repo.file_at(&id, &path)?;
+    let lines = if bytes.len() > MAX_BYTES {
+      Err(format!(
+        "{} is too large to show",
+        crate::diff_tools::human_size(bytes.len())
+      ))
+    } else if bytes[..bytes.len().min(8000)].contains(&0) {
+      Err(format!(
+        "Binary file, {}.",
+        crate::diff_tools::human_size(bytes.len())
+      ))
+    } else {
+      Ok(
+        String::from_utf8_lossy(&bytes)
+          .lines()
+          .map(|line| line.replace('\t', "    "))
+          .collect()
+      )
+    };
+    Ok(Arc::new(lines))
+  }) {
+    Some(Ok(lines)) => lines.clone(),
+    Some(Err(error)) => Arc::new(Err(error.to_string())),
+    None => Arc::new(Err("Waiting for Git…".into()))
   }
-  if s.repository_job_running() {
-    return Rc::new(Err("Waiting for Git…".into()));
-  }
-  let read = match s.repo.as_ref().map(|r| r.file_at(id, path)) {
-    None => Err("No repository".to_string()),
-    Some(Err(e)) => Err(e.to_string()),
-    Some(Ok(b)) if b.len() > MAX_BYTES => Err(format!(
-      "{} is too large to show",
-      crate::diff_tools::human_size(b.len())
-    )),
-    Some(Ok(b)) if b[..b.len().min(8000)].contains(&0) => Err(format!(
-      "Binary file, {}",
-      crate::diff_tools::human_size(b.len())
-    )),
-    Some(Ok(b)) => Ok(
-      String::from_utf8_lossy(&b)
-        .lines()
-        .map(|l| l.replace('\t', "    "))
-        .collect()
-    )
-  };
-  let f = Rc::new(read);
-  c.file = Some((key, f.clone()));
-  f
 }
 
 fn file_row(s: &State, path: &str, depth: usize) -> El {
@@ -143,8 +144,10 @@ fn file_row(s: &State, path: &str, depth: usize) -> El {
 pub(crate) fn view(s: &State, id: &str, k: &Kit, layer: &mut Vec<El>) -> El {
   let _ = (k, layer);
   let rows = rows(s, id);
-  let count = paths(s, id).len();
+  let paths = paths(s, id);
+  let count = paths.len();
   let keyed = rows.clone();
+  let keys = paths.clone();
   let list = col()
     .key("tree-rows")
     .w_full()
@@ -152,16 +155,10 @@ pub(crate) fn view(s: &State, id: &str, k: &Kit, layer: &mut Vec<El>) -> El {
     .virtual_rows(
       rows.len(),
       ROW_H,
-      move |s: &State, i| {
+      move |_: &State, i| {
         std::borrow::Cow::Owned(match &keyed[i] {
           Row::Folder { path, .. } => format!("folder-row:{SCOPE}:{path}"),
-          Row::File { index, .. } => match s
-            .tree_cache
-            .borrow()
-            .paths
-            .as_ref()
-            .and_then(|(_, p)| p.get(*index))
-          {
+          Row::File { index, .. } => match keys.get(*index) {
             Some(p) => format!("tree-file:{p}"),
             None => format!("tree-file:#{index}")
           }
@@ -171,14 +168,8 @@ pub(crate) fn view(s: &State, id: &str, k: &Kit, layer: &mut Vec<El>) -> El {
         Row::Folder { path, name, depth, files } => {
           crate::filetree::folder_row(s, SCOPE, path, name, *depth, *files, None)
         }
-        Row::File { index, depth } => match s
-          .tree_cache
-          .borrow()
-          .paths
-          .as_ref()
-          .and_then(|(_, p)| p.get(*index).cloned())
-        {
-          Some(p) => file_row(s, &p, *depth),
+        Row::File { index, depth } => match paths.get(*index) {
+          Some(p) => file_row(s, p, *depth),
           None => el()
         }
       }

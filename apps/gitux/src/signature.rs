@@ -8,46 +8,37 @@ use rune::{El, oklch, row, text};
 
 use crate::{State, style};
 
-/// A verification running in the background: which commit, and what it found.
-pub type Verifying = rune::Latest<(String, Option<SignatureCheck>)>;
-
 impl State {
-  /// Starts verifying the signature of the commit whose details show; called
-  /// when one is selected.
+  /// Starts verifying the signature of the commit whose details show.
   pub(crate) fn check_signature(&mut self) {
+    let kind = crate::git_requests::ReadKind::Signature;
     let id = match &self.detail {
-      Some(Ok(d)) => d.id.clone(),
+      Some(Ok(detail)) => detail.id.clone(),
       _ => {
+        self.cancel_git_read(kind);
         self.tools.signature = None;
         return;
       }
     };
-    if self.tools.signature.as_ref().is_some_and(|(i, _)| *i == id) {
+    if self
+      .tools
+      .signature
+      .as_ref()
+      .is_some_and(|(checked, _)| *checked == id)
+    {
       return;
     }
     self.tools.signature = None;
-    let Some(repo) = self.repo.clone() else {
-      return;
-    };
-    if let Some(w) = &self.waker {
-      self.tools.verifying.set_waker(w.clone());
-    }
-    self.tools.verifying.request((repo, id), |(repo, id)| {
-      let check = repo.verify_commit(&id).ok().flatten();
-      (id, check)
-    });
-  }
-
-  /// Takes a finished verification. Returns whether anything changed.
-  pub(crate) fn poll_signature(&mut self) -> bool {
-    let Some((id, check)) = self.tools.verifying.take() else {
-      return false;
-    };
-    let showing = matches!(&self.detail, Some(Ok(d)) if d.id == id);
-    if showing {
-      self.tools.signature = Some((id, check));
-    }
-    showing
+    let requested = id.clone();
+    self.request_git(
+      Some(kind),
+      move |repo| repo.verify_commit(&requested),
+      move |s, result| {
+        if matches!(&s.detail, Some(Ok(detail)) if detail.id == id) {
+          s.tools.signature = Some((id, result.ok().flatten()));
+        }
+      }
+    );
   }
 }
 
@@ -127,7 +118,7 @@ mod tests {
       }
       std::thread::sleep(std::time::Duration::from_millis(10));
       rt.update(|s, _| {
-        s.poll_signature();
+        s.poll_git_requests();
       });
     }
     settle(&mut rt);
@@ -157,7 +148,7 @@ mod tests {
       }
       std::thread::sleep(std::time::Duration::from_millis(10));
       rt.update(|s, _| {
-        s.poll_signature();
+        s.poll_git_requests();
       });
     }
     assert_eq!(

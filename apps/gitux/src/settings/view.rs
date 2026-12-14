@@ -141,19 +141,13 @@ pub(crate) fn global_scope() -> ConfigScope {
   }
 }
 
-fn read_config(s: &State) -> GitConfig {
+fn read_config(root: Option<&std::path::Path>) -> GitConfig {
   let global = global_scope();
   let get = |scope: &ConfigScope, key: &str| gitux_git::config_get(scope, key).unwrap_or_default();
-  let (name_repo, email_repo) = s
-    .repo
-    .as_ref()
-    .and_then(|repo| {
-      repo
-        .call(move |root| {
-          let scope = ConfigScope::Repo(root.to_path_buf());
-          (get(&scope, "user.name"), get(&scope, "user.email"))
-        })
-        .ok()
+  let (name_repo, email_repo) = root
+    .map(|root| {
+      let scope = ConfigScope::Repo(root.to_path_buf());
+      (get(&scope, "user.name"), get(&scope, "user.email"))
     })
     .unwrap_or_default();
   GitConfig {
@@ -178,9 +172,22 @@ impl State {
     let section = section.or(self.prefs_section).unwrap_or(SECTIONS[0].id);
     self.prefs = Some(Dialog {
       section,
-      config: read_config(self),
+      config: GitConfig::default(),
       ..Dialog::default()
     });
+    if self.repo.is_some() {
+      self.request_git(
+        Some(crate::git_requests::ReadKind::Config),
+        |r| Ok(read_config(Some(r.root()))),
+        |s, result| {
+          if let (Some(dialog), Ok(config)) = (&mut s.prefs, result) {
+            dialog.config = config;
+          }
+        }
+      );
+    } else if let Some(dialog) = &mut self.prefs {
+      dialog.config = read_config(None);
+    }
   }
 
   /// Stores any text still being typed and closes the dialog.
@@ -238,32 +245,39 @@ impl State {
 
   /// Writes `key` = `value` to git's config, globally or for this repository,
   /// and keeps the dialog's copy in step; an empty value unsets it.
-  fn set_git_config(&mut self, repo: bool, key: &str, value: &str) -> bool {
-    let result = if repo {
-      let Some(actor) = &self.repo else {
-        return false;
-      };
-      let owned_key = key.to_owned();
-      let value = value.trim().to_owned();
-      actor
-        .call(move |root| {
-          gitux_git::config_set(&ConfigScope::Repo(root.to_path_buf()), &owned_key, &value)
-        })
-        .and_then(|result| result)
-    } else {
-      gitux_git::config_set(&global_scope(), key, value.trim())
-    };
-    match result {
-      Ok(()) => {
-        let c = read_config(self);
-        if let Some(d) = &mut self.prefs {
-          d.config = c;
+  fn set_git_config(&mut self, repo: bool, key: &str, value: &str) {
+    let key = key.to_owned();
+    let value = value.trim().to_owned();
+    if self.repo.is_some() {
+      let notification = key.clone();
+      self.request_git(
+        None,
+        move |r| {
+          let scope = if repo {
+            ConfigScope::Repo(r.root().to_path_buf())
+          } else {
+            global_scope()
+          };
+          gitux_git::config_set(&scope, &key, &value)?;
+          Ok(read_config(Some(r.root())))
+        },
+        move |s, result| match result {
+          Ok(config) => {
+            if let Some(dialog) = &mut s.prefs {
+              dialog.config = config;
+            }
+          }
+          Err(error) => s.notice = Some(format!("Couldn't set {notification}: {error}"))
         }
-        true
-      }
-      Err(e) => {
-        self.notice = Some(format!("Couldn't set {key}: {e}"));
-        false
+      );
+    } else if !repo {
+      match gitux_git::config_set(&global_scope(), &key, &value) {
+        Ok(()) => {
+          if let Some(dialog) = &mut self.prefs {
+            dialog.config = read_config(None);
+          }
+        }
+        Err(error) => self.notice = Some(format!("Couldn't set {key}: {error}"))
       }
     }
   }

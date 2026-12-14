@@ -356,14 +356,17 @@ impl State {
 
   /// Deletes `branch`, asking first when it isn't merged.
   pub(crate) fn delete_branch_asking(&mut self, branch: &str) {
-    let merged = self.repo.as_ref().is_some_and(|r| r.is_merged(branch));
-    if merged {
-      self.run(|r| r.delete_branch(branch));
-    } else {
-      self.confirm = Some(Confirm::Refs(RefConfirm::ForceDeleteBranch(
-        branch.to_string()
-      )));
-    }
+    let branch = branch.to_owned();
+    let target = branch.clone();
+    self.request_git(
+      None,
+      move |r| Ok(r.is_merged(&target)),
+      move |s, result| match result {
+        Ok(true) => s.run(move |r| r.delete_branch(&branch)),
+        Ok(false) => s.confirm = Some(Confirm::Refs(RefConfirm::ForceDeleteBranch(branch))),
+        Err(error) => s.notice = Some(error.to_string())
+      }
+    );
   }
 
   /// Pushes `branch` to its upstream, or sets one on the default remote.
@@ -495,73 +498,94 @@ impl State {
     if new.is_empty() || new == old {
       return;
     }
-    if !self.run(|r| r.rename_branch(&old, &new)) {
-      self.refs_ui.renaming = Some((old, edit));
-    }
+    let branch = old.clone();
+    self.run_then(
+      move |r| r.rename_branch(&branch, &new),
+      move |s, ok| {
+        if !ok && s.refs_ui.renaming.is_none() {
+          s.refs_ui.renaming = Some((old, edit));
+        }
+      }
+    );
   }
 
   pub(crate) fn submit_dialog(&mut self) {
-    let Some(d) = self.refs_ui.dialog.clone() else {
+    let Some(d) = self.refs_ui.dialog.take() else {
       return;
     };
-    let ok = match &d {
-      RefDialog::AddRemote { name, url } => {
-        let (name, url) = (name.text.trim(), url.text.trim());
-        if name.is_empty() || url.is_empty() {
-          self.notice = Some("A remote needs a name and a URL.".into());
-          return;
-        }
-        self.run(|r| r.add_remote(name, url))
+    let draft = d.clone();
+    let finish = move |s: &mut State, ok| {
+      if !ok &&
+        s.refs_ui.dialog.is_none() &&
+        !(matches!(draft, RefDialog::NewBranch { checkout: true, .. }) &&
+          s.can_recover(crate::errors::Recovery::StashAndCheckout))
+      {
+        s.refs_ui.dialog = Some(draft);
       }
-      RefDialog::EditUrl { remote, url } => self.run(|r| r.set_remote_url(remote, url.text.trim())),
-      RefDialog::RenameRemote { remote, name } => {
-        let name = name.text.trim();
-        let ok = self.run(|r| r.rename_remote(remote, name));
-        if ok && self.refs_ui.collapsed.remove(remote) {
-          self.refs_ui.collapsed.insert(name.to_string());
-        }
-        ok
+    };
+    match d {
+      RefDialog::AddRemote { name, url }
+        if name.text.trim().is_empty() || url.text.trim().is_empty() =>
+      {
+        self.notice = Some("A remote needs a name and a URL.".into());
+        self.refs_ui.dialog = Some(RefDialog::AddRemote { name, url });
       }
-      RefDialog::NewBranch { base, name, checkout } => {
-        let name = name.text.trim();
-        if name.is_empty() {
-          self.notice = Some("Name the branch first.".into());
-          return;
-        }
-        if *checkout {
-          self.checkout(gitux_git::Checkout::NewBranch {
-            name: name.into(),
-            base: Some(base.clone())
-          })
-        } else {
-          self.run(|r| r.create_branch_at(name, base, false))
-        }
+      RefDialog::NewBranch { base, name, checkout } if name.text.trim().is_empty() => {
+        self.notice = Some("Name the branch first.".into());
+        self.refs_ui.dialog = Some(RefDialog::NewBranch { base, name, checkout });
+      }
+      RefDialog::NewBranch { base, name, checkout: true } => {
+        self.checkout_then(
+          gitux_git::Checkout::NewBranch { name: name.text.trim().into(), base: Some(base) },
+          finish
+        );
       }
       RefDialog::PushNewBranch { remote, branch, base, name } => {
         let target = name.text.trim().to_string();
-        if target.is_empty() || &target == base {
+        if target.is_empty() || target == base {
           self.notice = Some("Enter a different branch name to push to.".into());
+          self.refs_ui.dialog = Some(RefDialog::PushNewBranch { remote, branch, base, name });
           return;
         }
         if self.op.is_some() {
+          self.refs_ui.dialog = Some(RefDialog::PushNewBranch { remote, branch, base, name });
           return;
         }
         self.start_remote_task(
           RemoteTask::Git(RemoteJob::PushNewBranch {
             remote: remote.clone(),
-            branch: branch.clone(),
+            branch,
             target: target.clone()
           }),
-          Some(AfterRemote::OfferReview { remote: remote.clone(), base: base.clone(), target })
+          Some(AfterRemote::OfferReview { remote, base, target })
         );
-        true
       }
-    };
-    if ok ||
-      self.can_recover(crate::errors::Recovery::StashAndCheckout) &&
-        matches!(d, RefDialog::NewBranch { checkout: true, .. })
-    {
-      self.refs_ui.dialog = None;
+      RefDialog::RenameRemote { remote, name } => {
+        let old = remote.clone();
+        let new = name.text.trim().to_string();
+        let collapsed = new.clone();
+        self.run_then(
+          move |r| r.rename_remote(&old, &new),
+          move |s, ok| {
+            if ok && s.refs_ui.collapsed.remove(&remote) {
+              s.refs_ui.collapsed.insert(collapsed);
+            }
+            finish(s, ok);
+          }
+        );
+      }
+      RefDialog::AddRemote { name, url } => {
+        let (name, url) = (name.text.trim().to_owned(), url.text.trim().to_owned());
+        self.run_then(move |r| r.add_remote(&name, &url), finish);
+      }
+      RefDialog::EditUrl { remote, url } => {
+        let url = url.text.trim().to_owned();
+        self.run_then(move |r| r.set_remote_url(&remote, &url), finish);
+      }
+      RefDialog::NewBranch { base, name, checkout: false } => {
+        let name = name.text.trim().to_owned();
+        self.run_then(move |r| r.create_branch_at(&name, &base, false), finish);
+      }
     }
   }
 
@@ -569,18 +593,24 @@ impl State {
   pub(crate) fn confirmed_ref(&mut self, c: RefConfirm) {
     match c {
       RefConfirm::ForceDeleteBranch(b) => {
-        self.run(|r| r.force_delete_branch(&b));
+        self.run(move |r| r.force_delete_branch(&b));
       }
       RefConfirm::DeleteTag(t) => {
-        self.run(|r| r.delete_tag(&t));
+        self.run(move |r| r.delete_tag(&t));
       }
       RefConfirm::DeleteRemoteTag { remote, tag } => {
         self.start_job(RemoteJob::DeleteRemoteTag { remote, tag })
       }
       RefConfirm::RemoveRemote(name) => {
-        if self.run(|r| r.remove_remote(&name)) {
-          self.refs_ui.collapsed.remove(&name);
-        }
+        let remote = name.clone();
+        self.run_then(
+          move |r| r.remove_remote(&remote),
+          move |s, ok| {
+            if ok {
+              s.refs_ui.collapsed.remove(&name);
+            }
+          }
+        );
       }
       RefConfirm::ForcePush { job, endpoint: Some(endpoint) } => {
         self.start_remote_task(RemoteTask::VerifiedPush { job, endpoint }, None);
@@ -685,7 +715,8 @@ pub fn branch_menu(
         .glyph(&crate::icons::MERGE)
         .on_select(move |s: &mut State| {
           s.close_menus();
-          s.run(|r| r.merge(&b));
+          let b = b.clone();
+          s.run(move |r| r.merge(&b));
         })
     );
     let b = n();
@@ -695,7 +726,8 @@ pub fn branch_menu(
         .glyph(&crate::icons::REBASE)
         .on_select(move |s: &mut State| {
           s.close_menus();
-          s.run(|r| r.rebase_onto(&b));
+          let b = b.clone();
+          s.run(move |r| r.rebase_onto(&b));
         })
     );
     let b = n();
@@ -780,7 +812,8 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
         .checked(current.as_deref() == Some(rb.as_str()))
         .on_select(move |s: &mut State| {
           s.close_menus();
-          s.run(|r| r.set_upstream(&b, &up));
+          let (b, up) = (b.clone(), up.clone());
+          s.run(move |r| r.set_upstream(&b, &up));
         })
     ));
   }
@@ -796,7 +829,8 @@ fn upstream_item(s: &State, branch: &str) -> MenuItem {
         .glyph(&rune_kit::glyphs::CLOSE)
         .on_select(move |s: &mut State| {
           s.close_menus();
-          s.run(|r| r.unset_upstream(&b));
+          let b = b.clone();
+          s.run(move |r| r.unset_upstream(&b));
         })
     ));
   }
@@ -1672,6 +1706,171 @@ mod tests {
     let branches = slow.transaction(gitux_git::Repo::branches).unwrap();
     assert!(branches.iter().any(|branch| branch.name == "queued"));
     assert!(!branches.iter().any(|branch| branch.name == "independent"));
+  }
+
+  fn poll_until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(&rt.state) {
+      assert!(Instant::now() < deadline, "Git reply never arrived");
+      rt.update(|s, _| {
+        s.poll();
+      });
+      std::thread::sleep(Duration::from_millis(10));
+    }
+  }
+
+  #[test]
+  fn selecting_history_does_not_wait_for_git_and_discards_old_reads() {
+    let repo = Scratch::new("nonblocking-selection");
+    repo.commit("second");
+    let mut rt = repo.runtime();
+    let catalog = rt
+      .state
+      .repo
+      .as_ref()
+      .unwrap()
+      .transaction(Snapshot::read)
+      .unwrap();
+    let (release, gate) = std::sync::mpsc::channel();
+    rt.state
+      .repo
+      .as_ref()
+      .unwrap()
+      .enqueue(move |_| {
+        gate.recv_timeout(Duration::from_secs(5)).unwrap();
+      })
+      .unwrap();
+
+    rt.update(|s, _| {
+      s.waker = Some(std::sync::Arc::new(|| {}));
+      s.select(0);
+      s.apply(catalog);
+      s.select(1);
+    });
+    assert_eq!(rt.state.selected, Some(1));
+    assert!(rt.state.detail.is_none());
+    // A synchronous selection would wait until the worker timed out.
+    release.send(()).unwrap();
+    poll_until(&mut rt, |s| s.detail.is_some());
+    assert_eq!(
+      rt.state
+        .detail
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .message
+        .trim(),
+      "first"
+    );
+  }
+
+  #[test]
+  fn a_commit_queued_behind_checkout_keeps_the_draft_and_changes() {
+    let repo = Scratch::new("commit-branch-guard");
+    repo.git(&["switch", "-qc", "review"]);
+    std::fs::write(repo.dir.join("review.txt"), "review").unwrap();
+    repo.git(&["add", "review.txt"]);
+    repo.git(&["commit", "-qm", "review head"]);
+    let review = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["switch", "-q", "main"]);
+    let main = repo.git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.dir.join("local.txt"), "for main").unwrap();
+    repo.git(&["add", "local.txt"]);
+    let mut rt = repo.runtime();
+    let (release, gate) = std::sync::mpsc::channel();
+    rt.state
+      .repo
+      .as_ref()
+      .unwrap()
+      .enqueue(move |root| {
+        gate.recv_timeout(Duration::from_secs(5)).unwrap();
+        gitux_git::Repo::discover(root)
+          .unwrap()
+          .checkout("review")
+          .unwrap();
+      })
+      .unwrap();
+
+    rt.update(|s, _| {
+      s.waker = Some(std::sync::Arc::new(|| {}));
+      s.set_message("Commit this to main");
+      s.commit();
+    });
+    assert!(rt.state.committing);
+    release.send(()).unwrap();
+    poll_until(&mut rt, |s| {
+      !s.committing && s.head.as_deref() == Some("review")
+    });
+    assert_eq!(repo.git(&["rev-parse", "review"]), review);
+    assert_eq!(repo.git(&["rev-parse", "main"]), main);
+    assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "local.txt");
+    assert_eq!(rt.state.message_text(), "Commit this to main");
+    assert!(
+      rt.state
+        .notice
+        .as_deref()
+        .unwrap_or_default()
+        .contains("HEAD changed")
+    );
+  }
+
+  #[test]
+  fn reopening_a_worktree_waits_for_its_existing_mailbox_without_blocking() {
+    let repo = Scratch::new("reopen-mailbox");
+    let mut rt = repo.runtime();
+    rt.state.adopt_current_tab();
+    let (release, gate) = std::sync::mpsc::channel();
+    rt.state
+      .repo
+      .as_ref()
+      .unwrap()
+      .enqueue(move |_| {
+        gate.recv_timeout(Duration::from_secs(5)).unwrap();
+      })
+      .unwrap();
+
+    #[cfg(unix)]
+    let path = {
+      let alias = repo.dir.with_file_name("worktree-alias");
+      std::os::unix::fs::symlink(&repo.dir, &alias).unwrap();
+      alias
+    };
+    #[cfg(not(unix))]
+    let path = repo.dir.clone();
+
+    rt.update(|s, _| {
+      s.waker = Some(std::sync::Arc::new(|| {}));
+      s.settings.advanced.watch = false;
+      s.settings.git.fetch_on_open = false;
+      s.run(|r| r.create_branch("queued-before-close", false));
+      s.close_tab(0);
+      s.open_repo(&path);
+      // Trying the canonical path also finds the already-open tab.
+      s.open_repo(&repo.dir);
+    });
+    assert_eq!(rt.state.tabs.len(), 1);
+    assert_eq!(rt.state.snapshot_revision, 0);
+    let (sent, answer) = std::sync::mpsc::channel();
+    rt.state
+      .repo
+      .as_ref()
+      .unwrap()
+      .enqueue(move |root| {
+        let found = gitux_git::Repo::discover(root)
+          .unwrap()
+          .branches()
+          .unwrap()
+          .iter()
+          .any(|b| b.name == "queued-before-close");
+        sent.send(found).unwrap();
+      })
+      .unwrap();
+    release.send(()).unwrap();
+    assert!(answer.recv_timeout(Duration::from_secs(5)).unwrap());
+    poll_until(&mut rt, |s| {
+      s.branches.iter().any(|b| b.name == "queued-before-close")
+    });
   }
 
   #[test]

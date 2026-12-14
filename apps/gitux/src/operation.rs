@@ -34,7 +34,7 @@ impl State {
   /// their own list, fills an empty commit box with the merge message when a
   /// merge starts, and keeps the merge view open while its file is still
   /// conflicted. Call after `status` and `repo` are set.
-  pub(crate) fn apply_operation(&mut self, op: Option<Operation>) {
+  pub(crate) fn apply_operation(&mut self, op: Option<Operation>, merge_message: Option<String>) {
     let (files, rest) = std::mem::take(&mut self.status.unstaged)
       .into_iter()
       .partition(|f| f.kind == ChangeKind::Conflicted);
@@ -43,8 +43,7 @@ impl State {
 
     let merging = op.as_ref().is_some_and(|o| o.kind == OperationKind::Merge);
     if merging && self.in_progress.prefilled.is_none() {
-      let msg = self.repo.as_ref().and_then(|r| r.merge_message());
-      if let Some(msg) = msg &&
+      if let Some(msg) = merge_message &&
         self.message_text().is_empty() &&
         !self.amend
       {
@@ -58,7 +57,6 @@ impl State {
       self.clear_message();
     }
     self.in_progress.op = op;
-    self.read_tools();
 
     let open = self.in_progress.merge.as_ref().map(|m| m.path.clone());
     if let Some(path) = open &&
@@ -81,14 +79,22 @@ impl State {
   /// (git's own when the box is empty).
   pub(crate) fn continue_operation(&mut self) {
     let message = self.message_text();
-    if self.run(|r| r.continue_operation(Some(&message))) {
-      self.clear_message();
-      self.in_progress.prefilled = None;
-    }
+    let sent = message.clone();
+    self.run_then(
+      move |r| r.continue_operation(Some(&message)),
+      move |s, ok| {
+        if ok {
+          if s.message_text() == sent {
+            s.clear_message();
+          }
+          s.in_progress.prefilled = None;
+        }
+      }
+    );
   }
 
   pub(crate) fn skip_operation(&mut self) {
-    self.run(|r| r.skip_operation());
+    self.run(move |r| r.skip_operation());
   }
 
   pub(crate) fn ask_abort(&mut self) {
@@ -98,32 +104,46 @@ impl State {
   }
 
   pub(crate) fn abort_operation(&mut self) {
-    if self.run(|r| r.abort_operation()) {
-      self.in_progress.merge = None;
-    }
+    self.run_then(
+      |r| r.abort_operation(),
+      |s, ok| {
+        if ok {
+          s.in_progress.merge = None;
+        }
+      }
+    );
   }
 
   /// Resolves conflicted `path` with one side's whole file.
   pub(crate) fn take_side(&mut self, side: Take, path: &str) {
     self.in_progress.menu = None;
-    self.run(|r| r.take(side, &[path]));
+    let path = path.to_owned();
+    self.run(move |r| r.take(side, &[&path]));
   }
 
   /// Stages conflicted `path` as it is on disk.
   pub(crate) fn mark_resolved(&mut self, path: &str) {
     self.in_progress.menu = None;
-    self.run(|r| r.mark_resolved(&[path]));
+    let path = path.to_owned();
+    self.run(move |r| r.mark_resolved(&[&path]));
   }
 
   /// Opens conflicted `path` in the merge view.
   pub(crate) fn select_conflict(&mut self, path: &str) {
-    let Some(repo) = &self.repo else { return };
     let path = path.to_owned();
-    self.in_progress.merge = repo
-      .transaction(move |repo| Ok(Merge::load(repo, &path)))
-      .ok();
+    let requested = path.clone();
     self.selected_change = None;
+    self.in_progress.merge = None;
     self.clear_diff();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::Conflict),
+      move |repo| Ok(Merge::load(repo, &requested)),
+      move |s, result| {
+        if s.selected_change.is_none() && s.in_progress.files.iter().any(|f| f.path == path) {
+          s.in_progress.merge = result.ok();
+        }
+      }
+    );
   }
 
   /// What "ours" and "theirs" are called in this operation: during a rebase,

@@ -15,7 +15,7 @@ use crate::{State, style};
 const PREVIEW: usize = 200;
 
 /// A pattern previewed, and what it hides and matches.
-type Preview = (Option<String>, (Vec<String>, Vec<String>));
+type Preview = crate::git_requests::ViewRead<String, (Vec<String>, Vec<String>)>;
 
 #[derive(Default)]
 pub(crate) struct IgnoreDialog {
@@ -97,13 +97,15 @@ impl State {
 
   /// Reads the patterns already in `.gitignore` and `info/exclude`.
   fn read_ignore_entries(&mut self) {
-    let entries = self
-      .repo
-      .as_ref()
-      .map(|r| [false, true].map(|local| r.ignore_entries(local).unwrap_or_default()));
-    if let (Some(d), Some(e)) = (&mut self.ignore, entries) {
-      d.entries = e;
-    }
+    self.request_git(
+      Some(crate::git_requests::ReadKind::IgnoreEntries),
+      |repo| Ok([false, true].map(|local| repo.ignore_entries(local).unwrap_or_default())),
+      |s, result| {
+        if let (Some(d), Ok(entries)) = (&mut s.ignore, result) {
+          d.entries = entries;
+        }
+      }
+    );
   }
 
   /// Puts an existing pattern in the field, to see what it hides.
@@ -120,11 +122,11 @@ impl State {
       return;
     };
     let pattern = pattern.to_string();
-    self.run(|r| r.remove_ignore(&pattern, local));
+    self.run(move |r| r.remove_ignore(&pattern, local));
     self.read_ignore_entries();
     // What the field previews may have changed too.
     if let Some(d) = &self.ignore {
-      d.preview.borrow_mut().0 = None;
+      *d.preview.borrow_mut() = Preview::default();
     }
   }
 
@@ -145,10 +147,26 @@ impl State {
     if pattern.is_empty() {
       return;
     }
-    if self.run(|r| r.add_ignore(&pattern, local)) {
-      self.ignore = None;
-    }
+    let draft = pattern.clone();
+    self.run_then(
+      move |r| r.add_ignore(&pattern, local),
+      move |s, ok| {
+        if ok &&
+          s.ignore
+            .as_ref()
+            .is_some_and(|d| d.local == local && d.pattern.text.trim() == draft)
+        {
+          s.ignore = None;
+        }
+      }
+    );
   }
+}
+
+pub(crate) fn poll(s: &State) -> bool {
+  s.ignore
+    .as_ref()
+    .is_some_and(|d| d.preview.borrow_mut().poll())
 }
 
 /// A round mark for a one-of-many choice.
@@ -345,19 +363,16 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(rows)
     ));
 
-  // What it would hide.
-  {
-    let mut cache = d.preview.borrow_mut();
-    if cache.0.as_deref() != Some(d.pattern.text.as_str()) && !s.repository_job_running() {
-      let found = s
-        .repo
-        .as_ref()
-        .and_then(|r| r.ignore_preview(&d.pattern.text, PREVIEW).ok())
-        .unwrap_or_default();
-      *cache = (Some(d.pattern.text.clone()), found);
-    }
-  }
-  let (hidden, tracked) = d.preview.borrow().1.clone();
+  let pattern = d.pattern.text.clone();
+  let (hidden, tracked) = d
+    .preview
+    .borrow_mut()
+    .get(s, pattern.clone(), move |r| {
+      r.ignore_preview(&pattern, PREVIEW)
+    })
+    .and_then(|result| result.as_ref().ok())
+    .cloned()
+    .unwrap_or_default();
   let (hidden, tracked) = (&hidden, &tracked);
   let count = |n: usize| {
     if n >= PREVIEW {

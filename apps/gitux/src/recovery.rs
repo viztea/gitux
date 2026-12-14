@@ -196,35 +196,65 @@ impl State {
     self.notice = Some(message);
   }
 
-  pub(crate) fn checkout(&mut self, target: Checkout) -> bool {
-    self.run_checkout(target, None)
+  pub(crate) fn checkout(&mut self, target: Checkout) {
+    self.checkout_then(target, |_, _| {});
+  }
+
+  pub(crate) fn checkout_then(
+    &mut self, target: Checkout, finish: impl FnOnce(&mut State, bool) + 'static
+  ) {
+    self.run_checkout(target, None, finish);
   }
 
   pub(crate) fn discard_and_checkout(&mut self, target: Checkout) {
-    self.run_checkout(target, Some(DiscardAndCheckout));
+    self.run_checkout(target, Some(DiscardAndCheckout), |_, _| {});
   }
 
-  fn run_checkout(&mut self, target: Checkout, recovery: Option<Recovery>) -> bool {
+  fn run_checkout(
+    &mut self, target: Checkout, recovery: Option<Recovery>,
+    finish: impl FnOnce(&mut State, bool) + 'static
+  ) {
     if self.recovery_pull_running() {
-      return false;
+      finish(self, false);
+      return;
     }
-    let Some(repo) = &self.repo else { return false };
     let checkout = target.clone();
-    let result = repo.transaction(move |repo| {
-      if recovery == Some(StashAndCheckout) {
-        repo.stash_save(&format!("Before checking out {}", checkout.target()))?;
+    self.request_git(
+      None,
+      move |repo| {
+        let result = if recovery == Some(StashAndCheckout) {
+          repo
+            .stash_save(&format!("Before checking out {}", checkout.target()))
+            .and_then(|()| checkout.run(repo, false))
+        } else {
+          checkout.run(repo, recovery == Some(DiscardAndCheckout))
+        };
+        Ok((result, crate::Snapshot::read(repo)))
+      },
+      move |s, outcome| {
+        let ok = match outcome {
+          Ok((result, snapshot)) => {
+            s.clear_notice();
+            match snapshot {
+              Ok(snapshot) => s.apply(snapshot),
+              Err(error) => s.notice = Some(error.to_string())
+            }
+            match result {
+              Ok(()) => true,
+              Err(error) => {
+                s.failure(error.to_string(), Some(Source::Checkout(target)));
+                false
+              }
+            }
+          }
+          Err(error) => {
+            s.failure(error.to_string(), None);
+            false
+          }
+        };
+        finish(s, ok);
       }
-      checkout.run(repo, recovery == Some(DiscardAndCheckout))
-    });
-    self.clear_notice();
-    self.refresh();
-    match result {
-      Ok(()) => true,
-      Err(e) => {
-        self.failure(e.to_string(), Some(Source::Checkout(target)));
-        false
-      }
-    }
+    );
   }
 
   fn recovery_source(&self) -> Option<&Source> {
@@ -340,7 +370,7 @@ impl State {
       Source::Checkout(target) => {
         let target = target.clone();
         if action == StashAndCheckout {
-          self.run_checkout(target, Some(StashAndCheckout));
+          self.run_checkout(target, Some(StashAndCheckout), |_, _| {});
         } else {
           self.confirm = Some(Confirm::DiscardCheckout(target));
         }
@@ -418,15 +448,30 @@ impl State {
   }
 
   pub(crate) fn show_review_offer(&mut self, remote: &str, base: &str, target: &str) {
-    let link = self.review_link(remote, base, target);
     let message = format!("Pushed {target} to {remote}.");
     self.notice = Some(message.clone());
-    self.review_offer = Some(ReviewOffer { message, link });
+    self.review_offer = Some(ReviewOffer { message: message.clone(), link: None });
+    let (remote, base, target) = (remote.to_owned(), base.to_owned(), target.to_owned());
+    let name = remote.clone();
+    self.request_git(
+      None,
+      move |r| r.push_url(&name),
+      move |s, result| {
+        let Ok(url) = result else { return };
+        if s.notice.as_deref() == Some(message.as_str()) {
+          let link = s.review_link(&remote, &url, &base, &target);
+          if let Some(offer) = &mut s.review_offer {
+            offer.link = link;
+          }
+        }
+      }
+    );
   }
 
-  fn review_link(&self, remote: &str, base: &str, target: &str) -> Option<(&'static str, String)> {
+  fn review_link(
+    &self, remote: &str, url: &str, base: &str, target: &str
+  ) -> Option<(&'static str, String)> {
     use gitux_forge_gitlab::remote::{encode, is_gitlab, parse_remote};
-    let url = self.repo.as_ref()?.push_url(remote).ok()?;
     let matches_fetch = self
       .refs_info
       .remotes
@@ -438,7 +483,7 @@ impl State {
       .as_ref()
       .filter(|(name, _)| matches_fetch && name == remote)
       .map(|(_, forge)| forge.clone())
-      .or_else(|| gitux_forge_github::parse_remote(&url, &[]));
+      .or_else(|| gitux_forge_github::parse_remote(url, &[]));
     let base = encode(base, false);
     let target = encode(target, false);
     if let Some(forge) = github {
@@ -450,7 +495,7 @@ impl State {
     let gitlab = if matches_fetch && self.gitlab.remote.as_deref() == Some(remote) {
       self.gitlab.project.clone()
     } else {
-      parse_remote(&url).filter(|p| is_gitlab(&p.host, &[]))
+      parse_remote(url).filter(|p| is_gitlab(&p.host, &[]))
     }?;
     Some((
       "Open Merge Request…",

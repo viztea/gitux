@@ -68,27 +68,32 @@ impl State {
 
   fn open_message_dialog(&mut self, ids: Vec<String>) {
     self.commit_menu = None;
-    let Some(repo) = &self.repo else { return };
-    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let message = if refs.len() == 1 {
-      repo.full_message(refs[0])
-    } else {
-      repo.squash_message(&refs)
-    };
-    match message {
-      Ok(m) => {
-        let (summary, body) = split(&m);
-        let mut summary = TextEdit::new(summary);
-        summary.focused = true;
-        self.tools.reword = Some(Reword {
-          ids,
-          summary,
-          body: TextEdit::new(body),
-          error: None
-        });
+    let selected = ids.clone();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::RewriteMessage),
+      move |r| {
+        if let [id] = selected.as_slice() {
+          r.full_message(id)
+        } else {
+          let refs: Vec<&str> = selected.iter().map(String::as_str).collect();
+          r.squash_message(&refs)
+        }
+      },
+      move |s, result| match result {
+        Ok(message) => {
+          let (summary, body) = split(&message);
+          let mut summary = TextEdit::new(summary);
+          summary.focused = true;
+          s.tools.reword = Some(Reword {
+            ids,
+            summary,
+            body: TextEdit::new(body),
+            error: None
+          });
+        }
+        Err(error) => s.notice = Some(error.to_string())
       }
-      Err(e) => self.notice = Some(e.to_string())
-    }
+    );
   }
 
   /// Opens the dialog to give commit `id` a new message.
@@ -119,36 +124,38 @@ impl State {
       format!("{summary}\n\n{body}")
     };
     let ids = rw.ids.clone();
-    let Some(repo) = &self.repo else { return };
-    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let done = if refs.len() == 1 {
-      repo.reword_commit(refs[0], &message)
-    } else {
-      repo.squash_commits(&refs, &message)
-    };
-    match done {
-      Ok(()) => {
-        self.tools.reword = None;
-        self.tools.picked_commits.clear();
-        self.refresh();
-      }
-      Err(e) => {
-        if let Some(rw) = &mut self.tools.reword {
-          rw.error = Some(e.to_string());
+    self.request_git(
+      None,
+      move |r| {
+        if let [id] = ids.as_slice() {
+          r.reword_commit(id, &message)
+        } else {
+          let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+          r.squash_commits(&refs, &message)
+        }
+      },
+      |s, result| match result {
+        Ok(()) => {
+          s.tools.reword = None;
+          s.tools.picked_commits.clear();
+          s.refresh();
+        }
+        Err(error) => {
+          if let Some(rw) = &mut s.tools.reword {
+            rw.error = Some(error.to_string());
+          }
         }
       }
-    }
+    );
   }
 
   /// Melds commit `id` into its parent, keeping the parent's message.
   pub(crate) fn fixup_into_parent(&mut self, id: &str, parent: &str) {
     self.commit_menu = None;
     let (id, parent) = (id.to_string(), parent.to_string());
-    self.run(|actor| {
-      actor.transaction(move |r| {
-        let message = r.full_message(&parent)?;
-        r.squash_commits(&[&parent, &id], &message)
-      })
+    self.run(move |r| {
+      let message = r.full_message(&parent)?;
+      r.squash_commits(&[&parent, &id], &message)
     });
   }
 
@@ -163,22 +170,28 @@ impl State {
   /// Drops `ids` from the current branch with a rebase; a conflict stops it
   /// part way.
   pub(crate) fn drop_confirmed(&mut self, ids: &[String]) {
-    let Some(repo) = &self.repo else { return };
-    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    match repo.drop_commits(&refs) {
-      Ok(end) => {
-        self.tools.picked_commits.clear();
-        self.refresh();
-        if let RebaseEnd::Stopped(said) = end {
-          self.notice = Some(
-            format!("Dropping stopped part way. {said}")
-              .trim()
-              .to_string()
-          );
+    let ids = ids.to_vec();
+    self.request_git(
+      None,
+      move |r| {
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        r.drop_commits(&refs)
+      },
+      |s, result| match result {
+        Ok(end) => {
+          s.tools.picked_commits.clear();
+          s.refresh();
+          if let RebaseEnd::Stopped(said) = end {
+            s.notice = Some(
+              format!("Dropping stopped part way. {said}")
+                .trim()
+                .to_string()
+            );
+          }
         }
+        Err(error) => s.notice = Some(error.to_string())
       }
-      Err(e) => self.notice = Some(e.to_string())
-    }
+    );
   }
 }
 

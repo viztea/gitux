@@ -32,11 +32,19 @@ impl State {
   }
 
   fn write_patches(&mut self, ids: &[String], dir: &std::path::Path) {
-    let Some(repo) = &self.repo else { return };
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    if let Err(e) = repo.save_patches(&ids, dir) {
-      self.notice = Some(e.to_string());
-    }
+    let (ids, dir) = (ids.to_vec(), dir.to_owned());
+    self.request_git(
+      None,
+      move |r| {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        r.save_patches(&ids, &dir)
+      },
+      |s, result| {
+        if let Err(error) = result {
+          s.notice = Some(error.to_string());
+        }
+      }
+    );
   }
 
   /// Asks for a patch file, then applies it.
@@ -64,7 +72,8 @@ impl State {
   }
 
   pub(crate) fn apply_patch_file(&mut self, file: &std::path::Path) {
-    self.run(|r| r.apply_patch(file).map(drop));
+    let file = file.to_owned();
+    self.run(move |r| r.apply_patch(&file).map(drop));
   }
 }
 

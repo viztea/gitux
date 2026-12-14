@@ -35,13 +35,19 @@ enum Restore {
 impl State {
   /// Opens the reflog on `target`: `HEAD` or a branch.
   pub(crate) fn open_reflog(&mut self, target: &str) {
-    let Some(repo) = &self.repo else { return };
-    let entries = repo.reflog(target, LIMIT).map_err(|e| e.to_string());
-    self.tools.reflog = Some(ReflogDialog {
-      target: target.to_string(),
-      entries,
-      selected: None
-    });
+    let target = target.to_owned();
+    let requested = target.clone();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::Reflog),
+      move |r| r.reflog(&requested, LIMIT),
+      move |s, result| {
+        s.tools.reflog = Some(ReflogDialog {
+          target,
+          entries: result.map_err(|e| e.to_string()),
+          selected: None
+        });
+      }
+    );
   }
 
   fn restore(&mut self, how: Restore) {

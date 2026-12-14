@@ -32,21 +32,7 @@ impl State {
   pub(crate) fn bisect_mark(&mut self, mark: Mark, id: Option<String>) {
     self.commit_menu = None;
     self.tools.submenu = None;
-    self.run(|r| r.bisect_mark(mark, id.as_deref()).map(drop));
-  }
-
-  /// Reads the bisect when one is in progress; called with each snapshot.
-  pub(crate) fn read_bisect(&mut self) {
-    let bisecting = self
-      .in_progress
-      .op
-      .as_ref()
-      .is_some_and(|o| o.kind == gitux_git::OperationKind::Bisect);
-    self.tools.bisect = if bisecting {
-      self.repo.as_ref().and_then(|r| r.bisect())
-    } else {
-      None
-    };
+    self.run(move |r| r.bisect_mark(mark, id.as_deref()).map(drop));
   }
 
   /// Selects commit `id` in the history and scrolls to it.

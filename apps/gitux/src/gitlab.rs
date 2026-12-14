@@ -489,66 +489,34 @@ impl State {
       "" => "main".to_string(),
       b => b.to_string()
     };
-    let commits = self.branch_commits(&target);
-    let (title, description) = gitux_forge_gitlab::draft::from_commits(&source, &commits);
-    let mut title = TextEdit::new(&title);
-    title.focused = true;
-    self.gitlab.create = Some(CreateForm {
-      pushed: self.refs_info.tracking.contains_key(&source),
-      source,
-      title,
-      description: TextEdit::new(&description),
-      target: TextEdit::new(&target),
-      draft: false,
-      error: None,
-      sending: false
-    });
-  }
-
-  /// The commits on HEAD that `target` on the GitLab remote (or locally)
-  /// doesn't have, newest first, as (subject, body).
-  fn branch_commits(&self, target: &str) -> Vec<(String, String)> {
-    let Some(repo) = &self.repo else {
-      return Vec::new();
-    };
     let mut bases = Vec::new();
-    if let Some(r) = &self.gitlab.remote {
-      bases.push(format!("{r}/{target}"));
+    if let Some(remote) = &self.gitlab.remote {
+      bases.push(format!("{remote}/{target}"));
     }
-    bases.push(target.to_string());
-    repo
-      .call(move |root| {
-        for base in bases {
-          let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args([
-              "log",
-              "--no-merges",
-              "-n",
-              "50",
-              "--format=%s%x1f%b%x1e",
-              &format!("{base}..HEAD"),
-              "--"
-            ])
-            .output();
-          if let Ok(o) = out &&
-            o.status.success()
-          {
-            return String::from_utf8_lossy(&o.stdout)
-              .split('\x1e')
-              .map(str::trim)
-              .filter(|r| !r.is_empty())
-              .map(|r| match r.split_once('\x1f') {
-                Some((s, b)) => (s.to_string(), b.to_string()),
-                None => (r.to_string(), String::new())
-              })
-              .collect();
-          }
+    bases.push(target.clone());
+    self.request_git(
+      Some(crate::git_requests::ReadKind::CreateRequest),
+      move |repo| Ok(branch_commits(repo.root(), bases)),
+      move |s, result| {
+        if s.head.as_deref() != Some(source.as_str()) {
+          return;
         }
-        Vec::new()
-      })
-      .unwrap_or_default()
+        let (title, description) =
+          gitux_forge_gitlab::draft::from_commits(&source, &result.unwrap_or_default());
+        let mut title = TextEdit::new(&title);
+        title.focused = true;
+        s.gitlab.create = Some(CreateForm {
+          pushed: s.refs_info.tracking.contains_key(&source),
+          source,
+          title,
+          description: TextEdit::new(&description),
+          target: TextEdit::new(&target),
+          draft: false,
+          error: None,
+          sending: false
+        });
+      }
+    );
   }
 
   /// Sends the Create dialog: the one place gitux writes to GitLab, and only
@@ -651,6 +619,39 @@ pub(crate) fn scene(s: &mut State, create: bool) {
 
 /// Runs each step as `git -C root <args>`; the first failure's message stops
 /// them.
+/// The commits on HEAD that the first available base does not have.
+fn branch_commits(root: &std::path::Path, bases: Vec<String>) -> Vec<(String, String)> {
+  for base in bases {
+    let out = std::process::Command::new("git")
+      .arg("-C")
+      .arg(root)
+      .args([
+        "log",
+        "--no-merges",
+        "-n",
+        "50",
+        "--format=%s%x1f%b%x1e",
+        &format!("{base}..HEAD"),
+        "--"
+      ])
+      .output();
+    if let Ok(output) = out &&
+      output.status.success()
+    {
+      return String::from_utf8_lossy(&output.stdout)
+        .split('\x1e')
+        .map(str::trim)
+        .filter(|record| !record.is_empty())
+        .map(|record| match record.split_once('\x1f') {
+          Some((subject, body)) => (subject.to_owned(), body.to_owned()),
+          None => (record.to_owned(), String::new())
+        })
+        .collect();
+    }
+  }
+  Vec::new()
+}
+
 fn run_git_steps(root: &std::path::Path, steps: &[Vec<String>]) -> Result<(), String> {
   for args in steps {
     let out = gitux_log::output(

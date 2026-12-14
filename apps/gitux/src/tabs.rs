@@ -116,13 +116,16 @@ impl State {
       self.watch(w);
     }
     // A parked tab's pending operation returns its own fresh snapshot.
-    if !self.repository_job_running() {
+    if self.snapshot_revision != 0 && !self.repository_job_running() {
       self.refresh();
     }
     self.save_tabs();
-    // A repository opening (rather than a tab coming back) fetches when the
-    // settings say.
-    if self.last_fetch.is_none() {
+    self.fetch_tab_on_open();
+  }
+
+  /// Start the initial fetch once the tab's first snapshot has arrived.
+  pub(crate) fn fetch_tab_on_open(&mut self) {
+    if self.snapshot_revision != 0 && self.last_fetch.is_none() {
       self.seed_from_settings();
       if self.settings.git.fetch_on_open {
         self.fetch_in_background();
@@ -130,6 +133,10 @@ impl State {
         self.last_fetch = Some(std::time::Instant::now());
       }
     }
+  }
+
+  fn load_tab(path: &Path, waker: Option<rune::Waker>) -> Result<Self, gitux_git::Error> {
+    Self::load_actor(crate::GitActor::open(path)?, waker)
   }
 
   /// Switches to tab `i`, restoring it as it was left, or loading it the first
@@ -140,7 +147,7 @@ impl State {
     }
     let next = match self.tabs[i].parked.take() {
       Some(s) => *s,
-      None => match Self::try_load(&self.tabs[i].root) {
+      None => match Self::load_tab(&self.tabs[i].root, self.waker.clone()) {
         Ok(s) => s,
         Err(e) => {
           self.notice = Some(e.to_string());
@@ -150,6 +157,9 @@ impl State {
     };
     let park = self.active_tab;
     self.active_tab = i;
+    if let Some(root) = next.root() {
+      self.tabs[i].root = root;
+    }
     self.show(next, Some(park));
   }
 
@@ -169,18 +179,25 @@ impl State {
   /// is and says why.
   pub(crate) fn open_repo(&mut self, path: &Path) {
     self.tab_menu = false;
-    let next = match Self::try_load(path) {
-      Ok(s) => s,
-      Err(e) => {
-        self.notice = Some(e.to_string());
+    let actor = match crate::GitActor::open(path) {
+      Ok(actor) => actor,
+      Err(error) => {
+        self.notice = Some(error.to_string());
         return;
       }
     };
-    let Some(root) = next.root() else { return };
+    let root = actor.root().to_path_buf();
     if let Some(i) = self.tabs.iter().position(|t| t.root == root) {
       self.switch_tab(i);
       return;
     }
+    let next = match Self::load_actor(actor, self.waker.clone()) {
+      Ok(next) => next,
+      Err(error) => {
+        self.notice = Some(error.to_string());
+        return;
+      }
+    };
     if self.repo.is_none() || self.tabs.is_empty() {
       // An empty window (or the first repository) takes the repository in
       // place.
@@ -224,7 +241,7 @@ impl State {
     let j = i.min(self.tabs.len() - 1);
     let next = match self.tabs[j].parked.take() {
       Some(s) => *s,
-      None => Self::try_load(&self.tabs[j].root).unwrap_or_else(|e| State {
+      None => Self::load_tab(&self.tabs[j].root, self.waker.clone()).unwrap_or_else(|e| State {
         name: self.tabs[j].name(),
         error: Some(e.to_string()),
         ..State::default()

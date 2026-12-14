@@ -215,9 +215,20 @@ impl State {
       return;
     };
     let path = m.path.clone();
-    if self.run(|r| r.resolve_with(&path, result.as_bytes())) {
-      self.in_progress.merge = None;
-    }
+    let resolved = path.clone();
+    self.run_then(
+      move |r| r.resolve_with(&path, result.as_bytes()),
+      move |s, ok| {
+        if ok &&
+          s.in_progress
+            .merge
+            .as_ref()
+            .is_some_and(|m| m.path == resolved)
+        {
+          s.in_progress.merge = None;
+        }
+      }
+    );
   }
 }
 

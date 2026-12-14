@@ -19,6 +19,7 @@ use rune::{
 use rune_kit::diff::{DiffMode, DiffState};
 use rune_kit::{Kit, MenuItem, SegmentedControl, context_menu};
 
+use crate::git_requests::ReadKind;
 use crate::style::{self, EDGE, GAP, GUTTER, ICON_GAP, MenuGlyph, ROW_H, island};
 use crate::{Page, State, detail, history, icons, lines};
 
@@ -86,22 +87,34 @@ impl FileView {
 impl State {
   /// Opens the file view on `path` (relative to the repository root) at `tab`.
   pub(crate) fn open_file_view(&mut self, path: &str, tab: FileTab) {
-    let Some(repo) = &self.repo else { return };
-    let (revisions, history_error) = match repo.file_history(path, HISTORY_LIMIT) {
-      Ok(r) => (r, None),
-      Err(e) => (Vec::new(), Some(e.to_string()))
-    };
+    self.close_file_view();
+    let path = path.to_owned();
     self.file_view = FileView {
-      path: Some(path.to_owned()),
-      revisions,
-      history_error,
+      path: Some(path.clone()),
+      tab,
       ..FileView::default()
     };
+    let requested = path.clone();
+    self.request_git(
+      Some(ReadKind::FileHistory),
+      move |repo| repo.file_history(&requested, HISTORY_LIMIT),
+      move |s, result| {
+        if s.file_view.path.as_deref() == Some(path.as_str()) {
+          match result {
+            Ok(revisions) => s.file_view.revisions = revisions,
+            Err(error) => s.file_view.history_error = Some(error.to_string())
+          }
+          s.select_revision(0);
+        }
+      }
+    );
     self.set_file_tab(tab);
-    self.select_revision(0);
   }
 
   pub(crate) fn close_file_view(&mut self) {
+    self.cancel_git_read(ReadKind::FileHistory);
+    self.cancel_git_read(ReadKind::Blame);
+    self.cancel_git_read(ReadKind::Revision);
     self.file_view = FileView::default();
   }
 
@@ -111,58 +124,67 @@ impl State {
     if tab != FileTab::Blame || self.file_view.blame.is_some() {
       return;
     }
-    let (Some(repo), Some(path)) = (&self.repo, &self.file_view.path) else {
+    let Some(path) = self.file_view.path.clone() else {
       return;
     };
-    // The working tree's copy, edits included; a file deleted there blames as
-    // of HEAD.
-    let blame = repo
-      .blame(path, None)
-      .or_else(|e| repo.blame(path, Some("HEAD")).map_err(|_| e));
-    let blame = blame.map_err(|e| e.to_string());
-    self.file_view.groups = blame.as_ref().map(|l| blame_groups(l)).unwrap_or_default();
-    self.file_view.heat = blame.as_ref().map(|l| heat(l)).unwrap_or_default();
-    self.file_view.blame = Some(blame);
+    let requested = path.clone();
+    self.request_git(
+      Some(ReadKind::Blame),
+      move |repo| {
+        repo
+          .blame(&requested, None)
+          .or_else(|e| repo.blame(&requested, Some("HEAD")).map_err(|_| e))
+      },
+      move |s, result| {
+        if s.file_view.path.as_deref() == Some(path.as_str()) {
+          let blame = result.map_err(|e| e.to_string());
+          s.file_view.groups = blame.as_ref().map(|l| blame_groups(l)).unwrap_or_default();
+          s.file_view.heat = blame.as_ref().map(|l| heat(l)).unwrap_or_default();
+          s.file_view.blame = Some(blame);
+        }
+      }
+    );
   }
 
   /// Shows revision `i`'s diff of the file.
   pub(crate) fn select_revision(&mut self, i: usize) {
-    let Some(repo) = &self.repo else { return };
     let Some(r) = self.file_view.revisions.get(i) else {
       return;
     };
-    let versions = repo.file_versions(&r.commit.id, &r.change);
-    let change = r.change.clone();
+    let (id, change) = (r.commit.id.clone(), r.change.clone());
+    let requested = change.clone();
+    let path = self.file_view.path.clone();
     self.file_view.selected = Some(i);
-    match versions {
-      Ok(v) => {
-        // Built with the same options as the commit's diff, via the shared
-        // rebuild.
-        let opts = self.diff_options();
-        let d = lines::file_diff(&change, &v, opts);
-        let fv = &mut self.file_view;
-        fv.diff.set_files(vec![d]);
-        fv.diff.set_wrap(self.settings.diff.wrap);
-        fv.diff_source = Some((change, v));
-        fv.diff_error = None;
-        self.diff_nav = None;
-        self.load_diff_images(crate::diff_tools::Which::File);
+    self.file_view.diff.set_files(Vec::new());
+    self.file_view.diff_source = None;
+    self.file_view.diff_images = None;
+    self.file_view.diff_sounds = None;
+    self.file_view.diff_error = None;
+    self.request_git(
+      Some(ReadKind::Revision),
+      move |repo| repo.file_versions(&id, &requested),
+      move |s, result| {
+        if s.file_view.path != path || s.file_view.selected != Some(i) {
+          return;
+        }
+        match result {
+          Ok(versions) => {
+            let diff = lines::file_diff(&change, &versions, s.diff_options());
+            let fv = &mut s.file_view;
+            fv.diff.set_files(vec![diff]);
+            fv.diff.set_wrap(s.settings.diff.wrap);
+            fv.diff_source = Some((change, versions));
+            s.diff_nav = None;
+            s.load_diff_images(crate::diff_tools::Which::File);
+          }
+          Err(error) => s.file_view.diff_error = Some(error.to_string())
+        }
       }
-      Err(e) => {
-        let fv = &mut self.file_view;
-        fv.diff.set_files(Vec::new());
-        fv.diff_source = None;
-        fv.diff_images = None;
-        fv.diff_sounds = None;
-        fv.diff_error = Some(e.to_string());
-      }
-    }
+    );
   }
 
-  /// Picks the commit `id` from Blame: selects it in the history, so closing
-  /// the file view lands on it, and shows its details under the file.
+  /// Picks the commit `id` from Blame and shows its details under the file.
   pub(crate) fn pick_blame(&mut self, id: &str) {
-    // Clicking the picked commit again closes it.
     if self.file_view.picked.as_deref() == Some(id) {
       self.close_commit();
       return;
@@ -174,13 +196,22 @@ impl State {
     self.file_view = fv;
     match self.commits.iter().position(|c| c.id == id) {
       Some(i) => self.select(i),
-      // Older than the history loads: show its details all the same.
       None => {
-        let Some(repo) = &self.repo else { return };
         self.selected = None;
-        self.detail = Some(repo.commit(id).map_err(|e| e.to_string()));
+        self.detail = None;
         self.selected_file = None;
         self.clear_diff();
+        let id = id.to_owned();
+        let requested = id.clone();
+        self.request_git(
+          Some(ReadKind::Commit),
+          move |repo| repo.commit(&requested),
+          move |s, result| {
+            if s.file_view.picked.as_deref() == Some(id.as_str()) {
+              s.detail = Some(result.map_err(|e| e.to_string()));
+            }
+          }
+        );
       }
     }
   }

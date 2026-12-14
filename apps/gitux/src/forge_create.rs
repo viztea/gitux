@@ -90,8 +90,7 @@ pub(crate) fn default_message(branch: &str, commits: &[(String, String)]) -> (St
 impl State {
   /// Opens Create Pull Request for the current branch.
   pub(crate) fn open_create_pr(&mut self) {
-    let (Some(branch), Some((remote, forge)), Some(repo)) =
-      (self.head.clone(), self.forge.remote.clone(), &self.repo)
+    let (Some(branch), Some((remote, forge))) = (self.head.clone(), self.forge.remote.clone())
     else {
       self.notice = Some("Check out a branch to open a pull request from.".into());
       return;
@@ -148,24 +147,30 @@ impl State {
       }
     }
     let upstream = format!("{remote}/{base}");
-    let commits = repo
-      .call(move |root| commits_since(root, &upstream))
-      .unwrap_or_default();
-    let (title, body) = default_message(&branch, &commits);
-    let mut title = TextEdit::new(&title);
-    title.focused = true;
-    self.forge.create = Some(Draft {
-      title,
-      body: TextEdit::new(&body),
-      base: TextEdit::new(&base),
-      draft: false,
-      branch,
-      head,
-      blocker,
-      warning,
-      sending: false,
-      error: None
-    });
+    self.request_git(
+      Some(crate::git_requests::ReadKind::CreateRequest),
+      move |r| Ok(commits_since(r.root(), &upstream)),
+      move |s, result| {
+        if s.head.as_deref() != Some(branch.as_str()) {
+          return;
+        }
+        let (title, body) = default_message(&branch, &result.unwrap_or_default());
+        let mut title = TextEdit::new(&title);
+        title.focused = true;
+        s.forge.create = Some(Draft {
+          title,
+          body: TextEdit::new(&body),
+          base: TextEdit::new(&base),
+          draft: false,
+          branch,
+          head,
+          blocker,
+          warning,
+          sending: false,
+          error: None
+        });
+      }
+    );
   }
 
   /// Sends the dialog's pull request to GitHub: the one step that writes to the

@@ -89,18 +89,22 @@ impl State {
 
   fn pick_many(&mut self, ids: Vec<String>, revert: bool) {
     self.commit_menu = None;
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let ok = if revert {
-      // Undo the newest first, so each revert applies to what came after it.
-      let newest_first: Vec<&str> = ids.iter().rev().copied().collect();
-      self.run(|r| r.revert_commits(&newest_first))
-    } else {
-      self.run(|r| r.cherry_pick_commits(&ids))
-    };
-    // On success, or stopped on a conflict, the pick is done with.
-    if ok || self.in_progress.op.is_some() {
-      self.tools.picked_commits.clear();
-    }
+    self.run_then(
+      move |r| {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        if revert {
+          let newest_first: Vec<&str> = ids.iter().rev().copied().collect();
+          r.revert_commits(&newest_first)
+        } else {
+          r.cherry_pick_commits(&ids)
+        }
+      },
+      |s, ok| {
+        if ok || s.in_progress.op.is_some() {
+          s.tools.picked_commits.clear();
+        }
+      }
+    );
   }
 }
 

@@ -153,29 +153,37 @@ impl State {
   /// `commits[base_index]` up to HEAD. Says why in the notice bar when there
   /// are none or they can't be rebased.
   pub fn start_interactive_rebase(&mut self, base_index: usize) {
-    let (Some(repo), Some(base)) = (&self.repo, self.commits.get(base_index)) else {
+    let Some(base) = self.commits.get(base_index).cloned() else {
       return;
     };
-    if repo.rebase_in_progress() {
-      self.notice = Some("A rebase is already in progress; continue or abort it first.".into());
-      return;
-    }
-    match repo.rebase_todo(&base.id) {
-      Ok(items) if items.is_empty() => {
-        self.notice = Some(format!("Nothing to rebase: {} is HEAD.", base.short_id()));
+    let id = base.id.clone();
+    self.request_git(
+      Some(crate::git_requests::ReadKind::RebasePlan),
+      move |r| {
+        if r.rebase_in_progress() {
+          return Err(gitux_git::Error::Git(
+            "A rebase is already in progress; continue or abort it first.".into()
+          ));
+        }
+        r.rebase_todo(&id)
+      },
+      move |s, result| match result {
+        Ok(items) if items.is_empty() => {
+          s.notice = Some(format!("Nothing to rebase: {} is HEAD.", base.short_id()))
+        }
+        Ok(mut items) => {
+          items.reverse();
+          s.rebase = Some(Rebase {
+            base: base.id,
+            base_summary: base.summary,
+            selected: items.first().map(|i| i.id.clone()),
+            items,
+            ..Rebase::default()
+          });
+        }
+        Err(error) => s.notice = Some(error.to_string())
       }
-      Ok(mut items) => {
-        items.reverse();
-        self.rebase = Some(Rebase {
-          base: base.id.clone(),
-          base_summary: base.summary.clone(),
-          selected: items.first().map(|i| i.id.clone()),
-          items,
-          ..Rebase::default()
-        });
-      }
-      Err(e) => self.notice = Some(e.to_string())
-    }
+    );
   }
 
   /// Opens the Interactive Rebase dialog from the commit `id`, as a history
@@ -196,25 +204,28 @@ impl State {
       return;
     }
     let (base, plan) = (rb.base.clone(), rb.plan());
-    let Some(repo) = &self.repo else { return };
-    match repo.run_interactive_rebase(&base, &plan) {
-      Ok(end) => {
-        self.rebase = None;
-        self.refresh();
-        if let RebaseEnd::Stopped(said) = end {
-          self.notice = Some(
-            format!("The rebase stopped part way. {said}")
-              .trim()
-              .to_string()
-          );
+    self.request_git(
+      None,
+      move |r| r.run_interactive_rebase(&base, &plan),
+      |s, result| match result {
+        Ok(end) => {
+          s.rebase = None;
+          s.refresh();
+          if let RebaseEnd::Stopped(said) = end {
+            s.notice = Some(
+              format!("The rebase stopped part way. {said}")
+                .trim()
+                .to_string()
+            );
+          }
+        }
+        Err(error) => {
+          if let Some(rb) = &mut s.rebase {
+            rb.error = Some(error.to_string());
+          }
         }
       }
-      Err(e) => {
-        if let Some(rb) = &mut self.rebase {
-          rb.error = Some(e.to_string());
-        }
-      }
-    }
+    );
   }
 }
 
