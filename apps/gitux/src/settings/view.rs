@@ -144,21 +144,23 @@ pub(crate) fn global_scope() -> ConfigScope {
 fn read_config(s: &State) -> GitConfig {
   let global = global_scope();
   let get = |scope: &ConfigScope, key: &str| gitux_git::config_get(scope, key).unwrap_or_default();
-  let repo = s
+  let (name_repo, email_repo) = s
     .repo
     .as_ref()
-    .map(|r| ConfigScope::Repo(r.root().to_path_buf()));
+    .and_then(|repo| {
+      repo
+        .call(move |root| {
+          let scope = ConfigScope::Repo(root.to_path_buf());
+          (get(&scope, "user.name"), get(&scope, "user.email"))
+        })
+        .ok()
+    })
+    .unwrap_or_default();
   GitConfig {
     name_global: get(&global, "user.name"),
     email_global: get(&global, "user.email"),
-    name_repo: repo
-      .as_ref()
-      .map(|r| get(r, "user.name"))
-      .unwrap_or_default(),
-    email_repo: repo
-      .as_ref()
-      .map(|r| get(r, "user.email"))
-      .unwrap_or_default(),
+    name_repo,
+    email_repo,
     default_branch: get(&global, "init.defaultBranch"),
     gpgsign: matches!(
       get(&global, "commit.gpgsign").as_str(),
@@ -237,15 +239,21 @@ impl State {
   /// Writes `key` = `value` to git's config, globally or for this repository,
   /// and keeps the dialog's copy in step; an empty value unsets it.
   fn set_git_config(&mut self, repo: bool, key: &str, value: &str) -> bool {
-    let scope = if repo {
-      match &self.repo {
-        Some(r) => ConfigScope::Repo(r.root().to_path_buf()),
-        None => return false
-      }
+    let result = if repo {
+      let Some(actor) = &self.repo else {
+        return false;
+      };
+      let owned_key = key.to_owned();
+      let value = value.trim().to_owned();
+      actor
+        .call(move |root| {
+          gitux_git::config_set(&ConfigScope::Repo(root.to_path_buf()), &owned_key, &value)
+        })
+        .and_then(|result| result)
     } else {
-      global_scope()
+      gitux_git::config_set(&global_scope(), key, value.trim())
     };
-    match gitux_git::config_set(&scope, key, value.trim()) {
+    match result {
       Ok(()) => {
         let c = read_config(self);
         if let Some(d) = &mut self.prefs {

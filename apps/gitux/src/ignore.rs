@@ -348,7 +348,7 @@ pub(crate) fn view(s: &State, k: &Kit, layer: &mut Vec<El>) {
   // What it would hide.
   {
     let mut cache = d.preview.borrow_mut();
-    if cache.0.as_deref() != Some(d.pattern.text.as_str()) {
+    if cache.0.as_deref() != Some(d.pattern.text.as_str()) && !s.repository_job_running() {
       let found = s
         .repo
         .as_ref()

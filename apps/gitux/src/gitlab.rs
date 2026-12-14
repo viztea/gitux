@@ -6,7 +6,6 @@
 //! Nothing here stores a token: `gitux_forge_gitlab::auth` borrows `glab`'s,
 //! and the client that holds it lives only as long as this tab's state.
 
-use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
 use gitux_forge_gitlab::{
@@ -433,10 +432,10 @@ impl State {
     if self.recovery_pull_running() {
       return;
     }
-    let (Some(mr), Some(remote), Some(root)) = (
+    let (Some(mr), Some(remote), Some(repo)) = (
       self.gitlab.merge_request(iid).cloned(),
       self.gitlab.remote.clone(),
-      self.repo.as_ref().map(|r| r.root().to_path_buf())
+      self.repo.clone()
     ) else {
       return;
     };
@@ -446,7 +445,21 @@ impl State {
     let local: Vec<String> = self.branches.iter().map(|b| b.name.clone()).collect();
     let steps = gitux_forge_gitlab::draft::checkout_steps(&mr, &remote, &local);
     self.gitlab.checking_out = true;
-    self.gitlab_spawn(move || Msg::CheckedOut(run_git_steps(&root, &steps)));
+    self.gitlab.pending += 1;
+    let send = self.gitlab.send.clone();
+    let waker = self.waker.clone();
+    if let Err(error) = repo.enqueue(move |root| {
+      if send
+        .send(Msg::CheckedOut(run_git_steps(root, &steps)))
+        .is_ok() &&
+        let Some(wake) = waker
+      {
+        wake();
+      }
+    }) {
+      self.gitlab.pending -= 1;
+      self.take_gitlab(Msg::CheckedOut(Err(error.to_string())));
+    }
   }
 
   /// Opens `url` in the browser (GitLab's pages; GitHub's go through
@@ -495,7 +508,7 @@ impl State {
   /// The commits on HEAD that `target` on the GitLab remote (or locally)
   /// doesn't have, newest first, as (subject, body).
   fn branch_commits(&self, target: &str) -> Vec<(String, String)> {
-    let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
+    let Some(repo) = &self.repo else {
       return Vec::new();
     };
     let mut bases = Vec::new();
@@ -503,35 +516,39 @@ impl State {
       bases.push(format!("{r}/{target}"));
     }
     bases.push(target.to_string());
-    for base in bases {
-      let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args([
-          "log",
-          "--no-merges",
-          "-n",
-          "50",
-          "--format=%s%x1f%b%x1e",
-          &format!("{base}..HEAD"),
-          "--"
-        ])
-        .output();
-      if let Ok(o) = out &&
-        o.status.success()
-      {
-        return String::from_utf8_lossy(&o.stdout)
-          .split('\x1e')
-          .map(str::trim)
-          .filter(|r| !r.is_empty())
-          .map(|r| match r.split_once('\x1f') {
-            Some((s, b)) => (s.to_string(), b.to_string()),
-            None => (r.to_string(), String::new())
-          })
-          .collect();
-      }
-    }
-    Vec::new()
+    repo
+      .call(move |root| {
+        for base in bases {
+          let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args([
+              "log",
+              "--no-merges",
+              "-n",
+              "50",
+              "--format=%s%x1f%b%x1e",
+              &format!("{base}..HEAD"),
+              "--"
+            ])
+            .output();
+          if let Ok(o) = out &&
+            o.status.success()
+          {
+            return String::from_utf8_lossy(&o.stdout)
+              .split('\x1e')
+              .map(str::trim)
+              .filter(|r| !r.is_empty())
+              .map(|r| match r.split_once('\x1f') {
+                Some((s, b)) => (s.to_string(), b.to_string()),
+                None => (r.to_string(), String::new())
+              })
+              .collect();
+          }
+        }
+        Vec::new()
+      })
+      .unwrap_or_default()
   }
 
   /// Sends the Create dialog: the one place gitux writes to GitLab, and only
@@ -634,7 +651,7 @@ pub(crate) fn scene(s: &mut State, create: bool) {
 
 /// Runs each step as `git -C root <args>`; the first failure's message stops
 /// them.
-fn run_git_steps(root: &PathBuf, steps: &[Vec<String>]) -> Result<(), String> {
+fn run_git_steps(root: &std::path::Path, steps: &[Vec<String>]) -> Result<(), String> {
   for args in steps {
     let out = gitux_log::output(
       gitux_log::Kind::Git,
@@ -659,7 +676,7 @@ fn run_git_steps(root: &PathBuf, steps: &[Vec<String>]) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-  use std::path::Path;
+  use std::path::{Path, PathBuf};
 
   use gitux_forge_gitlab::Method;
   use gitux_forge_gitlab::fake::FakeTransport;

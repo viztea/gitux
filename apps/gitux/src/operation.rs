@@ -118,7 +118,10 @@ impl State {
   /// Opens conflicted `path` in the merge view.
   pub(crate) fn select_conflict(&mut self, path: &str) {
     let Some(repo) = &self.repo else { return };
-    self.in_progress.merge = Some(Merge::load(repo, path));
+    let path = path.to_owned();
+    self.in_progress.merge = repo
+      .transaction(move |repo| Ok(Merge::load(repo, &path)))
+      .ok();
     self.selected_change = None;
     self.clear_diff();
   }

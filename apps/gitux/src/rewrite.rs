@@ -144,9 +144,11 @@ impl State {
   pub(crate) fn fixup_into_parent(&mut self, id: &str, parent: &str) {
     self.commit_menu = None;
     let (id, parent) = (id.to_string(), parent.to_string());
-    self.run(|r| {
-      let message = r.full_message(&parent)?;
-      r.squash_commits(&[&parent, &id], &message)
+    self.run(|actor| {
+      actor.transaction(move |r| {
+        let message = r.full_message(&parent)?;
+        r.squash_commits(&[&parent, &id], &message)
+      })
     });
   }
 

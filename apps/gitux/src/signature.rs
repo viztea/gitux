@@ -26,17 +26,14 @@ impl State {
       return;
     }
     self.tools.signature = None;
-    let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
+    let Some(repo) = self.repo.clone() else {
       return;
     };
     if let Some(w) = &self.waker {
       self.tools.verifying.set_waker(w.clone());
     }
-    self.tools.verifying.request((root, id), |(root, id)| {
-      let check = gitux_git::Repo::discover(&root)
-        .ok()
-        .and_then(|r| r.verify_commit(&id).ok())
-        .flatten();
+    self.tools.verifying.request((repo, id), |(repo, id)| {
+      let check = repo.verify_commit(&id).ok().flatten();
       (id, check)
     });
   }

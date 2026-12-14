@@ -115,7 +115,10 @@ impl State {
     if let Some(w) = self.waker.clone() {
       self.watch(w);
     }
-    self.refresh();
+    // A parked tab's pending operation returns its own fresh snapshot.
+    if !self.repository_job_running() {
+      self.refresh();
+    }
     self.save_tabs();
     // A repository opening (rather than a tab coming back) fetches when the
     // settings say.

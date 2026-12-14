@@ -404,14 +404,14 @@ impl State {
     if self.forge.checking_out.is_some() {
       return;
     }
-    let root = repo.root().to_path_buf();
+    let repo = repo.clone();
     self.forge.checking_out = Some(n);
     let pull_ref = c.head_ref(n);
-    self.forge_job(move || {
+    let checkout = move |root: &std::path::Path| {
       Msg::CheckedOut(
         gh::checkout_pull_request(
           &gitux_git::git_program(),
-          &root,
+          root,
           &remote,
           &pull_ref,
           n,
@@ -419,7 +419,27 @@ impl State {
         )
         .map_err(|e| e.to_string())
       )
-    });
+    };
+    self.forge.busy += 1;
+    if self.forge.injected {
+      let result = repo
+        .call(checkout)
+        .unwrap_or_else(|e| Msg::CheckedOut(Err(e.to_string())));
+      self.forge_msg(result);
+      return;
+    }
+    let (send, _) = self.forge.channel.get_or_insert_with(mpsc::channel);
+    let send = send.clone();
+    let waker = self.waker.clone();
+    if let Err(error) = repo.enqueue(move |root| {
+      if send.send(checkout(root)).is_ok() &&
+        let Some(wake) = waker
+      {
+        wake();
+      }
+    }) {
+      self.forge_msg(Msg::CheckedOut(Err(error.to_string())));
+    }
   }
 
   /// `target`'s page on the forge, when the repository has a remote there.

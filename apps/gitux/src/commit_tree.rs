@@ -41,6 +41,9 @@ fn paths(s: &State, id: &str) -> Rc<Vec<String>> {
   {
     return p.clone();
   }
+  if s.repository_job_running() {
+    return Rc::new(Vec::new());
+  }
   let p = Rc::new(
     s.repo
       .as_ref()
@@ -82,6 +85,9 @@ fn contents(s: &State, id: &str, path: &str) -> Lines {
     *k == key
   {
     return f.clone();
+  }
+  if s.repository_job_running() {
+    return Rc::new(Err("Waiting for Git…".into()));
   }
   let read = match s.repo.as_ref().map(|r| r.file_at(id, path)) {
     None => Err("No repository".to_string()),

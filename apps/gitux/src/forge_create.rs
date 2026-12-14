@@ -96,7 +96,6 @@ impl State {
       self.notice = Some("Check out a branch to open a pull request from.".into());
       return;
     };
-    let root = repo.root().to_path_buf();
     let base = self.forge.default_branch().unwrap_or("main").to_string();
     let (mut head, mut blocker, mut warning) = (None, None, None);
     match self.refs_info.tracking.get(&branch) {
@@ -148,7 +147,10 @@ impl State {
         }
       }
     }
-    let commits = commits_since(&root, &format!("{remote}/{base}"));
+    let upstream = format!("{remote}/{base}");
+    let commits = repo
+      .call(move |root| commits_since(root, &upstream))
+      .unwrap_or_default();
     let (title, body) = default_message(&branch, &commits);
     let mut title = TextEdit::new(&title);
     title.focused = true;

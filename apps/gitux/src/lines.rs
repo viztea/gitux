@@ -154,36 +154,40 @@ impl State {
       return;
     }
     let Some(repo) = &self.repo else { return };
-    // Read both sides again, so the lines picked match the file as it is now.
-    let versions = match repo.working_versions(side, &change) {
-      Ok(v) => v,
+    // Read and update the same revision within one repository request.
+    let result = repo.transaction(move |repo| {
+      let versions = repo.working_versions(side, &change)?;
+      // Use the exact diff even when the view hides whitespace.
+      let diff = file_diff(&change, &versions, DiffOptions::new());
+      let Some(span) = selected_span(&diff, sel) else {
+        return Ok(None);
+      };
+      let (old, new) = (text(&versions.old), text(&versions.new));
+      let new_lines = new.lines().count() as u32;
+      let new_nl = new.is_empty() || new.ends_with('\n');
+      // Stage the selected changes or keep everything except what was selected.
+      let take_selected = action == LineAction::Stage;
+      let hunks = patch(&diff, span, |selected| selected == take_selected);
+      let content = partial::apply(&old, &hunks, new_lines, new_nl);
+      let result = match (action, side) {
+        (LineAction::Stage, Side::Unstaged) => repo.stage_content(&path, content.as_bytes(), true),
+        (LineAction::Unstage, Side::Staged) => repo.stage_content(&path, content.as_bytes(), false),
+        (LineAction::Discard, Side::Unstaged) => repo.write_working_file(&path, content.as_bytes()),
+        _ => Ok(())
+      };
+      Ok(Some(result))
+    });
+    let ok = match result {
+      Ok(Some(result)) => self.finish_local(result),
+      Ok(None) => {
+        self.notice = Some("The file changed; select the lines again.".into());
+        return;
+      }
       Err(e) => {
         self.notice = Some(e.to_string());
         return;
       }
     };
-    // Patches are cut from the exact diff, whitespace and all, whatever the
-    // view shows.
-    let d = file_diff(&change, &versions, DiffOptions::new());
-    let Some(span) = selected_span(&d, sel) else {
-      self.notice = Some("The file changed; select the lines again.".into());
-      return;
-    };
-    let (old, new) = (text(&versions.old), text(&versions.new));
-    let new_lines = new.lines().count() as u32;
-    let new_nl = new.is_empty() || new.ends_with('\n');
-    // Staging makes the selected changes on top of the index; unstaging and
-    // discarding make every change but the selected ones, on top of HEAD and
-    // the index.
-    let take_selected = action == LineAction::Stage;
-    let hunks = patch(&d, span, |selected| selected == take_selected);
-    let result = partial::apply(&old, &hunks, new_lines, new_nl);
-    let ok = self.run(|r| match (action, side) {
-      (LineAction::Stage, Side::Unstaged) => r.stage_content(&path, result.as_bytes(), true),
-      (LineAction::Unstage, Side::Staged) => r.stage_content(&path, result.as_bytes(), false),
-      (LineAction::Discard, Side::Unstaged) => r.write_working_file(&path, result.as_bytes()),
-      _ => Ok(())
-    });
     if ok {
       self.diff.set_selection(None);
     }

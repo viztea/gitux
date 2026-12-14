@@ -23,6 +23,7 @@ mod filetree;
 mod forge;
 mod forge_create;
 mod forge_detail;
+mod git_actor;
 mod gitlab;
 mod gitlab_view;
 mod history;
@@ -59,6 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use git_actor::GitActor;
 use gitux_git::graph::{self, GraphRow};
 use gitux_git::rebase::TodoAction;
 use gitux_git::{
@@ -89,7 +91,7 @@ enum Page {
 /// on the UI thread after gitux changes something, on a worker when the file
 /// watcher sees a change.
 struct Snapshot {
-  repo: Repo,
+  revision: u64,
   name: String,
   branches: Vec<Branch>,
   remotes: Vec<String>,
@@ -106,10 +108,12 @@ struct Snapshot {
 }
 
 impl Snapshot {
-  fn read(root: &Path) -> Result<Snapshot, gitux_git::Error> {
-    let repo = Repo::discover(root)?;
+  fn read(repo: &Repo) -> Result<Snapshot, gitux_git::Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static REVISION: AtomicU64 = AtomicU64::new(1);
     let commits = repo.log(LOG_LIMIT)?;
     Ok(Snapshot {
+      revision: REVISION.fetch_add(1, Ordering::Relaxed),
       name: repo.name(),
       branches: repo.branches()?,
       remotes: repo.remote_branches()?,
@@ -122,10 +126,14 @@ impl Snapshot {
       graph: graph::layout(&commits),
       operation: repo.operation(),
       refs_info: repo.refs_info()?,
-      commits,
-      repo
+      commits
     })
   }
+}
+
+struct RemoteCompletion {
+  result: recovery::RemoteResult,
+  snapshot: Result<Snapshot, String>
 }
 
 /// How long the watcher waits for a burst of file events to end before
@@ -137,7 +145,8 @@ const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 /// selected.
 #[derive(Default)]
 struct State {
-  repo: Option<Repo>,
+  repo: Option<GitActor>,
+  snapshot_revision: u64,
   page: Page,
   name: String,
   branches: Vec<Branch>,
@@ -225,7 +234,7 @@ struct State {
   waker: Option<Waker>,
   /// The fetch, pull or push running in the background, and where its result
   /// arrives.
-  op: Option<(RemoteOp, mpsc::Receiver<recovery::RemoteResult>)>,
+  op: Option<(RemoteOp, mpsc::Receiver<RemoteCompletion>)>,
   /// The New Branch bar's name field, while the bar is open.
   new_branch: Option<TextEdit>,
   /// The branch switcher's filter, while its list is open.
@@ -343,16 +352,17 @@ impl State {
       loader: Latest::default().debounce(WATCH_DEBOUNCE),
       ..State::default()
     };
-    s.apply(Snapshot::read(path)?);
+    let repo = GitActor::open(path)?;
+    let snapshot = repo.transaction(Snapshot::read)?;
+    s.repo = Some(repo);
+    s.apply(snapshot);
     Ok(s)
   }
 
   /// Rereads the repository now, after gitux changed it.
   fn refresh(&mut self) {
-    let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
-      return;
-    };
-    match Snapshot::read(&root) {
+    let Some(repo) = &self.repo else { return };
+    match repo.transaction(Snapshot::read) {
       Ok(snap) => self.apply(snap),
       Err(e) => self.notice = Some(e.to_string())
     }
@@ -371,36 +381,34 @@ impl State {
     if !self.settings.advanced.watch {
       return;
     }
-    let Some(repo) = self.repo.as_ref() else {
+    let Some(repo) = self.repo.clone() else {
       return;
     };
-    let root = repo.root().to_path_buf();
-    // Events are sorted on the watcher's thread, which learns the ignored
-    // directories, so a build writing thousands of files under `target/` never
-    // reaches the window.
-    let mut filter = gitux_git::ChangeFilter::new(repo);
     let (send, recv) = mpsc::channel();
-    let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-      let Ok(ev) = ev else { return };
-      if matches!(ev.kind, notify::EventKind::Access(_)) || ev.paths.is_empty() {
-        return;
-      }
-      if filter.relevant(&ev.paths) && send.send(()).is_ok() {
-        waker();
-      }
-    });
-    // Adding a watch per directory takes a while on a big tree (a third of a
-    // second for ten thousand directories), so it happens off the UI thread and
-    // `poll` installs it.
     self.events = Some(recv);
     let (done, setup) = mpsc::channel();
     let wake = self.waker.clone();
+    // Build the watcher away from the UI. Its filter is initialized through
+    // the repository mailbox before it starts receiving events.
     std::thread::spawn(move || {
-      let w = watcher.map(|mut w| {
-        watch_tree(&mut w, &root, &root);
-        w
-      });
-      if done.send(w.map_err(|e| e.to_string())).is_ok() &&
+      let installed = (|| {
+        let mut filter = repo
+          .transaction(|r| Ok(gitux_git::ChangeFilter::new(r)))
+          .map_err(|e| e.to_string())?;
+        let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+          let Ok(ev) = ev else { return };
+          if matches!(ev.kind, notify::EventKind::Access(_)) || ev.paths.is_empty() {
+            return;
+          }
+          if filter.relevant(&ev.paths) && send.send(()).is_ok() {
+            waker();
+          }
+        });
+        let mut watcher = watcher.map_err(|e| e.to_string())?;
+        watch_tree(&mut watcher, repo.root(), repo.root());
+        Ok(watcher)
+      })();
+      if done.send(installed).is_ok() &&
         let Some(wake) = wake
       {
         wake();
@@ -409,36 +417,26 @@ impl State {
     self.watch_setup = Some(setup);
   }
 
+  fn repository_job_running(&self) -> bool {
+    self.op.is_some() || self.forge.checking_out.is_some() || self.gitlab.checking_out
+  }
+
   /// Takes the watcher's events and any finished background reread. Returns
   /// whether the state changed.
   fn poll(&mut self) -> bool {
-    if let Some((_, rx)) = &self.op &&
-      let Ok(result) = rx.try_recv()
-    {
-      self.op = None;
-      if !matches!(
-        result,
-        Ok(Some(recovery::AfterRemote::ConfirmForcePush { .. }))
-      ) {
-        self.clear_notice();
-      }
-      self.refresh();
-      match result {
-        Err((message, source)) => self.failure(message, source.map(|source| *source)),
-        Ok(Some(recovery::AfterRemote::ConfirmForcePush { job, endpoint })) => {
-          self.confirm = Some(confirm::Confirm::Refs(refs_menu::RefConfirm::ForcePush {
-            job,
-            endpoint: Some(endpoint)
-          }));
+    if let Some((_, rx)) = &self.op {
+      match rx.try_recv() {
+        Ok(completed) => {
+          self.finish_remote(completed);
+          return true;
         }
-        Ok(Some(recovery::AfterRemote::OfferReview { remote, base, target })) => {
-          self.show_review_offer(&remote, &base, &target);
+        Err(mpsc::TryRecvError::Disconnected) => {
+          self.op = None;
+          self.failure("The repository worker stopped.".into(), None);
+          return true;
         }
-        _ => {}
+        Err(mpsc::TryRecvError::Empty) => {}
       }
-      // A push or fetch may have moved what the pull requests show.
-      self.forge_refresh();
-      return true;
     }
     let forge = self.forge_poll();
     let mut changed = false;
@@ -464,9 +462,8 @@ impl State {
     if let Some(repo) = &self.repo &&
       changed
     {
-      let root = repo.root().to_path_buf();
-      self.loader.request(root, |root| {
-        Snapshot::read(&root).map_err(|e| e.to_string())
+      self.loader.request(repo.clone(), |repo| {
+        repo.transaction(Snapshot::read).map_err(|e| e.to_string())
       });
     }
     match self.loader.take() {
@@ -482,34 +479,6 @@ impl State {
     }
   }
 
-  /// Starts `op` on a background thread unless one is already running. The
-  /// toolbar's buttons open option popovers that run a `RemoteJob` instead (see
-  /// `refs_menu`).
-  #[allow(dead_code)]
-  fn start_op(&mut self, op: RemoteOp) {
-    if self.op.is_some() {
-      return;
-    }
-    let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
-      return;
-    };
-    let (send, recv) = mpsc::channel();
-    let waker = self.waker.clone();
-    self.refs_ui.job_label = None;
-    std::thread::spawn(move || {
-      let result = op
-        .run(&root)
-        .map(|()| None)
-        .map_err(|e| (e.to_string(), None));
-      if send.send(result).is_ok() &&
-        let Some(w) = waker
-      {
-        w();
-      }
-    });
-    self.op = Some((op, recv));
-  }
-
   /// Selects the commit `name` (a branch, remote branch or tag) points at, on
   /// the History page, and scrolls it into view.
   fn jump_to(&mut self, name: &str, tx: &mut Tx) {
@@ -523,6 +492,34 @@ impl State {
     self.set_page(Page::History);
     self.select(i);
     tx.scroll_into_view(format!("commit:{}", self.commits[i].id));
+  }
+
+  fn finish_remote(&mut self, RemoteCompletion { result, snapshot }: RemoteCompletion) {
+    self.op = None;
+    if !matches!(
+      result,
+      Ok(Some(recovery::AfterRemote::ConfirmForcePush { .. }))
+    ) {
+      self.clear_notice();
+    }
+    match snapshot {
+      Ok(snapshot) => self.apply(snapshot),
+      Err(error) => self.notice = Some(error)
+    }
+    match result {
+      Err((message, source)) => self.failure(message, source.map(|source| *source)),
+      Ok(Some(recovery::AfterRemote::ConfirmForcePush { job, endpoint })) => {
+        self.confirm = Some(confirm::Confirm::Refs(refs_menu::RefConfirm::ForcePush {
+          job,
+          endpoint: Some(endpoint)
+        }));
+      }
+      Ok(Some(recovery::AfterRemote::OfferReview { remote, base, target })) => {
+        self.show_review_offer(&remote, &base, &target);
+      }
+      _ => {}
+    }
+    self.forge_refresh();
   }
 
   /// Creates the branch named in the New Branch bar at HEAD and checks it out.
@@ -565,6 +562,10 @@ impl State {
   /// Shows `snap`, keeping the selected commit, file and change where they
   /// still exist.
   fn apply(&mut self, snap: Snapshot) {
+    if snap.revision <= self.snapshot_revision {
+      return;
+    }
+    self.snapshot_revision = snap.revision;
     let selected_id = self
       .selected
       .and_then(|i| self.commits.get(i))
@@ -583,7 +584,6 @@ impl State {
     self.graph_width = snap.graph.iter().map(GraphRow::width).max().unwrap_or(0);
     self.graph = snap.graph;
     self.commits = snap.commits;
-    self.repo = Some(snap.repo);
     self.apply_operation(snap.operation);
     self.forge_detect();
 
@@ -627,9 +627,13 @@ impl State {
 
   /// Runs a git command against the repository, then rereads it; a failure goes
   /// to `notice`.
-  fn run(&mut self, f: impl FnOnce(&Repo) -> Result<(), gitux_git::Error>) -> bool {
+  fn run(&mut self, f: impl FnOnce(&GitActor) -> Result<(), gitux_git::Error>) -> bool {
     let Some(repo) = &self.repo else { return false };
     let result = f(repo);
+    self.finish_local(result)
+  }
+
+  fn finish_local(&mut self, result: Result<(), gitux_git::Error>) -> bool {
     let ok = result.is_ok();
     self.clear_notice();
     self.notice = result.err().map(|e| e.to_string());

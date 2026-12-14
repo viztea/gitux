@@ -209,14 +209,13 @@ impl State {
       return false;
     }
     let Some(repo) = &self.repo else { return false };
-    if recovery == Some(StashAndCheckout) &&
-      let Err(e) = repo.stash_save(&format!("Before checking out {}", target.target()))
-    {
-      self.failure(e.to_string(), None);
-      self.refresh();
-      return false;
-    }
-    let result = target.run(repo, recovery == Some(DiscardAndCheckout));
+    let checkout = target.clone();
+    let result = repo.transaction(move |repo| {
+      if recovery == Some(StashAndCheckout) {
+        repo.stash_save(&format!("Before checking out {}", checkout.target()))?;
+      }
+      checkout.run(repo, recovery == Some(DiscardAndCheckout))
+    });
     self.clear_notice();
     self.refresh();
     match result {

@@ -26,9 +26,9 @@ use rune_kit::{
 };
 
 use crate::confirm::Confirm;
-use crate::recovery::{AfterRemote, RemoteResult, RemoteTask};
+use crate::recovery::{AfterRemote, RemoteTask};
 use crate::style::{self, GUTTER, ICON, ICON_GAP, MenuGlyph, ROW_H};
-use crate::{State, icons, sidebar};
+use crate::{RemoteCompletion, Snapshot, State, icons, sidebar};
 
 /// Which toolbar popover is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,7 +293,7 @@ impl State {
     if self.op.is_some() {
       return;
     }
-    let Some(root) = self.repo.as_ref().map(|r| r.root().to_path_buf()) else {
+    let Some(repo) = self.repo.clone() else {
       return;
     };
     let kind = match &task {
@@ -305,7 +305,7 @@ impl State {
       _ => RemoteOp::Push
     };
     self.refs_ui.recovery_pull = matches!(task, RemoteTask::Pull { .. });
-    let (send, recv) = std::sync::mpsc::channel::<RemoteResult>();
+    let (send, recv) = std::sync::mpsc::channel();
     let waker = self.waker.clone();
     let starting_head = self.head.clone();
     if !matches!(task, RemoteTask::FetchLease(_)) {
@@ -316,15 +316,21 @@ impl State {
       RemoteTask::Pull { .. } => "Pulling…".into(),
       RemoteTask::FetchLease(_) => "Fetching the remote branch…".into()
     });
-    std::thread::spawn(move || {
-      let result = task.run(&root, starting_head, after);
-      if send.send(result).is_ok() &&
+    let queued = repo.enqueue(move |root| {
+      let result = task.run(root, starting_head, after);
+      let snapshot = gitux_git::Repo::discover(root)
+        .and_then(|repo| Snapshot::read(&repo))
+        .map_err(|e| e.to_string());
+      if send.send(RemoteCompletion { result, snapshot }).is_ok() &&
         let Some(w) = waker
       {
         w();
       }
     });
-    self.op = Some((kind, recv));
+    match queued {
+      Ok(()) => self.op = Some((kind, recv)),
+      Err(error) => self.failure(error.to_string(), None)
+    }
   }
 
   pub(crate) fn open_push_new_branch(&mut self, remote: String, branch: String, base: String) {
@@ -1620,6 +1626,52 @@ mod tests {
   fn finish_job(rt: &mut Runtime<State>) {
     wait_for_job(rt);
     assert_eq!(rt.state.notice, None);
+  }
+
+  #[test]
+  fn repository_mailboxes_are_ordered_and_independent() {
+    use std::sync::mpsc;
+    let slow_repo = Scratch::new("mailbox-slow");
+    let fast_repo = Scratch::new("mailbox-fast");
+    let slow = crate::git_actor::GitActor::open(&slow_repo.dir).unwrap();
+    let fast = crate::git_actor::GitActor::open(&fast_repo.dir).unwrap();
+    let (release, gate) = mpsc::channel();
+    let (started, waiting) = mpsc::channel();
+    slow
+      .enqueue(move |_| {
+        started.send(()).unwrap();
+        gate.recv_timeout(Duration::from_secs(10)).unwrap();
+      })
+      .unwrap();
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    slow
+      .enqueue(|root| {
+        gitux_git::Repo::discover(root)
+          .unwrap()
+          .create_branch("queued", false)
+          .unwrap();
+      })
+      .unwrap();
+    let (completed, result) = mpsc::channel();
+    fast
+      .enqueue(move |root| {
+        completed
+          .send(
+            gitux_git::Repo::discover(root)
+              .unwrap()
+              .create_branch("independent", false)
+          )
+          .unwrap();
+      })
+      .unwrap();
+    let fast_result = result.recv_timeout(Duration::from_secs(5));
+    release.send(()).unwrap();
+
+    fast_result.unwrap().unwrap();
+    let branches = slow.transaction(gitux_git::Repo::branches).unwrap();
+    assert!(branches.iter().any(|branch| branch.name == "queued"));
+    assert!(!branches.iter().any(|branch| branch.name == "independent"));
   }
 
   #[test]

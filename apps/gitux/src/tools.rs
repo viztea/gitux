@@ -18,10 +18,10 @@
 //! - A commit refused by a hook (`pre-commit`, `commit-msg`) opens a dialog
 //!   naming the hook with everything it printed, rather than a one-line notice.
 
-use gitux_git::Repo;
 use rune::{El, ScrollSpec, Tx, col, text};
 use rune_kit::Kit;
 
+use crate::git_actor::GitActor;
 use crate::modal::{Modal, Tone, button};
 use crate::{State, style};
 
@@ -142,7 +142,7 @@ impl State {
   /// Like `run`, but a hook's refusal opens the hook dialog instead of the
   /// notice bar.
   pub(crate) fn run_catching_hooks(
-    &mut self, f: impl FnOnce(&Repo) -> Result<(), gitux_git::Error>
+    &mut self, f: impl FnOnce(&GitActor) -> Result<(), gitux_git::Error>
   ) -> bool {
     let mut hook = None;
     let ok = self.run(|r| match f(r) {
