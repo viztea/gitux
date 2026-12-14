@@ -229,7 +229,7 @@ fn checkouts(s: &State) -> Vec<Dynamic> {
         id: format!("checkout:{name}"),
         title: format!("Checkout: {name}"),
         run: Rc::new(move |s: &mut State, _: &mut Tx| {
-          s.run(|r| r.checkout(&name));
+          s.checkout(gitux_git::Checkout::Local(name.clone()));
         })
       }
     })
@@ -448,7 +448,7 @@ fn quick_items(s: &State, query: &str) -> Vec<Item> {
       Rc::new(move |s: &mut State, tx: &mut Tx| s.jump_to(&name, tx))
     } else {
       Rc::new(move |s: &mut State, _: &mut Tx| {
-        s.run(|r| r.checkout(&name));
+        s.checkout(gitux_git::Checkout::Local(name.clone()));
       })
     };
     let hint = b.is_head.then(|| "HEAD".to_string());

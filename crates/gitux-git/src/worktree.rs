@@ -297,12 +297,89 @@ pub(crate) fn run_git(root: &Path, args: &[&str], stdin: Option<&[u8]>) -> Resul
   if out.status.success() {
     Ok(out.stdout)
   } else {
-    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Merge diagnostics can be on stdout even when git pull ran quietly.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let msg = if matches!(args.first(), Some(&("pull" | "merge" | "rebase"))) {
+      [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+    } else {
+      stderr.trim().to_string()
+    };
     Err(Error::Git(if msg.is_empty() {
       format!("git {} failed", args.join(" "))
     } else {
       msg
     }))
+  }
+}
+
+/// A working-tree checkout that can be retried after resolving local changes.
+#[derive(Debug, Clone)]
+pub enum Checkout {
+  Local(String),
+  Remote(String),
+  Detached(String),
+  NewBranch { name: String, base: Option<String> }
+}
+
+impl Checkout {
+  pub fn target(&self) -> &str {
+    match self {
+      Self::Local(name) |
+      Self::Remote(name) |
+      Self::Detached(name) |
+      Self::NewBranch { name, .. } => name
+    }
+  }
+
+  pub fn run(&self, repo: &Repo, discard: bool) -> Result<(), Error> {
+    // Force checkout also replaces untracked files in the way. Switch's
+    // --discard-changes can still refuse when one of those files overlaps.
+    let (mut args, create) = if discard {
+      (vec!["checkout", "-q", "--force", "--no-guess"], "-b")
+    } else {
+      (vec!["switch", "-q"], "-c")
+    };
+    match self {
+      Self::Local(name) => args.push(name),
+      Self::Detached(id) => args.extend(["--detach", id]),
+      Self::NewBranch { name, base } => {
+        if let Some(base) = base {
+          args.extend(["--no-track", create, name, base]);
+        } else {
+          args.extend([create, name]);
+        }
+      }
+      Self::Remote(remote_branch) => {
+        let local = remote_branch
+          .split_once('/')
+          .map_or(remote_branch.as_str(), |(_, b)| b);
+        if repo
+          .git(
+            &[
+              "rev-parse",
+              "--verify",
+              "--quiet",
+              &format!("refs/heads/{local}")
+            ],
+            None
+          )
+          .is_ok()
+        {
+          args.push(local);
+        } else {
+          args.extend(["--track", create, local, remote_branch]);
+        }
+      }
+    }
+    if discard {
+      args.push("--"); // Disambiguate checkout from a path restore.
+    }
+    repo.git(&args, None).map(drop)
   }
 }
 
@@ -485,7 +562,7 @@ impl Repo {
   /// Creates branch `name` at HEAD, checking it out when `checkout` is set.
   pub fn create_branch(&self, name: &str, checkout: bool) -> Result<(), Error> {
     if checkout {
-      self.git(&["switch", "-q", "-c", name], None).map(drop)
+      Checkout::NewBranch { name: name.into(), base: None }.run(self, false)
     } else {
       self.git(&["branch", name], None).map(drop)
     }
@@ -506,29 +583,7 @@ impl Repo {
   /// `origin/feature`) as a local branch of the same short name tracking it, or
   /// switches to that local branch if it exists.
   pub fn checkout_remote(&self, remote_branch: &str) -> Result<(), Error> {
-    let local = remote_branch
-      .split_once('/')
-      .map_or(remote_branch, |(_, b)| b);
-    if self
-      .git(
-        &[
-          "rev-parse",
-          "--verify",
-          "--quiet",
-          &format!("refs/heads/{local}")
-        ],
-        None
-      )
-      .is_ok()
-    {
-      return self.checkout(local);
-    }
-    self
-      .git(
-        &["switch", "-q", "--track", "-c", local, remote_branch],
-        None
-      )
-      .map(drop)
+    Checkout::Remote(remote_branch.into()).run(self, false)
   }
 
   /// What's staged and what isn't. Untracked files are listed one by one, as
@@ -740,7 +795,7 @@ impl Repo {
   /// Checks out the local branch `name`. Fails, changing nothing, when local
   /// changes would be overwritten.
   pub fn checkout(&self, name: &str) -> Result<(), Error> {
-    self.git(&["switch", "-q", name], None).map(drop)
+    Checkout::Local(name.into()).run(self, false)
   }
 
   /// Both sides of a working-copy change: HEAD and the index for a staged

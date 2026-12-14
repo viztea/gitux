@@ -13,6 +13,7 @@ use crate::State;
 pub enum Confirm {
   /// Throw away these unstaged changes.
   Discard(Vec<FileChange>),
+  DiscardCheckout(gitux_git::Checkout),
   /// Delete this stash.
   DropStash(Stash),
   /// Discard the lines selected in the diff; how many changed lines that is.
@@ -32,6 +33,9 @@ impl Confirm {
         format!("Discard changes to {}?", files[0].path)
       }
       Confirm::Discard(files) => format!("Discard changes to {} files?", files.len()),
+      Confirm::DiscardCheckout(target) => {
+        format!("Discard changes and check out {}?", target.target())
+      }
       Confirm::DropStash(stash) => format!("Drop {}?", stash.refname()),
       Confirm::DiscardLines(1) => "Discard 1 changed line?".into(),
       Confirm::DiscardLines(n) => format!("Discard {n} changed lines?"),
@@ -45,6 +49,9 @@ impl Confirm {
     match self {
       Confirm::Discard(_) => "Unstaged edits are lost and untracked files are deleted. Staged \
                               changes stay. This cannot be undone."
+        .into(),
+      Confirm::DiscardCheckout(_) => "Staged and unstaged changes will be lost. Untracked files \
+                                      in the way may be overwritten. This cannot be undone."
         .into(),
       Confirm::DropStash(stash) => {
         format!("“{}” is deleted. This cannot be undone.", stash.message)
@@ -67,6 +74,7 @@ impl Confirm {
   fn button(&self) -> &'static str {
     match self {
       Confirm::Discard(_) => "Discard",
+      Confirm::DiscardCheckout(_) => "Discard & Checkout",
       Confirm::DropStash(_) => "Drop Stash",
       Confirm::DiscardLines(_) => "Discard Lines",
       Confirm::Commit(p) => p.button(),
@@ -90,6 +98,7 @@ impl State {
           self.clear_diff();
         }
       }
+      Confirm::DiscardCheckout(target) => self.discard_and_checkout(target),
       Confirm::DiscardLines(_) => self.apply_lines(crate::lines::LineAction::Discard),
       Confirm::DropStash(stash) => {
         self.run(|r| r.stash_drop(stash.index));

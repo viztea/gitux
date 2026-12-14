@@ -212,7 +212,7 @@ fn branch_row(
   if !is_head {
     let n = name.to_string();
     item = item.on_double_press(move |s: &mut State| {
-      s.run(|r| r.checkout(&n));
+      s.checkout(gitux_git::Checkout::Local(n.clone()));
     });
   }
   let n = name.to_string();

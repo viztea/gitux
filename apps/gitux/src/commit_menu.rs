@@ -132,7 +132,7 @@ impl State {
       self.confirm = Some(Confirm::Commit(Pending::Checkout(id.to_string())));
       return;
     }
-    self.run(|r| r.checkout_detached(id));
+    self.checkout(gitux_git::Checkout::Detached(id.into()));
   }
 
   /// Opens the bar over the history to branch, tag or reset at commit `id`.
@@ -159,7 +159,10 @@ impl State {
         self.notice = Some(format!("Name the {what} first."));
         return;
       }
-      FormKind::Branch => self.run(|r| r.create_branch_at(&name, &f.id, f.checkout)),
+      FormKind::Branch if f.checkout => {
+        self.checkout(gitux_git::Checkout::NewBranch { name, base: Some(f.id) })
+      }
+      FormKind::Branch => self.run(|r| r.create_branch_at(&name, &f.id, false)),
       FormKind::Tag => self.run(|r| r.create_tag(&name, &f.id, &f.message.text)),
       FormKind::Reset if f.mode == ResetMode::Hard => {
         self.commit_form = None;
@@ -168,7 +171,11 @@ impl State {
       }
       FormKind::Reset => self.run(|r| r.reset_to(&f.id, f.mode))
     };
-    if ok {
+    if ok ||
+      f.kind == FormKind::Branch &&
+        f.checkout &&
+        self.can_recover(crate::errors::Recovery::StashAndCheckout)
+    {
       self.commit_form = None;
     }
   }
@@ -176,7 +183,7 @@ impl State {
   /// Runs a commit-menu action the user confirmed.
   pub(crate) fn commit_confirmed(&mut self, p: Pending) {
     match p {
-      Pending::Checkout(id) => self.run(|r| r.checkout_detached(&id)),
+      Pending::Checkout(id) => self.checkout(gitux_git::Checkout::Detached(id)),
       Pending::ResetHard(id) => self.run(|r| r.reset_to(&id, ResetMode::Hard)),
       Pending::Drop(ids) => {
         self.drop_confirmed(&ids);

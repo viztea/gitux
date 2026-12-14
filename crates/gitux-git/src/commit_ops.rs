@@ -92,7 +92,7 @@ impl Repo {
   /// Checks out commit `id` with a detached HEAD. Local changes come along; git
   /// refuses, changing nothing, when they would be overwritten.
   pub fn checkout_detached(&self, id: &str) -> Result<(), Error> {
-    self.run(&["switch", "-q", "--detach", id], None)
+    crate::Checkout::Detached(id.into()).run(self, false)
   }
 
   /// Tags commit `id` as `name`: an annotated tag carrying `message` when it

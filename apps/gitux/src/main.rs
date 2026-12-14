@@ -41,6 +41,7 @@ mod picks;
 mod platform;
 mod publish;
 mod rebase;
+mod recovery;
 mod reflog;
 mod refs_menu;
 mod repos;
@@ -210,6 +211,8 @@ struct State {
   commit_body: TextEdit,
   /// The last git command's failure, shown in a bar until dismissed.
   notice: Option<String>,
+  failed_notice: Option<recovery::FailedNotice>,
+  review_offer: Option<recovery::ReviewOffer>,
   /// Watches the working tree and git directory; dropping it stops the events.
   watcher: Option<notify::RecommendedWatcher>,
   /// The watcher being set up on a background thread, until `poll` installs it.
@@ -222,7 +225,7 @@ struct State {
   waker: Option<Waker>,
   /// The fetch, pull or push running in the background, and where its result
   /// arrives.
-  op: Option<(RemoteOp, mpsc::Receiver<Result<(), String>>)>,
+  op: Option<(RemoteOp, mpsc::Receiver<recovery::RemoteResult>)>,
   /// The New Branch bar's name field, while the bar is open.
   new_branch: Option<TextEdit>,
   /// The branch switcher's filter, while its list is open.
@@ -413,8 +416,18 @@ impl State {
       let Ok(result) = rx.try_recv()
     {
       self.op = None;
-      self.notice = result.err();
+      self.clear_notice();
       self.refresh();
+      match result {
+        Err((message, source)) => self.failure(message, source.map(|source| *source)),
+        Ok(Some(recovery::AfterRemote::ConfirmForcePush(job))) => {
+          self.confirm_recovery_force_push(job);
+        }
+        Ok(Some(recovery::AfterRemote::OfferReview { remote, base, target })) => {
+          self.show_review_offer(&remote, &base, &target);
+        }
+        _ => {}
+      }
       // A push or fetch may have moved what the pull requests show.
       self.forge_refresh();
       return true;
@@ -476,7 +489,10 @@ impl State {
     let waker = self.waker.clone();
     self.refs_ui.job_label = None;
     std::thread::spawn(move || {
-      let result = op.run(&root).map_err(|e| e.to_string());
+      let result = op
+        .run(&root)
+        .map(|()| None)
+        .map_err(|e| (e.to_string(), None));
       if send.send(result).is_ok() &&
         let Some(w) = waker
       {
@@ -510,7 +526,9 @@ impl State {
       self.notice = Some("Name the branch first.".into());
       return;
     }
-    if self.run(|r| r.create_branch(&name, true)) {
+    if self.checkout(gitux_git::Checkout::NewBranch { name, base: None }) ||
+      self.can_recover(errors::Recovery::StashAndCheckout)
+    {
       self.new_branch = None;
     }
   }
@@ -605,6 +623,7 @@ impl State {
     let Some(repo) = &self.repo else { return false };
     let result = f(repo);
     let ok = result.is_ok();
+    self.clear_notice();
     self.notice = result.err().map(|e| e.to_string());
     self.refresh();
     ok
@@ -781,16 +800,17 @@ fn startup() -> State {
   s
 }
 
-/// The last failure, in a bar across the bottom: what went wrong in plain
-/// words when it's a common failure, then git's own message, with buttons to
-/// see the log or dismiss it.
-fn notice(msg: &str, t: &tok::Theme) -> El {
+/// The last failure with any recovery actions, or an offer to review a branch
+/// pushed during recovery.
+fn notice(s: &State, msg: &str, t: &tok::Theme) -> El {
+  let review = s.review_offer.as_ref().filter(|offer| offer.message == msg);
+  let explained = errors::explain(msg);
   let mut words = col().grow(1.0).min_w(0.0).gap(3.0);
-  let raw_ink = match errors::explain(msg) {
+  let raw_ink = match &explained {
     Some(x) => {
       words = words
         .child(
-          text(x.title)
+          text(x.title.clone())
             .key("notice-title")
             .font(rune::TextStyle::new(13.0, 600.0))
             .color(t.text)
@@ -798,7 +818,7 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
             .wrap()
         )
         .child(
-          text(x.hint)
+          text(x.hint.clone())
             .key("notice-hint")
             .font(style::BODY)
             .color(style::dim())
@@ -836,33 +856,53 @@ fn notice(msg: &str, t: &tok::Theme) -> El {
           .color(style::dim())
       )
   };
-  row()
+  let mut actions = row().flex_wrap().gap(4.0).items_center();
+  let mut has_recovery = false;
+  if let Some(x) = explained {
+    for &action in x.actions.iter().filter(|&&a| s.can_recover(a)) {
+      has_recovery = true;
+      actions = actions.child(
+        small_button(&format!("notice-recover:{action:?}"), action.label())
+          .on_press(move |s: &mut State| s.recover(action))
+      );
+    }
+  }
+  if let Some((label, url)) = review.and_then(|offer| offer.link.clone()) {
+    has_recovery = true;
+    actions = actions
+      .child(small_button("notice-review", label).on_press(move |s: &mut State| s.open_url(&url)));
+  }
+  if review.is_none() {
+    actions = actions.child(
+      small_button("notice-log", "Show Log").on_press(|s: &mut State| {
+        s.clear_notice();
+        s.open_activity(activity::Show::Failed);
+      })
+    );
+  }
+  actions = actions.child(small_button("notice-dismiss", "Dismiss").on_press(State::clear_notice));
+  let color = if review.is_some() {
+    style::edge()
+  } else {
+    style::danger()
+  };
+  let mut bar = row()
     .key("notice")
     .w_full()
     .px(12.0)
     .py(8.0)
     .gap(12.0)
     .items_start()
-    .fill(style::danger().alpha(0.14))
-    .border_sides([1.0, 0.0, 0.0, 0.0], style::danger().alpha(0.6))
-    .child(
-      rune::icon(&icons::WARNING, 16.0)
-        .color(style::danger())
-        .mt(1.0)
-    )
-    .child(words)
-    .child(
-      row()
-        .gap(4.0)
-        .items_center()
-        .child(
-          small_button("notice-log", "Show Log").on_press(|s: &mut State| {
-            s.notice = None;
-            s.open_activity(activity::Show::Failed);
-          })
-        )
-        .child(small_button("notice-dismiss", "Dismiss").on_press(|s: &mut State| s.notice = None))
-    )
+    .fill(color.alpha(0.14))
+    .border_sides([1.0, 0.0, 0.0, 0.0], color.alpha(0.6));
+  if review.is_none() {
+    bar = bar.child(rune::icon(&icons::WARNING, 16.0).color(color).mt(1.0));
+  }
+  if has_recovery {
+    bar.child(words.child(actions.w_full()))
+  } else {
+    bar.child(words).child(actions)
+  }
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -911,7 +951,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     Page::Changes => main = main.child(changes::view(s, cx, &t, &mut overlays))
   }
   if let Some(msg) = &s.notice {
-    main = main.child(island(notice(msg, &t)));
+    main = main.child(island(notice(s, msg, &t)));
   }
   // Two rows on the well above the islands: the tab row is the window's title
   // bar (it moves the window and ends in the window buttons); the repository

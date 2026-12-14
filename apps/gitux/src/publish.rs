@@ -521,7 +521,8 @@ impl State {
         branch,
         set_upstream: true,
         tags: false,
-        force_with_lease: false
+        force_with_lease: false,
+        lease_expected: None
       });
     }
   }

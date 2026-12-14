@@ -243,10 +243,20 @@ impl Repo {
   /// when `checkout` is set.
   pub fn create_branch_at(&self, name: &str, base: &str, checkout: bool) -> Result<(), Error> {
     if checkout {
-      self.git_ref(&["switch", "-q", "--no-track", "-c", name, base])
+      crate::Checkout::NewBranch { name: name.into(), base: Some(base.into()) }.run(self, false)
     } else {
       self.git_ref(&["branch", "--no-track", "--", name, base])
     }
+  }
+
+  /// The URL a push to the named remote uses.
+  pub fn push_url(&self, name: &str) -> Result<String, Error> {
+    let out = run_git(
+      self.root(),
+      &["remote", "get-url", "--push", "--", name],
+      None
+    )?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
   }
 
   pub fn add_remote(&self, name: &str, url: &str) -> Result<(), Error> {
@@ -284,6 +294,18 @@ pub enum RemoteJob {
   /// Pulls the current branch's upstream, merging or rebasing; `autostash` sets
   /// local changes aside for the duration.
   Pull { rebase: bool, autostash: bool },
+  /// Explicit recovery pull. A target overrides the configured upstream.
+  RecoveryPull {
+    target: Option<(String, String)>,
+    rebase: bool,
+    autostash: bool
+  },
+  /// Create a remote branch without overwriting an existing ref.
+  PushNewBranch {
+    remote: String,
+    branch: String,
+    target: String
+  },
   /// Pushes local `branch` to `target` on `remote`. `set_upstream` makes that
   /// the branch's upstream, `tags` pushes every tag too, and `force_with_lease`
   /// overwrites the remote branch only if it is where we last saw it.
@@ -293,7 +315,10 @@ pub enum RemoteJob {
     target: String,
     set_upstream: bool,
     tags: bool,
-    force_with_lease: bool
+    force_with_lease: bool,
+    /// Exact tip approved for a recovery push. An empty string requires an
+    /// absent ref.
+    lease_expected: Option<String>
   },
   /// Pushes tag `tag` to `remote`.
   PushTag { remote: String, tag: String },
@@ -316,7 +341,8 @@ impl RemoteJob {
     match self {
       RemoteJob::Fetch { remote: None, .. } => "Fetching…".into(),
       RemoteJob::Fetch { remote: Some(r), .. } => format!("Fetching {r}…"),
-      RemoteJob::Pull { .. } => "Pulling…".into(),
+      RemoteJob::Pull { .. } | RemoteJob::RecoveryPull { .. } => "Pulling…".into(),
+      RemoteJob::PushNewBranch { remote, target, .. } => format!("Pushing {target} to {remote}…"),
       RemoteJob::Push { remote, branch, .. } => format!("Pushing {branch} to {remote}…"),
       RemoteJob::PushTag { remote, tag } => format!("Pushing {tag} to {remote}…"),
       RemoteJob::DeleteRemoteTag { remote, tag } => format!("Deleting {tag} on {remote}…"),
@@ -354,13 +380,36 @@ impl RemoteJob {
           push("--autostash");
         }
       }
+      RemoteJob::RecoveryPull { target, rebase, autostash } => {
+        push("pull");
+        push("--quiet");
+        push("--ff");
+        push(if *rebase { "--rebase" } else { "--no-rebase" });
+        if *autostash {
+          push("--autostash");
+        }
+        if let Some((remote, branch)) = target {
+          push("--");
+          push(remote);
+          push(&format!("refs/heads/{branch}"));
+        }
+      }
+      RemoteJob::PushNewBranch { remote, branch, target } => {
+        push("push");
+        push("--quiet");
+        push(&format!("--force-with-lease=refs/heads/{target}:"));
+        push("--");
+        push(remote);
+        push(&format!("refs/heads/{branch}:refs/heads/{target}"));
+      }
       RemoteJob::Push {
         remote,
         branch,
         target,
         set_upstream,
         tags,
-        force_with_lease
+        force_with_lease,
+        lease_expected
       } => {
         push("push");
         push("--quiet");
@@ -371,7 +420,13 @@ impl RemoteJob {
           push("--tags");
         }
         if *force_with_lease {
-          push("--force-with-lease");
+          if let Some(expected) = lease_expected {
+            push(&format!(
+              "--force-with-lease=refs/heads/{target}:{expected}"
+            ));
+          } else {
+            push("--force-with-lease");
+          }
         }
         push("--");
         push(remote);
@@ -674,7 +729,8 @@ mod tests {
       target: "main".into(),
       set_upstream: true,
       tags: false,
-      force_with_lease: false
+      force_with_lease: false,
+      lease_expected: None
     };
     job.run(&s.dir).unwrap();
     let info = s.repo().refs_info().unwrap();
@@ -752,7 +808,8 @@ mod tests {
       target: "main".into(),
       set_upstream: false,
       tags: false,
-      force_with_lease: false
+      force_with_lease: false,
+      lease_expected: None
     }
     .run(&s.dir)
     .unwrap();
@@ -779,7 +836,8 @@ mod tests {
       target: "feature".into(),
       set_upstream: true,
       tags: true,
-      force_with_lease: force
+      force_with_lease: force,
+      lease_expected: None
     };
     s.git(&["tag", "v1"]);
     push(false).run(&s.dir).unwrap();
@@ -824,7 +882,8 @@ mod tests {
       target: "main".into(),
       set_upstream: true,
       tags: false,
-      force_with_lease: false
+      force_with_lease: false,
+      lease_expected: None
     }
     .run(&s.dir)
     .unwrap();

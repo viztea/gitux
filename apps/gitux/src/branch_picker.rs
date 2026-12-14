@@ -59,7 +59,7 @@ impl State {
   pub(crate) fn pick_branch(&mut self, name: &str) {
     self.close_picker();
     if self.head.as_deref() != Some(name) {
-      self.run(|r| r.checkout(name));
+      self.checkout(gitux_git::Checkout::Local(name.into()));
     }
   }
 
@@ -67,7 +67,7 @@ impl State {
   /// tracking it.
   fn pick_remote(&mut self, full: &str) {
     self.close_picker();
-    self.run(|r| r.checkout_remote(full));
+    self.checkout(gitux_git::Checkout::Remote(full.into()));
   }
 
   /// Takes the first match, as Enter in the filter does.

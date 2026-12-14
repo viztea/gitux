@@ -36,7 +36,7 @@ pub use config::{
 pub use operation::{ConflictVersions, Operation, OperationKind, Take};
 pub use refs_ops::{RefsInfo, Remote, RemoteJob, Tracking};
 pub use watch_filter::{ChangeFilter, watchable_dirs};
-pub use worktree::{RemoteOp, Side, Stash, Status, Worktree, display_name};
+pub use worktree::{Checkout, RemoteOp, Side, Stash, Status, Worktree, display_name};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
